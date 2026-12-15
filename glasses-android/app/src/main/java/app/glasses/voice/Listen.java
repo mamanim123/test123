@@ -28,7 +28,9 @@ public class Listen extends Service {
  var manager=getSystemService(NotificationManager.class);manager.createNotificationChannel(new NotificationChannel("listen","안경 호출",NotificationManager.IMPORTANCE_LOW));
  automatic=intent.getBooleanExtra("auto",false);
  boolean live=intent.getIntExtra("provider",0)>=4;
- startForeground(18,notice(live?"실시간 연결 준비 중":"로컬 인식기 준비 중"));
+ boolean useCamera=intent.getBooleanExtra("camera",false)&&checkSelfPermission(android.Manifest.permission.CAMERA)==0;
+ int fgsType=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE|(useCamera?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA:0);
+ startForeground(18,notice(live?"실시간 연결 준비 중":"로컬 인식기 준비 중"),fgsType);
  var init=new CompletableFuture<Integer>();if(!live)voice=new TextToSpeech(this,init::complete);
  main.postDelayed(()->stopSelf(),3600000);
  final String credential=pending;worker=new Thread(()->runLoop(intent,credential,init));worker.start();return START_NOT_STICKY;
