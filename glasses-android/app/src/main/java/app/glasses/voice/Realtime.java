@@ -260,14 +260,11 @@ final class Realtime extends WebSocketListener {
     }
     private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
         try{
-            boolean end=stop.acceptWaveForm(frame,size);
-            String text=end
-                ? new JSONObject(stop.getResult()).optString("text")
-                : new JSONObject(stop.getPartialResult()).optString("partial");
+            if(!stop.acceptWaveForm(frame,size))return false;
+            String text=new JSONObject(stop.getResult()).optString("text");
             if(StopWord.match(text)){
                 android.util.Log.i("VoiceService","로컬 중지 명령 감지: "+text);
-                // 최종 결과로 중지했다면 인식기를 비운다. 비우지 않으면 다음 문장이 깨진다.
-                if(end)try{stop.reset();}catch(Exception ignored){}
+                try{stop.reset();}catch(Exception ignored){}
                 return true;
             }
         }catch(Exception e){android.util.Log.i("VoiceService","중지 판정 오류: "+e);}
@@ -347,7 +344,7 @@ final class Realtime extends WebSocketListener {
                 int size=mic.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
                 if(size<0)return "녹음 오류";
                 // Stop locally on a complete command. Earlier audio frames may already have streamed.
-                if(stop!=null&&size>0&&stopWord(stop,frame,size)){
+                if(stop!=null&&size>0&&now-start>=1500&&now-spoken>=350&&stopWord(stop,frame,size)){
                     // 재생 버퍼까지 비워야 "중지"라고 말한 뒤에 남은 소리가 이어지지 않는다.
                     output.clear();interrupt=true;playing=null;
                     speaker.pause();speaker.flush();speaker.play();
