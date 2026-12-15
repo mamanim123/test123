@@ -14,6 +14,8 @@ final class Realtime extends WebSocketListener {
         .followRedirects(false).followSslRedirects(false).pingInterval(15,TimeUnit.SECONDS).build();
     private final boolean gpt;
     private final String model;
+    // "마마야"만 말하고 가만히 있어도 서버가 먼저 말하게 하는 첫 마디. 인식 문법이 아니라 대화 유도 문장이다.
+    private static final String GREET="안녕";
     private final BlockingQueue<byte[]> output = new ArrayBlockingQueue<>(80);
     private volatile boolean ready, done, interrupt;
     private volatile String result = "대화 종료";
@@ -241,8 +243,11 @@ final class Realtime extends WebSocketListener {
     }
     private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
         try{
-            // 문장이 끝난 결과만 본다. 진행 중인 부분 인식으로 잘못 끊기는 것을 줄인다.
-            if(stop.acceptWaveForm(frame,size))return StopWord.match(new JSONObject(stop.getResult()).optString("text"));
+            boolean end=stop.acceptWaveForm(frame,size);
+            // 문장이 끝나지 않아도 부분 인식에 중지어가 보이면 즉시 끊는다. "무조건 중지"가 목적이다.
+            JSONObject got=new JSONObject(end?stop.getResult():stop.getPartialResult());
+            String text=got.optString("text");if(text.isEmpty())text=got.optString("partial");
+            if(StopWord.match(text)){if(end)stop.reset();return true;}
         }catch(Exception ignored){}
         return false;
     }
@@ -285,14 +290,14 @@ final class Realtime extends WebSocketListener {
                 Thread.sleep(30);
             }
             if(done||service.stopped)return result;
-            if(!question.isEmpty()){
-                if(gpt){
-                    socket.send(obj("type","conversation.item.create","item",obj("type","message","role","user","content",new JSONArray().put(obj("type","input_text","text",question)))).toString());
-                    socket.send(obj("type","response.create").toString());
-                }else{
-                    if(camera)scene.hear(question);
-                    socket.send(obj("realtimeInput",obj("text",question)).toString());
-                }
+            // 호출어만 말한 경우(question 비어 있음)에도 서버가 먼저 답하도록 첫 마디를 보낸다.
+            String say=question.isEmpty()?GREET:question;
+            if(gpt){
+                socket.send(obj("type","conversation.item.create","item",obj("type","message","role","user","content",new JSONArray().put(obj("type","input_text","text",say)))).toString());
+                socket.send(obj("type","response.create").toString());
+            }else{
+                if(camera&&!question.isEmpty())scene.hear(question);
+                socket.send(obj("realtimeInput",obj("text",say)).toString());
             }
             mic.startRecording();
             for(int i=0;i<30&&!service.routed(manager,id,mic);i++) Thread.sleep(100);
@@ -321,13 +326,10 @@ final class Realtime extends WebSocketListener {
                 if(size<0)return "녹음 오류";
                 // "중지·멈춰·그만·취소"는 로컬에서 먼저 판정한다. 클라우드로 보내지 않으므로 토큰이 들지 않는다.
                 if(stop!=null&&size>0&&stopWord(stop,frame,size)){
-                    Listen.state="라이브 중지 · 호출 대기";
-                    return "라이브 중지";
-                }
-                // "중지·멈춰·그만·취소"는 로컬에서 먼저 판정한다. 클라우드로 보내지 않으므로 토큰이 들지 않는다.
-                if(stop!=null&&size>0&&stopWord(stop,frame,size)){
+                    // 재생 버퍼까지 비워야 "중지"라고 말한 뒤에 남은 소리가 이어지지 않는다.
                     output.clear();interrupt=true;playing=null;
                     speaker.pause();speaker.flush();speaker.play();
+                    Listen.state="라이브 중지";
                     return "라이브 중지";
                 }
                 if(size>0&&pendingPhotos.get()==0){

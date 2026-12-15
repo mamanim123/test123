@@ -61,7 +61,8 @@ public class Listen extends Service {
    int provider=intent.getIntExtra("provider",0);
    boolean once=intent.getBooleanExtra("once",false);
    boolean camera=intent.getBooleanExtra("camera",false);
-   boolean needsWake=provider<4||automatic;
+   // Live가 끝나면 로컬로 돌아가므로 모델은 항상 준비한다. 없으면 로컬 복귀 시 인식기가 null이 된다.
+   boolean needsWake=true;
    failure="한국어 모델 파일 확인 실패 · 저장 공간 확인";
    if(needsWake)state="한국어 모델 검사 중";
    try(Model model=needsWake?KoreanModel.open(this):null){
@@ -144,8 +145,11 @@ public class Listen extends Service {
     }
     // "라이브 중지"로 끝났으면 로컬 호출어 대기로 돌아간다. 다시 이름을 불러야 Live가 열린다.
     if("라이브 중지".equals(state))state="라이브 중지됨 · "+intent.getStringExtra("alias")+"야 로 다시 시작";
-    }while(automatic&&!stopped&&("대화 시간 종료".equals(state)||state.startsWith("라이브 중지됨")));
-    return;
+    }while(false);
+    // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 모드로 돌아간다.
+    provider=0;decoder.reset();
+    state="라이브 종료 · 로컬 모드";
+    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    }
    failure="한국어 음성 합성 초기화 실패";
    if(init.get(10,TimeUnit.SECONDS)!=TextToSpeech.SUCCESS||voice.setLanguage(Locale.KOREAN)<0)throw new Exception();
