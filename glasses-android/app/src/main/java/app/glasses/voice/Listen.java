@@ -183,34 +183,50 @@ public class Listen extends Service {
        intent.putExtra("device",id);provider=liveProvider;waitingWake=false;state="라이브 연결 중";
        continue outer;
       }
-      // "비서야"(로컬 전용 호출어) 또는 로컬 전용 모드일 때만 Android 내장 한국어 STT로 자유 문장을 받아 로컬에서 처리한다.
+      // "비서야"(로컬 전용 호출어) 또는 로컬 전용 모드: "종료"/"그만" 전까지 연속 로컬 비서 세션 유지
       if(!localCalled&&liveProvider>=4&&!once)continue;
       try{rec.stop();}catch(Exception ignored){}
       rec.release();rec=null;utterance.reset();decoder.reset();
       if(stopped)break;
-      state="로컬 명령을 말씀하세요 (한국어 인식)";
-      String heardText=AndroidSpeech.listen(this);
-      if(!stopped&&!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
-      q=heardText==null?"":heardText.trim();
-      String reply=null;
-      if(!q.isEmpty()){
+      int emptyCount=0;
+      while(!stopped){
+       state="로컬 비서 · 말씀하세요 (종료: 그만)";
+       String heardText=AndroidSpeech.listen(this);
+       if(!stopped&&!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
+       q=heardText==null?"":heardText.trim();
+       if(q.isEmpty()){
+        emptyCount++;
+        if(emptyCount>=2||once){state=name+"야 · 호출 대기";break;}
+        continue;
+       }
+       emptyCount=0;
+       if(StopWord.match(q)){
+        String bye="로컬 비서를 종료합니다.";
+        Main.echo(q,bye);
+        if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+         voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+         say(bye,audio,id);
+        }
+        state=name+"야 · 호출 대기";
+        break;
+       }
        state="로컬 명령 처리 중";
-       reply=Notebook.command(this,q);
+       String reply=Notebook.command(this,q);
        if(reply==null)reply=Commands.handle(this,q);
        if(reply==null)reply=LocalAnswer.of(q);
-       if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 시간·날짜·앱 열기·기억을 말해 보세요.";
+       if(reply==null)reply=Notebook.recall(this,q);
+       if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 앱 실행·닫기·볼륨·손전등·타이머·배터리·시간·기억을 말해 보세요.";
        Main.echo(q,reply);
-      }else{
-       state=name+"야 · 호출 대기";
-       break;
+       if(stopped)return;
+       if(finishCommand){state="전화 대기 · 호출 종료";return;}
+       state="답변 재생 중";
+       if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+        voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        say(reply,audio,id);
+       }
+       if(once){state="한 번 질문 완료";return;}
       }
-      if(stopped)return;
-      if(finishCommand){state="전화 대기 · 호출 종료";return;}
-      state="답변 재생 중";
-      if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
-       voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-       say(reply,audio,id);
-      }if(once){state="한 번 질문 완료";return;}deadline=SystemClock.elapsedRealtime()+30000;until=SystemClock.elapsedRealtime()+12000;break;
+      deadline=SystemClock.elapsedRealtime()+30000;until=SystemClock.elapsedRealtime()+12000;break;
      }
     }
     }catch(Lost lost){

@@ -27,26 +27,47 @@ final class Notebook {
         }
         return out;
     }
-    static List<String> find(Context c,String query){
+    static List<String> searchValues(List<String> values,String query){
         String compact=query.replace(" ","").toLowerCase(Locale.ROOT);
-        List<String> qTokens=tokens(query);
-        List<String> all=new ArrayList<>(notes(c).getAll().keySet());
-        all.sort(Collections.reverseOrder());
+        String stripped=query.replaceAll("(기억|메모|찾아줘|찾아|검색|알려줘|알려|뭐였지|뭐였어|뭐지|뭐야|어디였지|어디야|어디에|어디|했지|있지|있어|내가|나는|아까|방금|무슨|좀|제발)"," ").trim();
+        List<String> qTokens=tokens(stripped.isEmpty()?query:stripped);
+        boolean asksLive=compact.contains("산다")||compact.contains("살아")||compact.contains("사냐")||compact.contains("사는");
         List<String> scored=new ArrayList<>();
         Map<String,Integer> scoreMap=new HashMap<>();
-        for(String k:all){
-            String val=notes(c).getString(k,"");
+        for(String val:values){
             String vCompact=val.replace(" ","").toLowerCase(Locale.ROOT);
             int score=0;
-            if(!compact.isEmpty()&&vCompact.contains(compact))score+=10;
-            for(String tok:qTokens)if(vCompact.contains(tok))score+=2;
-            if(score>0){scoreMap.put(k,score);scored.add(k);}
+            if(compact.length()>=2&&vCompact.contains(compact))score+=10;
+            for(String tok:qTokens){
+                if(vCompact.contains(tok))score+=3;
+                else if(tok.length()>=2&&vCompact.contains(tok.substring(0,2)))score+=1;
+            }
+            if(asksLive&&(vCompact.contains("살아")||vCompact.contains("산다")||vCompact.contains("사는")))score+=4;
+            if(score>0){scoreMap.put(val,score);scored.add(val);}
         }
-        scored.sort((a,b)->{
-            int cmp=Integer.compare(scoreMap.get(b),scoreMap.get(a));
-            return cmp!=0?cmp:b.compareTo(a);
-        });
+        scored.sort((a,b)->Integer.compare(scoreMap.get(b),scoreMap.get(a)));
         return scored;
+    }
+    static List<String> find(Context c,String query){
+        List<String> all=new ArrayList<>(notes(c).getAll().keySet());
+        all.sort(Collections.reverseOrder());
+        List<String> vals=new ArrayList<>();
+        for(String k:all)vals.add(notes(c).getString(k,""));
+        List<String> hits=searchValues(vals,query);
+        List<String> out=new ArrayList<>();
+        for(String h:hits){
+            for(String k:all){
+                if(h.equals(notes(c).getString(k,""))&&!out.contains(k)){out.add(k);break;}
+            }
+        }
+        return out;
+    }
+    /** 다른 로컬 명령에 해당하지 않는 자연어 질문에 대해 저장된 기억을 자동 검색한다. */
+    static String recall(Context c,String text){
+        if(text==null||text.trim().isEmpty())return null;
+        var keys=find(c,text.trim());
+        if(keys.isEmpty())return null;
+        return "기억한 내용입니다. "+notes(c).getString(keys.get(0),"");
     }
     static String command(Context c,String text){
         String t=text.trim().replaceAll("[.!?]$","").trim();
@@ -71,14 +92,27 @@ final class Notebook {
             var keys=find(c,q.trim());
             return keys.isEmpty()?"기억을 찾지 못했어요.":notes(c).getString(keys.get(0),"");
         }
-        // "기억" 단어가 없어도 자연어 질문("~ 뭐였지", "~ 어디야", "~ 어디 했지", "~ 알려줘", "~ 찾아줘")이면 저장된 기억에서 자동 검색
-        var natural=java.util.regex.Pattern.compile("^(.+?)\\s*(?:뭐였지|뭐였어|뭐지|뭐야|어디였지|어디야|어디\\s*했지|어디\\s*뒀지|어디\\s*놨지|알려\\s*줘|알려주세요|찾아\\s*줘|찾아주세요)$").matcher(t);
-        if(natural.matches()&&!notes(c).getAll().isEmpty()){
-            String q=natural.group(1).trim();
-            if(!q.isEmpty()){
-                var keys=find(c,q);
-                if(!keys.isEmpty())return notes(c).getString(keys.get(0),"");
+        // 최근 기억 목록/읽기
+        if(java.util.regex.Pattern.compile("(?:아까|방금|최근|내).*(?:기억|메모)|(?:기억|메모).*(?:뭐|알려|보여|읽어|목록|리스트)").matcher(t).find()){
+            List<String> all=new ArrayList<>(notes(c).getAll().keySet());
+            all.sort(Collections.reverseOrder());
+            if(all.isEmpty())return "저장된 기억이 없습니다.";
+            StringBuilder sb=new StringBuilder("최근 기억입니다. ");
+            int n=Math.min(3,all.size());
+            for(int i=0;i<n;i++){
+                if(i>0)sb.append(". ");
+                sb.append(notes(c).getString(all.get(i),""));
             }
+            return sb.toString();
+        }
+        // 최근 기억 삭제
+        if(java.util.regex.Pattern.compile("(?:기억|메모).*(?:지워|삭제)|(?:지워|삭제).*(?:기억|메모)").matcher(t).find()){
+            List<String> all=new ArrayList<>(notes(c).getAll().keySet());
+            all.sort(Collections.reverseOrder());
+            if(all.isEmpty())return "지울 기억이 없습니다.";
+            String k=all.get(0),removed=notes(c).getString(k,"");
+            notes(c).edit().remove(k).apply();
+            return "최근 기억을 지웠습니다. "+removed;
         }
         return null;
     }
