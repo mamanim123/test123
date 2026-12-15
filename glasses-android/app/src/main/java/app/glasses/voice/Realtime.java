@@ -21,6 +21,7 @@ final class Realtime extends WebSocketListener {
     private volatile WebSocket socket;
     static volatile java.lang.ref.WeakReference<Main> visible=new java.lang.ref.WeakReference<>(null);
     private static final ConcurrentMap<String,CompletableFuture<String>> photos=new ConcurrentHashMap<>();
+    private android.content.Context appContext;
     private boolean camera;
     private final StringBuilder heard=new StringBuilder(),said=new StringBuilder();
 
@@ -74,7 +75,8 @@ final class Realtime extends WebSocketListener {
                         case "take_photo" -> photo(m,q,id);
                         case "get_datetime" -> obj("local",PhoneTools.now());
                         case "get_devices" -> m==null?obj("error","앱을 열어 주세요"):m.deviceSummary();
-                        case "open_app","dial_phone" -> obj("result",PhoneTools.execute(m,name,q,()->!done&&!canceled.contains(callId)));
+                        case "open_app" -> obj("result",PhoneTools.openApp(appContext,q,args==null?"":args.optString("alternate"),()->!done&&!canceled.contains(callId)));
+                        case "dial_phone" -> obj("result",PhoneTools.dial(m,q,()->!done&&!canceled.contains(callId)));
                         default -> obj("error","지원하지 않는 기능");
                     };
                 }catch(Exception ex){
@@ -124,7 +126,7 @@ final class Realtime extends WebSocketListener {
                 JSONArray functions=new JSONArray()
                     .put(obj("name","get_datetime","description","휴대폰 날짜 요일 시각"))
                     .put(obj("name","get_devices","description","현재 연결된 이어폰과 기기, 배터리 및 통화 장치"))
-                    .put(PhoneTools.definition("open_app","앱 이름만 입력. 영문 상표는 원래 영문 표기로 입력"))
+                    .put(PhoneTools.definition("open_app","query에는 사용자가 말한 앱 이름만, alternate에는 같은 앱의 다른 언어 표기를 입력"))
                     .put(PhoneTools.definition("dial_phone","전화를 걸 연락처 이름이나 번호만 입력. 화면에서 사용자 확인 필요"));
                 if(camera)functions.put(PhoneTools.definition("take_photo","휴대폰으로 사진을 찍고 분석. 사용자의 시각 질문을 입력"));
                 config.put("tools",new JSONArray().put(obj("functionDeclarations",functions)));
@@ -216,7 +218,7 @@ final class Realtime extends WebSocketListener {
     }
 
     String run(Listen service, AudioManager manager, int id, AudioRecord mic, String key, boolean enableCamera,String question) throws Exception {
-        camera=enableCamera;secret=key;
+        camera=enableCamera;secret=key;appContext=service.getApplicationContext();
         AudioTrack speaker=new AudioTrack.Builder()
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())

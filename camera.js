@@ -14,9 +14,15 @@ function show(){
  if(!img){img=document.createElement('img');img.id='cam-shot';img.alt='방금 찍은 사진';img.style.cssText='display:block;width:100%;border-radius:14px;margin-bottom:10px';if(anchor.id==='cam-note')anchor.after(img);else(anchor.querySelector('p')||anchor.lastChild).before(img)}
  img.src=last;
 }
+function cameraReady(ask){
+ if(!window.MyAI?.snapshot||JSON.parse(MyAI.snapshot()).cameraPermission!==false)return true;
+ if(ask)MyAI.post(JSON.stringify({action:'cameraPermission'}));
+ note('현재 앱의 카메라 권한을 허용한 후 다시 눌러 주세요.');
+ return false;
+}
 async function capture(force=false){
  if(!on&&!force)throw Error('카메라 사용이 꺼져 있습니다');
- if(window.MyAI?.snapshot&&JSON.parse(MyAI.snapshot()).cameraPermission===false)throw Error('이 앱의 카메라 권한을 허용하세요');
+ if(!cameraReady(force))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
  const video={width:{ideal:1280},height:{ideal:720}};
  if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
@@ -44,6 +50,7 @@ async function capture(force=false){
 async function list(ask){
  const box=q('#cam-input');if(!box)return;
  try{
+  if(!cameraReady(ask))return;
   if(ask){const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop())}
   const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId);
   if(!box.isConnected)return;
@@ -52,7 +59,7 @@ async function list(ask){
   if(id&&!cams.some(d=>d.deviceId===id))box.add(new Option((label||'선택한 카메라')+' · 연결 안 됨',id));
   box.value=id;
   if(ask)note(cams.length?'카메라 '+cams.length+'개 · 쓸 카메라를 고르세요.':'카메라를 찾지 못했습니다.'+(window.MyAI?' (권한 승인 확인)':''));
- }catch(e){if(ask)note('카메라 실패 · '+(e.name||'')+' '+(e.message||''));console.error('camera',e.name)}
+ }catch(e){if(ask)note(e.name==='NotAllowedError'?'이 앱의 카메라 권한과 휴대폰 카메라 접근 설정을 확인하세요.':'카메라 실패 · '+e.name);console.error('camera',e.name)}
 }
 function mount(host){
  if(!host||q('#cam-row'))return;

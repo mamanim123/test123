@@ -8,20 +8,52 @@ final class Commands {
  static Intent camera(){return new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);}
  // 설치된 실행 가능 앱을 이름으로 찾는다. 별칭 등록 없이도 "유튜브 열어"가 되게 한다.
  static Intent resolve(Context c,String name){
-  String want=name.replace(" ","").toLowerCase(java.util.Locale.KOREAN);
+  String want=normalized(name);
+  if(want.isEmpty())return null;
+  String saved=prefs(c).getString("app:"+want,prefs(c).getString("app:"+name,null));
   var pm=c.getPackageManager();
+  ComponentName preferred=saved==null?null:ComponentName.unflattenFromString(saved);
   var list=pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
-  android.content.pm.ResolveInfo best=null;int bestScore=0;
+  ComponentName best=null;
+  int bestScore=0;
+  boolean ambiguous=false;
   for(var info:list){
-   String label=info.loadLabel(pm).toString().replace(" ","").toLowerCase(java.util.Locale.KOREAN);
-   String pkg=info.activityInfo.packageName.toLowerCase(java.util.Locale.ROOT);
-   int score=0;
-   if(label.equals(want)||pkg.endsWith("."+want))score=3;
-   else if(label.startsWith(want)||want.startsWith(label))score=2;
-   else if(label.contains(want))score=1;
-   if(score>bestScore){bestScore=score;best=info;}
+   var a=info.activityInfo;
+   if(!a.exported||!a.enabled||a.packageName.equals(c.getPackageName()))continue;
+   ComponentName component=new ComponentName(a.packageName,a.name);
+   if(component.equals(preferred))return Intent.makeMainActivity(component);
+   String label=normalized(info.loadLabel(pm).toString());
+   String app=normalized(a.applicationInfo.loadLabel(pm).toString());
+   String pkg=a.packageName.toLowerCase(java.util.Locale.ROOT);
+   int score=label.equals(want)||pkg.equals(want)?4:app.equals(want)?3:
+       pkg.endsWith("."+want)?2:want.length()>=2&&label.startsWith(want)?1:0;
+   if(score>bestScore){bestScore=score;best=component;ambiguous=false;}
+   else if(score>0&&score==bestScore&&!component.equals(best))ambiguous=true;
   }
-  return best==null?null:Intent.makeMainActivity(new ComponentName(best.activityInfo.packageName,best.activityInfo.name));
+  if(best==null||ambiguous)return null;
+  return Intent.makeMainActivity(best);
+ }
+ static String normalized(String name){
+  return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[ _·-]","").trim();
+ }
+ static String appRequest(String text){
+  var match=java.util.regex.Pattern.compile("(?i)^open +([a-z0-9._ -]{1,60})$|^(.{1,40}?)(?: 앱)?(?:을|를)? *(?:실행해|열어|켜)(?: *줘| *주세요)?[.!]?$").matcher(text.trim());
+  return match.matches()?(match.group(1)!=null?match.group(1):match.group(2)).trim():null;
+ }
+ static void chooseAlias(Main m,String alias){
+  String key=normalized(alias);
+  if(key.isEmpty()){m.status.setText("앱 별칭을 입력하세요.");return;}
+  var pm=m.getPackageManager();
+  var list=pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
+  list.removeIf(i->!i.activityInfo.exported||i.activityInfo.packageName.equals(m.getPackageName()));
+  list.sort(new android.content.pm.ResolveInfo.DisplayNameComparator(pm));
+  String[] labels=new String[list.size()];
+  for(int i=0;i<labels.length;i++)labels[i]=list.get(i).loadLabel(pm)+" · "+list.get(i).activityInfo.packageName;
+  new AlertDialog.Builder(m).setTitle(alias+" · 실행할 앱 선택").setItems(labels,(dialog,i)->{
+   var a=list.get(i).activityInfo;
+   prefs(m).edit().putString("app:"+key,new ComponentName(a.packageName,a.name).flattenToString()).apply();
+   m.status.setText(alias+" 등록 완료");
+  }).show();
  }
  static void open(Main m,Intent action){try{m.startActivity(action);}catch(RuntimeException e){m.status.setText("실행할 앱이 없거나 접근이 제한됩니다");}}
  static SharedPreferences prefs(Context c){return c.getSharedPreferences("shortcuts",0);}
@@ -30,11 +62,7 @@ final class Commands {
   var number=m.field("전화 등록 시에만 번호 입력");number.setInputType(android.text.InputType.TYPE_CLASS_PHONE);number.setSaveEnabled(false);
   m.button("별칭에 설치 앱 지정",()->{
    String a=alias.getText().toString().trim();if(!a.matches("[가-힣]{1,15}")){m.status.setText("한글 별칭을 입력하세요");return;}
-   var pm=m.getPackageManager();var list=pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
-   list.sort(new android.content.pm.ResolveInfo.DisplayNameComparator(pm));String[] labels=new String[list.size()];
-   for(int i=0;i<labels.length;i++)labels[i]=list.get(i).loadLabel(pm)+" · "+list.get(i).activityInfo.packageName;
-   new AlertDialog.Builder(m).setTitle(a+" · 기존 지정 대체").setItems(labels,(dialog,i)->{
-    var info=list.get(i).activityInfo;prefs(m).edit().putString("app:"+a,new ComponentName(info.packageName,info.name).flattenToString()).apply();m.status.setText(a+" 앱 등록 완료");}).show();
+   chooseAlias(m,a);
   });
   m.button("별칭에 전화번호 저장 · 기존 번호 대체",()->{
    String a=alias.getText().toString().trim(),n=number.getText().toString().replaceAll("[- ]","");
@@ -62,12 +90,16 @@ final class Commands {
     if(target==null)return "'"+a+"'(을)를 찾지 못했어요. 이름을 짧게 말하거나 설정에서 앱 별칭을 등록하세요.";}
    label="앱 열기 · "+a;
   }else return null;
+  String result=notifyAction(service,target,label);
+  service.finishCommand=Intent.ACTION_DIAL.equals(target.getAction())&&result.startsWith("알림을");
+  return service.finishCommand?"호출을 종료합니다. 알림을 눌러 번호를 확인하세요.":result;
+ }
+ static String notifyAction(Context service,Intent target,String label){
   var nm=service.getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("action","폰 명령",NotificationManager.IMPORTANCE_DEFAULT));
   if(!nm.areNotificationsEnabled()||nm.getNotificationChannel("action").getImportance()==NotificationManager.IMPORTANCE_NONE)return "폰 명령 알림을 허용하세요.";
   var pi=PendingIntent.getActivity(service,19,target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT|PendingIntent.FLAG_CANCEL_CURRENT);
   nm.cancel(19);
   nm.notify(19,new Notification.Builder(service,"action").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(label).setContentText("30초 내 눌러 실행 · 밀어서 취소").setVisibility(Notification.VISIBILITY_SECRET).setTimeoutAfter(30000).setAutoCancel(true).setContentIntent(pi).build());
-  service.finishCommand=Intent.ACTION_DIAL.equals(target.getAction());
-  return service.finishCommand?"호출을 종료합니다. 알림을 눌러 번호를 확인하세요.":"알림을 눌러 실행하세요.";
+  return "알림을 눌러 실행하세요.";
  }
 }

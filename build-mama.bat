@@ -12,7 +12,7 @@ if not exist "%OUT%" mkdir "%OUT%"
 call "%ANDROID_HOME%\build-tools\35.0.0\apksigner.bat" verify "app\build\outputs\apk\fieldTest\app-fieldTest.apk"
 if errorlevel 1 goto failed
 copy /y "app\build\outputs\apk\debug\app-debug.apk" "%OUT%\MaMa-AI.apk" >nul || goto failed
-copy /y "app\build\outputs\apk\fieldTest\app-fieldTest.apk" "%OUT%\MaMa-AI-test.apk" >nul || goto failed
+copy /y "app\build\outputs\apk\fieldTest\app-fieldTest.apk" "%OUT%\MaMa-AI-Live.apk" >nul || goto failed
 echo Built MaMa-AI V %MAJOR%.%MINOR% in "%OUT%"
 if /i not "%~1"=="quiet" pause
 exit /b 0

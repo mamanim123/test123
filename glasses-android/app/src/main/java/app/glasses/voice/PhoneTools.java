@@ -20,16 +20,46 @@ final class PhoneTools {
         JSONObject query=new JSONObject().put("type","STRING").put("description",description);
         JSONObject schema=new JSONObject().put("type","OBJECT").put("properties",new JSONObject().put("query",query))
             .put("required",new JSONArray().put("query"));
+        if(name.equals("open_app"))schema.getJSONObject("properties").put("alternate",
+            new JSONObject().put("type","STRING").put("description","같은 앱의 영문 또는 한글 명칭"));
         return new JSONObject().put("name",name).put("description",description).put("parameters",schema);
     }
-    static String execute(Main m,String name,String query,BooleanSupplier active)throws Exception{
+    static String openApp(Context context,String name,String alternate,BooleanSupplier active)throws Exception{
+        if(context==null||name.trim().isEmpty())return "앱 이름을 확인하세요.";
+        Intent found=Commands.resolve(context,name);
+        if(found==null&&!alternate.trim().isEmpty())found=Commands.resolve(context,alternate);
+        if(found==null){
+            android.util.Log.i("LiveTools","app unresolved");
+            return "앱을 하나로 찾지 못했습니다. 기기 탭에서 앱 별칭을 지정하세요.";
+        }
+        Intent launch=found.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        var result=new CompletableFuture<String>();
+        context.getMainExecutor().execute(()->{
+            if(!active.getAsBoolean()||result.isDone()){result.complete("요청 취소됨");return;}
+            Main screen=Realtime.visible.get();
+            try{
+                if(screen==null||!screen.hasWindowFocus()){
+                    result.complete(Commands.notifyAction(context,launch,"앱 열기 · "+name));
+                    android.util.Log.i("LiveTools","app notification path");
+                }else{
+                    screen.startActivity(launch);
+                    android.util.Log.i("LiveTools","app start requested");
+                    result.complete("앱 실행을 요청했습니다.");
+                }
+            }catch(RuntimeException ex){
+                android.util.Log.w("LiveTools","app launch "+ex.getClass().getSimpleName());
+                result.complete("Android에서 앱을 열 수 없습니다.");
+            }
+        });
+        try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}
+    }
+    static String dial(Main m,String query,BooleanSupplier active)throws Exception{
         if(m==null)return "MaMa-AI 화면을 열어 주세요.";
         if(query.trim().isEmpty()||query.length()>100)return "대상을 다시 말해 주세요.";
-        boolean dial=name.equals("dial_phone");
+
         String target=query.replace(" ","");
         List<String> numbers=new ArrayList<>();
-        Intent app=null;
-        if(dial){
+        {
             String number=Commands.prefs(m).getString("tel:"+target,target.replace("-",""));
             if(valid(number))numbers.add(number);
             else{
@@ -43,23 +73,13 @@ final class PhoneTools {
                 }
             }
             if(numbers.isEmpty())return "일치하는 연락처가 없습니다.";
-        }else{
-            String saved=Commands.prefs(m).getString("app:"+target,null);
-            if(saved!=null)app=Intent.makeMainActivity(ComponentName.unflattenFromString(saved));
-            else app=Commands.resolve(m,target);
-            if(app==null)return "설치된 앱을 찾지 못했습니다.";
         }
-        Intent launch=app;
         var result=new CompletableFuture<String>();
         m.runOnUiThread(()->{
             if(!active.getAsBoolean()||Realtime.visible.get()!=m||result.isDone()){
                 result.complete("요청 취소됨");return;
             }
             try{
-                if(!dial){
-                    m.startActivity(launch);
-                    result.complete("앱 실행을 요청했습니다.");
-                }else{
                     String[] choices=numbers.toArray(new String[0]);
                     boolean direct=m.checkSelfPermission(CALL_PHONE)==0;
                     new AlertDialog.Builder(m).setTitle(query+(direct?" · 번호를 누르면 발신":" · 전화 앱에서 확인"))
@@ -68,7 +88,6 @@ final class PhoneTools {
                             Commands.open(m,new Intent(direct?Intent.ACTION_CALL:Intent.ACTION_DIAL,Uri.fromParts("tel",choices[index],null)));
                         }).setNegativeButton("취소",null).show();
                     result.complete("화면에서 전화번호 선택을 기다립니다.");
-                }
             }catch(RuntimeException ex){result.complete("실행할 수 없습니다.");}
         });
         try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}

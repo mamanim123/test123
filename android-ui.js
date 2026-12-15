@@ -49,6 +49,7 @@ const Phone = window.MyAI ? (() => {
  }
  function bindSettings(){
   const auth=$('#auth');
+  $('#wake-controls').insertAdjacentHTML('afterbegin','<div id="permission-warning" hidden><p></p><button data-native="refresh">권한 요청</button><button data-native="permissions">이 앱 권한 설정</button></div>');
   $('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
   $('#wake-list').dataset.native='refresh';
   $('#engine').innerHTML=options([['ai',state.provider===1?'Gemini · 음성 직접 질문':names[state.provider]+' · 한국어 음성 질문'],['local','로컬 호출 · 폰 명령']],state.local?'local':'ai');
@@ -102,6 +103,8 @@ const Phone = window.MyAI ? (() => {
   <small>예비 장치는 일반 호출에서만 사용합니다.</small></article>
   <button data-native="refresh">권한 확인 · 장치 새로고침</button>
   <button data-native="bluetooth">블루투스 설정</button>
+  <h2>앱 실행</h2><small>음성으로 부를 이름을 입력하고 설치된 앱을 지정할 수 있습니다.</small>
+  <input id="app-alias" maxlength="30" placeholder="앱 별칭"><button data-native="appAlias">실행할 앱 지정</button>
   <h2>전화 설정</h2><small>연락처는 이름 검색에 사용합니다. 직접 발신 권한이 없으면 번호를 선택한 뒤 전화 앱에서 발신합니다.</small>
   <button data-native="contacts">연락처 접근 허용</button><button data-native="calling">직접 발신 허용</button>
   <h2>장치 진단</h2><button data-native="scan">BLE 검색과 서비스 조회</button>
@@ -129,7 +132,12 @@ const Phone = window.MyAI ? (() => {
   state=JSON.parse(raw);alias=state.alias;
   const permissionNote=$('#phone-permissions');
   if(permissionNote){
-   const missing=[['cameraPermission','카메라'],['micPermission','마이크'],['btPermission','주변 기기']].filter(([k])=>state[k]===false).map(([,v])=>v);
+   const missing=[['cameraPermission','카메라'],['micPermission','마이크'],['btPermission','주변 기기'],['notificationPermission','알림']].filter(([k])=>state[k]===false).map(([,v])=>v);
+   const warning=$('#permission-warning');
+   if(warning){
+    warning.hidden=!missing.length;
+    warning.querySelector('p').textContent=(state.secondaryProfile?'별도 프로필에서 실행 중입니다. 복제 표시가 없는 앱을 열거나 여기서 권한을 허용하세요. ':'')+'필요한 권한 · '+missing.join(', ');
+   }
    permissionNote.textContent=missing.length?'이 앱에서 허용 필요 · '+missing.join(', ')+' · 기기 탭에서 권한 확인을 누르세요.':'';
   }
   if(prior!==routes(state)){
@@ -141,6 +149,7 @@ const Phone = window.MyAI ? (() => {
   $('#ai-badge').textContent=names[state.provider]+(state.configured?' · 키 저장됨':' · 미연결');
   $('#subtitle').textContent=state.local?'로컬 호출':state.live?state.liveModel:state.model;
   const ver=$('#app-version');
+  if(ver&&state.appLabel)ver.parentElement.firstChild.textContent=state.appLabel+' ';
   if(ver)ver.textContent='V '+(state.version||'?').split('-')[0];
   if($('#auto-wake')){
    $('#auto-wake').checked=!!state.auto;$('#auto-wake').disabled=!!state.switching;
@@ -238,6 +247,7 @@ const Phone = window.MyAI ? (() => {
    $('#test-result').textContent='연결 확인 중…';
    send('test',{provider,model,key,ticket,enableLive,liveTest:name==='liveTest'});return;
   }
+  if(name==='appAlias')return send(name,{name:$('#app-alias').value.trim()});
   if(name==='alias')return send(name,{alias:$('#alias').value.trim()});
   if(name==='clear'&&!confirm(names[state.provider]+' 키를 삭제하고 음성을 중지할까요?'))return;
   send(name);

@@ -124,6 +124,14 @@ public class Main extends Activity {
         }
     }
 
+    private String missingPermissions(boolean camera){
+        List<String> missing=new ArrayList<>();
+        if(camera&&checkSelfPermission(CAMERA)!=0)missing.add("카메라");
+        if(checkSelfPermission(RECORD_AUDIO)!=0)missing.add("마이크");
+        if(checkSelfPermission(BLUETOOTH_CONNECT)!=0)missing.add("주변 기기");
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(POST_NOTIFICATIONS)!=0)missing.add("알림");
+        return String.join(", ",missing);
+    }
     void requestMissing(){
         String[] all=Build.VERSION.SDK_INT>=33?new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN,POST_NOTIFICATIONS}
                 :new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN};
@@ -132,7 +140,17 @@ public class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
         super.onRequestPermissionsResult(code,p,results);
-        batteries.retry();publish();
+        batteries.retry();refresh();
+        if(code==1||code==33){
+            String missing=missingPermissions(code==33);
+            Listen.state=missing.isEmpty()?"대기":"권한 필요 · "+missing;
+            if(!missing.isEmpty()&&!isFinishing()&&!isDestroyed()){
+                new AlertDialog.Builder(this).setTitle("이 앱의 권한 확인")
+                    .setMessage(missing+" 권한이 필요합니다. 다른 프로필의 앱에서 허용한 권한은 공유되지 않습니다.")
+                    .setPositiveButton("앱 설정",(d,w)->Commands.open(this,new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+                    .setNegativeButton("닫기",null).show();
+            }
+        }
     }
     @Override public void onResume(){super.onResume();batteries.start();Realtime.visible=new java.lang.ref.WeakReference<>(this);}
     @Override public void onPause(){if(Realtime.visible.get()==this)Realtime.visible.clear();batteries.stop();super.onPause();}
@@ -223,6 +241,9 @@ public class Main extends Activity {
             snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
                 .put("configured",!key.isEmpty()).put("device",device).put("backup",backup).put("devices",devices).put("paired",paired).put("connected",connectedDevices).put("connectionNote",connectionNote)
                 .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
+                .put("appLabel",getApplicationInfo().loadLabel(getPackageManager()).toString())
+                .put("secondaryProfile",!getSystemService(UserManager.class).isSystemUser())
+                .put("notificationPermission",Build.VERSION.SDK_INT<33||checkSelfPermission(POST_NOTIFICATIONS)==0)
                 .put("cameraPermission",checkSelfPermission(CAMERA)==0)
                 .put("micPermission",checkSelfPermission(RECORD_AUDIO)==0)
                 .put("btPermission",checkSelfPermission(BLUETOOTH_CONNECT)==0).toString();
@@ -266,6 +287,7 @@ public class Main extends Activity {
     private void dispatch(JSONObject data)throws JSONException{
         switch(data.getString("action")){
             case "test" -> test(data);
+            case "appAlias" -> Commands.chooseAlias(this,data.optString("name"));
             case "contacts" -> requestPermissions(new String[]{READ_CONTACTS},31);
             case "calling" -> requestPermissions(new String[]{CALL_PHONE},32);
             case "ask" -> ask(data.getString("text"));
@@ -299,6 +321,10 @@ public class Main extends Activity {
                 if(!Listen.active()){
                     device=data.getInt("device");backup=data.getInt("backup");refresh();
                 }
+            }
+            case "cameraPermission" -> {
+                if(checkSelfPermission(CAMERA)!=0)requestPermissions(new String[]{CAMERA},33);
+                else refresh();
             }
             case "refresh" -> {requestMissing();batteries.retry();}
             case "battery" -> batteries.retry();
@@ -420,6 +446,14 @@ public class Main extends Activity {
             String said=q.replace(" ","");
             if(said.equals(alias)||said.equals(alias+"야")||said.equals(alias+"아"))q="안녕, 짧게 인사해 줘.";
         }
+        String requested=Commands.appRequest(q);
+        if(requested!=null){
+            new Thread(()->{
+                try{answer(PhoneTools.openApp(this,requested,"",()->!isDestroyed()));}
+                catch(Exception e){answer("앱을 실행하지 못했습니다. 기기 탭에서 앱 별칭을 등록하세요.");}
+            }).start();
+            return;
+        }
         final String ask=q;
         String local=Notebook.command(this,ask);
         if(local!=null){answer(local);return;}
@@ -445,6 +479,10 @@ public class Main extends Activity {
         boolean change=action.equals("live");
         boolean target=change?data.getBoolean("on"):live;
         boolean useLocal=local&&!(change&&target);
+        if(!change&&!missingPermissions(false).isEmpty()){
+            Listen.state="권한 필요 · "+missingPermissions(false);
+            requestMissing();changed();return;
+        }
         if(!useLocal&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
         if(change&&!Listen.active()){saveLive(target);return;}
         boolean auto=action.equals("auto")||(change&&Listen.automatic);
