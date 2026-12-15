@@ -8,14 +8,27 @@ final class StopWord {
     private static final String[] STRONG = {"중지", "정지", "멈춰", "멈춤", "취소", "중단", "스톱", "stop"};
     private StopWord() {}
 
-    /** Vosk 문법: 중지어와 그 변형만 담는다. */
-    static String grammar() {
+    /**
+     * Vosk 문법. 중지어만 넣으면 "몇 시야"가 '취소'로, "마마야"가 '그만'으로 튀는 오탐이 생긴다.
+     * 실제로 자주 쓰는 명령어를 함께 넣으면 오탐이 사라지고 문장도 제대로 잡힌다(실측 확인).
+     */
+    static String grammar(String name) {
+        String n = name == null || name.isEmpty() ? "마마" : name;
         StringBuilder b = new StringBuilder("[");
-        for (String w : new String[]{"중지", "중지해", "중지해줘", "라이브 중지", "라이브중지", "정지", "멈춰", "멈춰줘", "라이브 멈춰", "라이브멈춰", "그만", "그만해", "취소", "중단", "스톱"}) {
+        // 호출어와 중지어, 자주 쓰는 명령어를 함께 넣어야 오탐이 줄어든다.
+        for (String w : new String[]{n, n + "야", n + "아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱",
+                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만",
+                "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "실행해",
+                "몇 시", "몇 시야", "시간", "날짜", "요일"}) {
             if (b.length() > 1) b.append(',');
             b.append('"').append(w).append('"');
         }
         return b.append(']').toString();
+    }
+
+    /** 중지어만 담는 좁은 문법. Live 중지 판정에 쓴다. */
+    static String grammar() {
+        return grammar("마마");
     }
 
     static boolean match(String text) {

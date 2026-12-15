@@ -68,8 +68,8 @@ public class Listen extends Service {
    failure="한국어 인식기 초기화 실패";
    String wakeName=intent.getStringExtra("alias");
    // 인식기는 하나만 쓴다. 두 인식기를 따로 돌리면 결과 도착 시점이 어긋나 문장이 깨진다.
-   // 호출어 판정은 인식 결과 문자열에서 직접 하고, 문법은 전체 어휘를 쓴다.
-   try(Recognizer decoder=needsWake?new Recognizer(model,16000f):null){
+   // 전체 어휘는 실측에서 "마마야"를 "말라 였다"로 오인식해 호출이 안 잡혔다. 문법을 쓴다.
+   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,StopWord.grammar(wakeName)):null){
     Recognizer full=decoder;
    if(stopped)return;
    if(provider>=4){
