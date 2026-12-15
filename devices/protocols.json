@@ -1,0 +1,15 @@
+[
+ {"id":"heycyan","label":"HeyCyan 계열","services":["de5bf728-d711-4e47-af26-65e3012a5dc7"],
+  "note":"블루투스 칩과 카메라·Wi-Fi 칩이 따로 있는 구조",
+  "info":{"write":"de5bf72a-d711-4e47-af26-65e3012a5dc7","notify":"de5bf729-d711-4e47-af26-65e3012a5dc7",
+          "request":"bc43020001b00000",
+          "reply":{"prefix":"bc43","header":6,"lenAt":2,"skip":1,
+                   "fields":["firmware","hardware","wifiFirmware","wifiHardware"]}}},
+ {"id":"eyevue","label":"EyeVue 계열","services":["0000aa12-0000-1000-8000-00805f9b34fb"]},
+ {"id":"tunebuds","label":"TuneBuds 계열","services":["0000fdb3-0000-1000-8000-00805f9b34fb"]},
+ {"id":"myvu","label":"MYVU 계열","services":["00000bd1-0000-1000-8000-00805f9b34fb","00000bd3-0000-1000-8000-00805f9b34fb"]},
+ {"id":"memomind","label":"MemoMind 계열","services":["fb349b5f-8000-0080-0010-002020000000"]},
+ {"id":"moyoung","label":"MoYoung 계열","services":["0000fea8-0000-1000-8000-00805f9b34fb"]},
+ {"id":"m88","label":"M88 계열","services":["000056ff-0000-1000-8000-00805f9b34fb"],
+  "note":"Beken BK7258 추정 · 영상과 사진은 안경 Wi-Fi로 전송"}
+]

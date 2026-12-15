@@ -1,0 +1,21 @@
+{
+  "id": "memomind",
+  "label": "MemoMind 계열",
+  "adapter": "standard",
+  "match": {
+    "serviceUuids": [
+      "fb349b5f-8000-0080-0010-002020000000"
+    ],
+    "manufacturerId": null,
+    "namePattern": ""
+  },
+  "features": {
+    "audio": "unknown",
+    "battery": "unknown",
+    "photo": "unknown",
+    "button": "unknown",
+    "video": "unknown"
+  },
+  "evidence": {},
+  "note": "서비스 일치 후보 · 모델 및 부품은 실기 확인 필요"
+}

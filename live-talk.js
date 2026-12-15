@@ -1,0 +1,203 @@
+'use strict';
+// Gemini Live 음성 대화. 키는 브리지에만 있고, 이 파일은 로컬 중계(ws)로만 연결한다.
+(()=>{
+const KEY='glasses.live.v1',MODEL='gemini-4-live',IDLE_MS=20000,MAX_MS=300000;
+const SYSTEM='당신은 사용자가 이어폰으로 부르는 개인 비서입니다. 항상 한국어로, 친한 사람과 이야기하듯 자연스러운 구어체(해요체)로 말하세요. 보통 한두 문장으로 짧게 답하고, 질문이 모호하면 짧게 되물으세요. 사용자가 "마마야"처럼 이름만 부르면 "네, 말씀하세요"처럼 짧게 대답하세요. 이름 뒤에 질문이 이어지면 이름은 언급하지 말고 질문에만 답하세요. 사용자의 질문을 되풀이하지 마세요.';
+const REASONS={
+ 4401:'저장된 API 키가 없습니다 · 설정에서 연결하세요',
+ 4408:'5분 제한으로 대화 종료',
+ 4502:'Live 서버 연결 실패 · 키의 모델 권한을 확인하세요',
+ 1006:'Live 중계에 연결하지 못했습니다 · 브리지를 다시 실행하세요'
+};
+// 사진: 필요한지는 모델이 판단해 take_photo를 부른다. 특정 말에 묶지 않는다.
+const PHOTO_TOOL={name:'take_photo',description:'사용자가 지금 보고 있는 장면을 카메라로 한 장 찍어 받는다. 눈앞의 물건, 글자, 가격, 장소처럼 봐야 답할 수 있는 질문일 때 호출한다.',behavior:'BLOCKING'};
+function photoSetup(){return window.Cam?.enabled()?{tools:[{functionDeclarations:[PHOTO_TOOL]}]}:{}}
+function camRule(){
+ return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 방금 사진에 대한 이어지는 질문은 다시 찍지 말고, 다시 보라고 하면 새로 찍으세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
+}
+async function takePhoto(call,sock){
+ const out=[];
+ for(const fc of call.functionCalls||[]){
+  let response;
+  if(fc.name!=='take_photo')response={error:'알 수 없는 기능'};
+  else try{
+   hooks.onState?.('사진 찍는 중…');
+   const shot=await window.Cam.capture();turn();cur.shot='data:'+shot.mimeType+';base64,'+shot.data;paintTalk();
+   if(ws!==sock)return;
+   sock.send(JSON.stringify({realtimeInput:{video:{mimeType:shot.mimeType,data:shot.data}}}));
+   await new Promise(done=>setTimeout(done,1200));if(ws!==sock)return;response={result:'사진 한 장을 방금 보냈습니다. 그 사진에 보이는 것만 근거로 답하세요.'};
+   hooks.onState?.('사진 전송 · 답변 대기');
+  }catch(e){response={error:'사진을 찍지 못했습니다: '+e.message};hooks.onState?.('사진 실패 · '+e.message)}
+  out.push({id:fc.id,name:fc.name,response});
+ }
+ if(ws!==sock)return;
+ lastActive=Date.now();
+ try{sock.send(JSON.stringify({toolResponse:{functionResponses:out}}))}catch{}
+}
+let ws=null,ready=false,player=null,nextAt=0,sources=[],queue=[],hooks={},timer=0,lastActive=0,startedAt=0;
+function enabled(){try{return localStorage.getItem(KEY)==='1'}catch{return false}}
+function setEnabled(on){try{if(on)localStorage.setItem(KEY,'1');else localStorage.removeItem(KEY)}catch{}}
+function sendPcm(frame){
+ if(!ws||!ready||!frame.length)return;
+ if(hooks.gpt){ws.send(JSON.stringify({type:'input_audio_buffer.append',audio:Live.toBase64(frame)}));return}
+ ws.send(JSON.stringify({realtimeInput:{audio:{mimeType:'audio/pcm;rate=16000',data:Live.toBase64(frame)}}}));
+}
+function speaking(){return !!player&&player.state==='running'&&nextAt>player.currentTime}
+let talking=false;
+function hush(){for(const s of sources){try{s.stop()}catch{}}sources=[];nextAt=0;talking=false}
+function play(part){
+ if(!player)return;
+ if(player.state!=='running'){
+  player.resume().catch(()=>{});
+  hooks.onState?.('답변 소리가 보류됨 · 화면을 한 번 눌러 주세요');
+  lastActive=Date.now();return;
+ }
+ if(!talking){talking=true;hooks.onState?.('답변 중 · 끼어들어도 됩니다')}
+ const rate=+(/rate=(\d+)/.exec(part.mimeType||'')?.[1]||24000);
+ const bin=atob(part.data),n=bin.length>>1;
+ if(!n)return;
+ const buf=player.createBuffer(1,n,rate),ch=buf.getChannelData(0);
+ for(let i=0;i<n;i++){let v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>=32768)v-=65536;ch[i]=v/32768}
+ const src=player.createBufferSource();
+ src.buffer=buf;src.connect(player.destination);
+ nextAt=Math.max(nextAt,player.currentTime+0.05);
+ src.start(nextAt);nextAt+=buf.duration;
+ sources.push(src);
+ src.onended=()=>{sources=sources.filter(s=>s!==src)};
+ lastActive=Date.now();
+}
+function cleanup(){
+ clearInterval(timer);timer=0;window.Usage?.live(false);
+ const old=ws;ws=null;ready=false;queue=[];
+ try{old?.close()}catch{}
+ hush();
+ player?.close().catch(()=>{});player=null;
+}
+function finish(message){const end=hooks.onEnd;hooks={};cleanup();end?.(message)}
+function stop(){hooks={};cleanup()}
+function begin(pcm){
+ ready=true;startedAt=lastActive=Date.now();window.Usage?.live(true);
+ if(pcm)for(let i=0;i<pcm.length;i+=3200)sendPcm(pcm.subarray(i,i+3200));
+ for(const frame of queue)sendPcm(frame);
+ queue=[];
+ hooks.onState?.('대화 중 · 편하게 말씀하세요');
+ timer=setInterval(()=>{
+  const now=Date.now();
+  if(now-startedAt>MAX_MS){finish('5분 제한으로 대화 종료');return}
+  if(speaking()){lastActive=now;return}
+  if(now-lastActive>IDLE_MS)finish('');
+ },1000);
+}
+// Live 대화를 답변 칸에 글자로 남긴다. 최근 20개 문답을 이 탭 메모리에만 둔다.
+let cur={heard:'',said:'',shot:''},fresh=true,noText=false;
+const past=[];
+function turn(){
+ if(!fresh)return;
+ fresh=false;
+ if(cur.heard.trim()||cur.said.trim()||cur.shot)past.push(cur);
+ while(past.length>20)past.shift();
+ cur={heard:'',said:'',shot:''};
+}
+function row(t,done){
+ const out=[];
+ if(t.shot){const img=document.createElement('img');img.src=t.shot;img.alt='보낸 사진';img.style.cssText='display:block;width:100%;border-radius:14px;margin:8px 0';out.push(img)}
+ if(t.heard.trim()){const d=document.createElement('div');d.textContent=t.heard.trim();d.className='me';out.push(d)}
+ if(done&&t.said.trim()){const d=document.createElement('div');d.textContent=t.said.trim();d.className='ai';out.push(d)}
+ return out;
+}
+function paintTalk(){
+ // render()가 #answer를 다시 그려도 기록이 사라지지 않도록 컨테이너를 고정한다.
+ let box=document.querySelector('#answer');
+ if(!box)return;
+ if(!past.length&&!cur.heard&&!cur.said&&!cur.shot)return;
+ box.dataset.live='1';
+ let p=box.querySelector('p');
+ if(!p){p=document.createElement('p');box.append(p)}
+ const tag=box.querySelector('small');if(tag&&ws)tag.textContent='Gemini · Live';
+ // 촬영 미리보기(#cam-shot)를 여기서 지우면 전사문이 올 때마다 사진이 사라져 확인할 수 없다.
+ let log=box.querySelector('#talk-log');
+ if(!log){log=document.createElement('div');log.id='talk-log';p.before(log)}
+ log.replaceChildren(...past.flatMap(t=>row(t,true)),...row(cur,false));
+ p.textContent=cur.said.trim();
+ p.scrollIntoView({block:'nearest'});
+}
+// 글 질문과 발화별 음성 답변도 같은 대화 기록에 남긴다.
+function next(heard){fresh=true;turn();cur.heard=heard||'';paintTalk()}
+// 네이티브는 같은 턴의 전사문을 점점 길게 보낸다. 앞부분이 같으면 같은 말풍선에 이어 붙이고,
+// 달라지면 새 턴으로 넘긴다. 매번 turn()을 부르면 "지금", "지금 몇", "지금 몇시"가 따로 쌓인다.
+function reply(heard,said){
+ const h=heard||'',s=said||'';
+ if((h&&!h.startsWith(cur.heard))||(s&&!s.startsWith(cur.said))){fresh=true;turn()}
+ if(h)cur.heard=h;
+ cur.said=s;
+ fresh=true;paintTalk()
+}
+// 네이티브가 찍은 사진을 대화 기록에 남긴다. 화면이 그려졌으면 true를 돌려준다.
+function setShot(url){
+ if(!url)return false;
+ cur.shot=url;fresh=true;paintTalk();
+ return !!document.querySelector('#answer');
+}
+function clearTalk(){
+ past.length=0;cur={heard:'',said:'',shot:''};fresh=true;
+ document.querySelector('#talk-log')?.remove();
+ const p=document.querySelector('#answer p');if(p)p.textContent='대화를 지웠습니다.';
+}
+function handle(m){
+ const c=m.serverContent;
+ if(c){
+  if(c.interrupted)hush();
+  if(c.inputTranscription?.text){turn();cur.heard+=c.inputTranscription.text;paintTalk()}
+  if(c.outputTranscription?.text){turn();cur.said+=c.outputTranscription.text;paintTalk()}
+  for(const p of c.modelTurn?.parts||[])if(p.inlineData?.data)play(p.inlineData);
+  if(c.turnComplete){fresh=true;talking=false;hooks.onState?.('대화 중 · 이어서 말씀하세요')}
+ }
+ if(m.toolCall)takePhoto(m.toolCall,ws);if(m.goAway)finish('세션 시간이 다 되어 종료');
+}
+function start(options={}){
+ stop();hooks=options;
+ return new Promise((resolve,reject)=>{
+  let settled=false,sock;
+  try{sock=new WebSocket('ws://'+location.hostname+':'+(+location.port+1)+(options.gpt?'/realtime':'/live'))}catch(e){hooks={};reject(e);return}
+  ws=sock;
+  try{player=new AudioContext();{const sk=window.Roles?.speaker?.();if(sk&&player.setSinkId)player.setSinkId(sk).catch(()=>{})}player.resume().catch(()=>{})}catch{player=null}
+  const guard=setTimeout(()=>{if(!settled)sock.close()},10000);
+  sock.onopen=()=>sock.send(JSON.stringify(options.gpt?{type:'session.update',session:{type:'realtime',instructions:SYSTEM,output_modalities:['audio']}}:{setup:{
+   model:'models/'+MODEL,
+   generationConfig:{responseModalities:['AUDIO']},...(noText?{}:{inputAudioTranscription:{},outputAudioTranscription:{}}),
+   ...photoSetup(),systemInstruction:{parts:[{text:SYSTEM+camRule()+' 현재 시각은 '+new Date().toLocaleString('ko-KR')+'입니다.'}]}
+  }}));
+  sock.onmessage=e=>{
+   if(ws!==sock)return;
+   let m;try{m=JSON.parse(e.data)}catch{return}
+   if(options.gpt){
+    if(m.type==='session.updated'&&!settled){settled=true;clearTimeout(guard);begin();resolve()}
+    if(m.type==='response.output_audio.delta')play({data:m.delta});
+    if(m.type==='response.output_audio_transcript.delta'){turn();cur.said+=m.delta;paintTalk()}
+    if(m.type==='input_audio_buffer.speech_started')hush();
+    if(m.type==='response.done'){fresh=true;hooks.onState?.('GPT 대화 중 · 이어서 말씀하세요')}
+    if(m.type==='error'){if(settled)finish('GPT 요청 실패');else sock.close()}
+    return;
+   }
+   if(m.setupComplete&&!settled){settled=true;clearTimeout(guard);begin(options.pcm);resolve();return}
+   handle(m);
+  };
+  sock.onclose=e=>{
+   clearTimeout(guard);
+   const why=REASONS[e.code]||'';
+   if(ws!==sock){if(!settled){settled=true;reject(Error('중지됨'))}return}
+   if(!settled){settled=true;hooks={};cleanup();if(!options.gpt&&!why&&!noText){noText=true;reject(Error('글자 표시를 끄고 다시 시도합니다 · 한 번 더 불러 주세요'));return}reject(Error(why||'연결 종료 '+e.code));return}
+   finish(why);
+  };
+ });
+}
+function feed(frame){
+ if(!ws)return;
+ let sum=0;for(const x of frame)sum+=x*x;
+ if(Math.sqrt(sum/frame.length)/32768>0.006)lastActive=Date.now();
+ if(!ready){if(queue.length<200)queue.push(frame);return}
+ sendPcm(frame);
+}
+for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>{player?.resume().catch(()=>{})},true);
+window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,next,reply,shot:setShot,clear:clearTalk,active:()=>!!ws};
+})();

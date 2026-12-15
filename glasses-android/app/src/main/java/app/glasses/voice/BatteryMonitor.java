@@ -1,0 +1,183 @@
+package app.glasses.voice;
+
+import android.bluetooth.*;
+import android.content.*;
+import android.os.*;
+import java.util.*;
+
+// Only monitor addresses supplied by the current Bluetooth audio routes.
+final class BatteryMonitor extends BroadcastReceiver {
+    private static final UUID SERVICE=UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID LEVEL=UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+    private static final String REPORT="android.bluetooth.device.action.BATTERY_LEVEL_CHANGED";
+    private final Main host;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Map<String,Long> measured=new HashMap<>();
+    private final Map<String,Integer> levels=new HashMap<>();
+    private final Set<String> systemReports=new HashSet<>();
+    private boolean registered;
+    private final Map<Integer,BluetoothProfile> proxies=new HashMap<>();
+    private BluetoothAdapter adapter;
+    private final BluetoothProfile.ServiceListener profiles=new BluetoothProfile.ServiceListener(){
+        public void onServiceConnected(int profile,BluetoothProfile proxy){
+            if(!registered){adapter.closeProfileProxy(profile,proxy);return;}
+            proxies.put(profile,proxy);
+            if(watching)host.refresh();
+        }
+        public void onServiceDisconnected(int profile){proxies.remove(profile);if(watching)host.refresh();}
+    };
+    String address(String raw,int routeCount){
+        String address=raw.toUpperCase(Locale.ROOT);
+        if(valid(address))return address;
+        BluetoothProfile headset=proxies.get(BluetoothProfile.HEADSET);
+        if(routeCount==1&&headset!=null)try{
+            List<BluetoothDevice> devices=headset.getConnectedDevices();
+            if(devices.size()==1)return devices.get(0).getAddress();
+        }catch(SecurityException ignored){}
+        return "";
+    }
+    private boolean valid(String address){
+        return BluetoothAdapter.checkBluetoothAddress(address)&&!address.equals("02:00:00:00:00:00")&&!address.equals("00:00:00:00:00:00");
+    }
+    void connectProfile(){
+        if(adapter!=null||host.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=0)return;
+        adapter=host.getSystemService(BluetoothManager.class).getAdapter();
+        if(adapter==null)return;
+        for(int id:new int[]{BluetoothProfile.HEADSET,BluetoothProfile.A2DP,BluetoothProfile.HEARING_AID,BluetoothProfile.LE_AUDIO}){
+            if(id==BluetoothProfile.LE_AUDIO&&Build.VERSION.SDK_INT<33)continue;
+            try{adapter.getProfileProxy(host,profiles,id);}catch(RuntimeException ignored){}
+        }
+    }
+    Map<String,BluetoothDevice> connected(Map<String,Set<String>> roles){
+        Map<String,BluetoothDevice> result=new LinkedHashMap<>();
+        for(var entry:proxies.entrySet()){
+            String role=switch(entry.getKey()){
+                case BluetoothProfile.HEADSET -> "통화";
+                case BluetoothProfile.A2DP -> "미디어";
+                case BluetoothProfile.LE_AUDIO -> "LE 오디오";
+                default -> "보청기";
+            };
+            try{for(BluetoothDevice device:entry.getValue().getConnectedDevices()){
+                result.put(device.getAddress(),device);
+                roles.computeIfAbsent(device.getAddress(),k->new LinkedHashSet<>()).add(role);
+            }}catch(RuntimeException ignored){}
+        }
+        try{for(BluetoothDevice device:host.getSystemService(BluetoothManager.class).getConnectedDevices(BluetoothProfile.GATT)){
+            result.put(device.getAddress(),device);
+            roles.computeIfAbsent(device.getAddress(),k->new LinkedHashSet<>()).add("BLE");
+        }}catch(RuntimeException ignored){}
+        return result;
+    }
+    void retry(){
+        attempted.clear();
+        connectProfile();
+        host.refresh();
+    }
+    private void remember(String address,int value,boolean system){
+        levels.put(address,value);measured.put(address,System.currentTimeMillis());
+        if(system)systemReports.add(address);else systemReports.remove(address);
+        if(watching)host.refresh();
+    }
+    String detail(String address){
+        if(!valid(address))return "기기 주소 미제공";
+        if(levels.containsKey(address))return (systemReports.contains(address)?"Android":"BLE")+" "+
+          new java.text.SimpleDateFormat("HH:mm",Locale.KOREA).format(new Date(measured.get(address)));
+        return pending.containsKey(address)?"조회 중":"기기 잔량 정보 대기";
+    }
+    private final Map<String,BluetoothGatt> pending=new HashMap<>();
+    private final Map<String,Long> attempted=new HashMap<>();
+    private boolean watching;
+    BatteryMonitor(Main host){this.host=host;}
+    private final Runnable poll=new Runnable(){
+        public void run(){if(watching){host.refresh();main.postDelayed(this,15000);}}
+    };
+    void start(){
+        if(watching)return;
+        watching=true;
+        if(!registered){
+            IntentFilter filter=new IntentFilter(REPORT);
+            if(Build.VERSION.SDK_INT>=33)host.registerReceiver(this,filter,android.Manifest.permission.BLUETOOTH_CONNECT,main,Context.RECEIVER_EXPORTED);
+            else host.registerReceiver(this,filter,android.Manifest.permission.BLUETOOTH_CONNECT,main);
+            registered=true;
+        }
+        connectProfile();
+        poll.run();
+    }
+    void stop(){
+        watching=false;
+        main.removeCallbacksAndMessages(null);
+        for(String a:new HashSet<>(pending.keySet()))finish(a,pending.get(a),-1);
+        attempted.clear();
+    }
+    void close(){
+        stop();
+        if(registered)host.unregisterReceiver(this);
+        registered=false;
+        if(adapter!=null)for(var entry:new HashMap<>(proxies).entrySet())
+            adapter.closeProfileProxy(entry.getKey(),entry.getValue());
+        proxies.clear();
+    }
+    @Override public void onReceive(Context c,Intent intent){
+        BluetoothDevice device=intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+        int value=intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL",-1);
+        if(device==null||value<0||value>100)return;
+        String address=device.getAddress();
+        if(valid(address))remember(address,value,true);
+    }
+    void retain(Set<String> connected){
+        for(String a:new HashSet<>(pending.keySet()))if(!connected.contains(a))finish(a,pending.get(a),-1);
+        attempted.keySet().retainAll(connected);
+        // A system report can arrive before Android publishes the audio route.
+        measured.entrySet().removeIf(e->System.currentTimeMillis()-e.getValue()>1800000L);
+        levels.keySet().retainAll(measured.keySet());systemReports.retainAll(measured.keySet());
+    }
+    Integer read(String address){
+        if(!valid(address))return null;
+        long age=System.currentTimeMillis()-measured.getOrDefault(address,0L);
+        if(age<0||age>1800000)levels.remove(address);
+        if(!watching||pending.containsKey(address))return levels.get(address);
+        long now=SystemClock.elapsedRealtime();
+        if(now-attempted.getOrDefault(address,-240000L)<240000)return levels.get(address);
+        attempted.put(address,now);
+        try{
+            BluetoothDevice device=host.getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address);
+            if(device.getType()==BluetoothDevice.DEVICE_TYPE_CLASSIC)return levels.get(address);
+            BluetoothGatt gatt=device.connectGatt(host,false,new BluetoothGattCallback(){
+                @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state){
+                    main.post(()->{
+                        if(pending.get(address)!=g)return;
+                        try{if(status==0&&state==BluetoothProfile.STATE_CONNECTED&&g.discoverServices())return;}
+                        catch(RuntimeException ignored){}
+                        finish(address,g,-1);
+                    });
+                }
+                @Override public void onServicesDiscovered(BluetoothGatt g,int status){
+                    main.post(()->{
+                        if(pending.get(address)!=g)return;
+                        try{
+                            BluetoothGattService s=g.getService(SERVICE);
+                            BluetoothGattCharacteristic ch=s==null?null:s.getCharacteristic(LEVEL);
+                            if(status==0&&ch!=null&&(ch.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)!=0&&g.readCharacteristic(ch))return;
+                        }catch(RuntimeException ignored){}
+                        finish(address,g,-1);
+                    });
+                }
+                @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic ch,int status){
+                    onCharacteristicRead(g,ch,ch.getValue(),status);
+                }
+                @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic ch,byte[] data,int status){
+                    int value=status==0&&LEVEL.equals(ch.getUuid())&&data!=null&&data.length==1?data[0]&255:-1;
+                    main.post(()->finish(address,g,value));
+                }
+            },BluetoothDevice.TRANSPORT_LE);
+            if(gatt!=null){pending.put(address,gatt);main.postDelayed(()->finish(address,gatt,-1),10000);}
+        }catch(RuntimeException ignored){}
+        return levels.get(address);
+    }
+    private void finish(String address,BluetoothGatt g,int value){
+        if(!pending.remove(address,g))return;
+        try{g.close();}catch(RuntimeException ignored){}
+        if(value>=0&&value<=100&&watching)remember(address,value,false);
+        else if(watching&&attempted.containsKey(address))main.post(host::refresh);
+    }
+}

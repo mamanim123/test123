@@ -1,0 +1,240 @@
+'use strict';
+// 홈, 대화 영역, 기능 모음과 하단 탭은 dashboard.js와 toolbox.js에서 함께 그린다.
+const Phone = window.MyAI ? (() => {
+ const send=(action,data={})=>window.MyAI.post(JSON.stringify({action,...data}));
+ const defaults=['','gemini-3.6-flash','gpt-6.1-terra','muse-spark-1.3'];
+ let state=JSON.parse(MyAI.snapshot()),history=[],last='',pending=false;
+ let testTicket=0,lastSample='';
+ window.clearStateLog=()=>{history=[];update()};
+ const names=['',...Glasses.providers];
+ function options(list,id){
+  return list.map(([i,name])=>`<option value="${i}" ${i===id?'selected':''}>${escapeText(name)}</option>`).join('');
+ }
+ function setting(){
+  const id=state.provider, saved=state.saved||{}, name=names[id], live=id===2?'Realtime':'Live';
+  const chips=names.slice(1).map((label,i)=>aiChip(i+1,label,saved[i+1]?'키 저장됨':'미연결',saved[i+1]?'saved':'off',id===i+1)).join('');
+  $('#ai-overview').innerHTML=chips;
+  $('#name-form').onsubmit=e=>{e.preventDefault();action('alias')};
+  $('#auth').innerHTML=`
+   <div id="ai-details">${name} · ${state.configured?'키 저장됨':'미연결'}</div>
+   <div id="ai-proof" ${state.configured?'':'hidden'}>이 휴대폰에 암호화 저장됨 · ${escapeText(state.model)}</div>
+   <button id="key-guide" data-native="guide">API 키 발급 안내 ↗</button>
+   <small>연결 시험은 실제 질문을 보냅니다. 성공하면 키를 이 휴대폰에 암호화해 저장합니다. API 요금이 발생할 수 있습니다.</small>
+   ${keyFields()}
+   ${id!==3?'<button id="live-test" data-native="liveTest">'+live+' 연결 시험</button>':'<button data-native="login">뮤즈 사이트 열기 ↗</button>'}
+  `;
+  $('#model').value=state.model||defaults[id];
+  $('#ai-connect').dataset.native='test';
+  $('#ai-off').dataset.native='clear';
+  if(state.configured){
+   $('#secret').placeholder='저장된 키 사용';
+   $('#ai-connect').textContent='응답 재시험';
+  }
+  $('#settings').insertAdjacentHTML('afterend',`<section id="tools"><h2>앱 업데이트</h2>
+  <article id="mobile-update"><small>PC 설정에서 업데이트 대기를 켜고 USB 또는 무선 디버깅으로 연결하세요.</small>
+  <button class="primary" data-native="update">PC에서 업데이트</button>
+  <small role="status" id="update-state"></small>
+  <button data-native="downloads">다운로드한 APK 열기</button></article>
+  <button data-native="permissions">앱 권한 설정</button></section>`);
+ }
+ function route(){
+  if(!$('#ai-route'))return;
+  const local=$('#engine').value==='local';
+  if($('#live-talk')){
+   $('#live-talk').disabled=!!state.switching;
+   $('#live-talk').checked=!!state.live&&(!local||state.switching);
+  }
+  $('#ai-route').textContent=local?'이 휴대폰에서 처리':names[state.provider]+' · '+(state.live?state.liveModel:state.model);
+ }
+ function bindSettings(){
+  const auth=$('#auth');
+  $('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
+  $('#wake-list').dataset.native='refresh';
+  $('#engine').innerHTML=options([['ai',state.provider===1?'Gemini · 음성 직접 질문':names[state.provider]+' · 한국어 음성 질문'],['local','로컬 호출 · 폰 명령']],state.local?'local':'ai');
+  $('#auto-row').hidden=false;
+  if(state.provider===3)$('#live-row').remove();
+  if(state.provider===2)$('#live-row').lastChild.textContent='자연스러운 대화 · Realtime';
+  $('#voice-once').hidden=false;$('#voice-once').dataset.native='once';
+  $('#wake-controls').onclick=e=>{const b=e.target.closest('[data-native]');if(b){e.stopPropagation();action(b.dataset.native)}};
+  auth.onclick=e=>{
+   const b=e.target.closest('[data-native]');
+   if(b){e.stopPropagation();action(b.dataset.native)}
+  };
+  $('#ai-overview').onclick=e=>{
+   const b=e.target.closest('[data-ai]');if(!b||+b.dataset.ai===state.provider)return;
+   if(state.active)return alert('음성 대화를 먼저 중지하세요.');
+   if($('#secret').value&&!confirm('입력 중인 키를 지우고 전환할까요?'))return;
+   send('provider',{provider:+b.dataset.ai});
+  };
+  $('#model').oninput=$('#secret').oninput=()=>{
+   testTicket++;$('#test-result').textContent='';$('#ai-connect').disabled=false;
+   if($('#live-test'))$('#live-test').disabled=false;
+  };
+  $('#engine').onchange=e=>{
+   if(state.active){e.target.value=state.local?'local':'ai';return alert('음성을 먼저 중지하세요.')}
+   state.local=e.target.value==='local';send('local',{on:state.local});route();
+  };
+  $('#wake-input').onchange=e=>setAudio(+e.target.value);
+  if($('#live-talk'))$('#live-talk').onchange=e=>{
+   const on=e.target.checked;
+   if(on&&!state.configured){
+    e.target.checked=false;
+    if($('#secret').value.trim())return action('test',true);
+    $('#secret').focus();return alert('아래에서 API 키를 한 번 연결하세요.');
+   }
+   send('live',{on,camera:!!Cam.enabled()});
+  };
+  $('#auto-wake').onchange=e=>{
+   const on=e.target.checked;
+   if(on&&!state.local&&!state.configured){e.target.checked=false;$('#secret').focus();return alert('API 키를 입력하고 연결 시험을 눌러 주세요.')}
+   send(on?'auto':'stop',{camera:!!window.Cam?.enabled()});
+  };
+  Cam.mount($('#wake-controls .more-body'));
+  route();
+ }
+ function audioRoles(){
+  return {choices:options(state.devices.map(d=>[d.id,d.name]),state.device),active:state.active};
+ }
+ function deviceActions(){
+  const choices=state.devices.map(d=>[d.id,d.name]);
+  return `<section id="tools"><button data-native="battery">배터리 다시 조회</button><small>잔량이 없으면 앱을 열어 둔 채 블루투스를 다시 연결해 보세요. 휴대폰 설정에만 표시되는 경우도 있습니다.</small><article><label>예비 장치<select id="backup">${options([[-1,'자동 전환 끔'],...choices],state.backup)}</select></label>
+  <small>예비 장치는 일반 호출에서만 사용합니다.</small></article>
+  <button data-native="refresh">권한 확인 · 장치 새로고침</button>
+  <button data-native="bluetooth">블루투스 설정</button>
+  <h2>장치 진단</h2><button data-native="scan">BLE 검색과 서비스 조회</button>
+  <button data-native="profiles">안경 판별 기준</button>
+  <button data-native="inspect">원본 사진 정보 · 전송 없음</button></section>`;
+ }
+ function update(){
+  const routes=s=>JSON.stringify([s.device,s.backup,s.active,s.devices.map(d=>[d.id,d.name])]);
+  const prior=routes(state);
+  state=JSON.parse(MyAI.snapshot());alias=state.alias;
+  if(prior!==routes(state)){
+   if(page===1){const y=$('main').scrollTop;render();$('main').scrollTop=y;return}
+   if($('#wake-input'))$('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
+  }
+  if($('#wake-mic'))$('#wake-mic').textContent='선택한 마이크 · '+(state.devices.find(d=>d.id===state.device)?.name||'미선택');
+  $('#ai-badge').dataset.kind=state.configured?'saved':'off';
+  $('#ai-badge').textContent=names[state.provider]+(state.configured?' · 키 저장됨':' · 미연결');
+  $('#subtitle').textContent=state.local?'로컬 호출':state.live?state.liveModel:state.model;
+  // 상단 제목 옆에 빌드 버전과 시각을 보여 준다. 이 값이 바뀌지 않았으면 새 APK가 설치되지 않은 것이다.
+  const ver=$('#app-version');
+  if(ver)ver.textContent='v'+(state.version||'?')+(state.buildTime?' · '+state.buildTime:'');
+  if($('#auto-wake')){
+   $('#auto-wake').checked=!!state.auto;$('#auto-wake').disabled=!!state.switching;
+   $('#engine').value=state.local?'local':'ai';
+   route();
+  }
+  if($('#voice-once'))$('#voice-once').disabled=!!state.active;
+  if($('#wake-input'))$('#wake-input').disabled=!!state.active;
+  if($('#update-state')){
+   $('#update-state').textContent=state.updateStatus||'';
+   $('[data-native="update"]').disabled=!!state.updating;
+  }
+  const active=state.active;
+  $('#listen').textContent=active?'음성 중지':'음성 시작';
+  const mode=state.local?'로컬':names[state.provider]+(state.streaming||state.live&&(!active||state.auto)?(state.provider===2?' Realtime':' Live'):'');
+  const phase=state.status||'대기';
+  const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
+  const indicator=$('#home-state');
+  if(indicator)indicator.dataset.active=active?'true':'false';
+  if($('#wake-status').textContent!==status)$('#wake-status').textContent=status;
+  if(last!==status){history.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+status);history.length=Math.min(history.length,60);last=status}
+  if($('#wake-log-body'))$('#wake-log-body').textContent=history.join('\n');
+  if(indicator&&indicator.textContent!==status)indicator.textContent=status;
+  battRows=state.connected??state.devices.filter(d=>d.bluetooth);
+  const info=$('#connection-note');
+  if(info)info.textContent=state.connectionNote||'마이크 목록에는 통화 가능한 장치만 표시됩니다.';
+  paintBatt();
+  Usage.mic(!!active);Usage.live(!!state.streaming);
+  const sample=JSON.stringify(battRows);
+  if(sample!==lastSample||Date.now()-battAt>=240000){
+   lastSample=sample;battAt=Date.now();recordBattery(battRows);
+  }
+  const hero=$('[data-voice] span');
+  if(hero)hero.innerHTML=active?'음성 중지<small>'+escapeText(mode)+' · '+(state.auto?'자동 대기 켜짐':'마이크 사용 중')+'</small>':'말로 대화하기<small>'+(state.live&&!state.local?'눌러서 실시간 대화 시작':'“'+escapeText(alias)+'야” · 눌러서 질문')+'</small>';
+ }
+ function setAudio(device,backup=state.backup){
+  if(state.active)return;
+  state.device=device;state.backup=backup===device?-1:backup;
+  send('route',{device,backup:state.backup});
+  if($('#backup'))$('#backup').value=state.backup;
+  refreshDevices();
+ }
+ function mount(){
+  document.body.classList.add('android');
+  testTicket++;
+  if(page===3){setting();bindSettings()}
+  if(page===1){
+   loadMedia(false);
+   $('#backup').disabled=!!state.active;
+   $('#backup').onchange=()=>setAudio(+$('#role-mic').value,+$('#backup').value);
+  }
+  $('#listen').onclick=voice;
+  $('#ask').onsubmit=e=>{
+   e.preventDefault();
+   const input=$('#ask input'),q=input.value.trim();
+   if(!q||pending)return;
+   const local=Glasses.localReply(q);
+   if(!local&&!/^(기억해 |기억 검색 )/.test(q)&&!state.configured)return alert('설정에서 API 키를 연결하세요.');
+   input.value='';pending=true;LiveTalk.next(q);
+   if(local)return answer(local);
+   $('#answer p').textContent='답변을 기다리고 있어요.';
+   send('ask',{text:q});
+  };
+  update();
+ }
+ function answer(text){pending=false;LiveTalk.reply('',text)}
+ function talk(heard,said){pending=false;LiveTalk.reply(heard||'',said||'')}
+ function voice(){send(state.active?'stop':'voice',{camera:!!window.Cam?.enabled()})}
+ function tested(ticket,ok,message){
+  if(ticket!==testTicket||!$('#test-result'))return;
+  const result=$('#test-result');
+  if(ok){
+   $('#secret').value='';update();route();
+   const chip=$('#ai-overview [aria-pressed=true]');
+   if(state.configured){
+    chip.dataset.kind='saved';chip.querySelector('small').textContent='키 저장됨';
+    $('#ai-details').textContent=names[state.provider]+' · 키 저장됨';
+    $('#ai-proof').hidden=false;$('#ai-proof').textContent='이 휴대폰에 암호화 저장됨 · '+state.model;
+   }
+  }
+  result.dataset.ok=String(ok);result.textContent=message;
+  $('#ai-connect').disabled=false;
+  $('#ai-connect').textContent=state.configured?'응답 재시험':'연결 시험';
+  if($('#live-test'))$('#live-test').disabled=false;
+ }
+ function action(name,enableLive=false){
+  if(name==='test'||name==='liveTest'){
+   const provider=state.provider,model=$('#model').value.trim(),key=$('#secret').value.trim();
+   const ticket=++testTicket;
+   if(!model||(!key&&!state.configured))return tested(ticket,false,'모델 ID와 API 키를 입력하세요.');
+   if(name==='liveTest'&&(key||!state.configured))return tested(ticket,false,'먼저 일반 연결 시험으로 키를 저장하세요.');
+   $('#ai-connect').disabled=true;
+   if($('#live-test'))$('#live-test').disabled=true;
+   $('#test-result').removeAttribute('data-ok');
+   $('#test-result').textContent='연결 확인 중…';
+   send('test',{provider,model,key,ticket,enableLive,liveTest:name==='liveTest'});return;
+  }
+  if(name==='alias')return send(name,{alias:$('#alias').value.trim()});
+  if(name==='clear'&&!confirm(names[state.provider]+' 키를 삭제하고 음성을 중지할까요?'))return;
+  send(name);
+ }
+ function changed(){const y=$('main').scrollTop;update();render();$('main').scrollTop=y}
+ async function photo(token){
+  let data='',why='';
+  try{if(!Cam.enabled())why='카메라 사용 꺼짐';else if(document.hidden)why='화면 가림';else data=(await Cam.capture()).data}catch(e){why='촬영 실패 '+e.name+' '+e.message}
+  if(!data)console.log('CAMERA_PHOTO '+why);
+  // camera.js가 #answer 앞에 따로 꿒는 미리보기(#cam-shot)는 다음 촬영 때 지워진다.
+  // 대화 기록(#talk-log)에 넣어 두면 전사문이 와도 사라지지 않고 계속 확인할 수 있다.
+  if(data&&window.LiveTalk?.shot){
+   document.querySelector('#cam-shot')?.remove();
+   window.LiveTalk.shot('data:image/jpeg;base64,'+data);
+  }
+  send('frame',{token,data:Cam.enabled()&&!document.hidden?data:''});
+ }
+ function back(){if(page===0&&!$('#tools'))return send('exit');page=0;render()}
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
+ setInterval(()=>{if(!document.hidden)update()},350);
+ return {audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,answer,talk,changed,back};
+})() : null;

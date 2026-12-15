@@ -1,0 +1,501 @@
+package app.glasses.voice;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import org.json.*;
+import static android.Manifest.permission.*;
+
+public class Main extends Activity {
+    private static final String ORIGIN="https://appassets.androidplatform.net";
+    private WebView web;
+    private DeviceProbe probe;
+    private final BatteryMonitor batteries=new BatteryMonitor(this);
+    final Cloud photoClient=new Cloud();
+    private final Cloud textClient=new Cloud();
+    private final Cloud testClient=new Cloud();
+    private volatile Realtime liveTest;
+    private boolean testing;
+    private final Handler updates=new Handler(Looper.getMainLooper());
+    private String updateId="";
+    private long updateStarted;
+    private boolean acknowledged;
+    private String updateStatus="";
+    String photoPrompt;
+    String model="",key="",alias;
+    private static final String[] MODELS={"","gemini-3.6-flash","gpt-6.1-terra","muse-spark-1.3"};
+    private static final String[] LIVE={"","gemini-4-live","gpt-realtime-2.1",""};
+    boolean live,local;
+    private volatile String switching="";
+    private volatile boolean nextAuto,nextLive;
+    private int switchId;
+    int provider=1,device=-1,backup=-1;
+    private volatile String snapshot="{}";
+    private JSONArray devices=new JSONArray(), connectedDevices=new JSONArray();
+    private String connectionNote="";
+    private LinearLayout root;
+    TextView status;
+
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        getWindow().setDecorFitsSystemWindows(false);
+        getFilesDir();
+        alias=getPreferences(0).getString("name","마마");
+        ui=new java.lang.ref.WeakReference<>(this);
+        select(getPreferences(0).getInt("ai",1));
+        status=new TextView(this){
+            @Override public void setText(CharSequence message,BufferType type){
+                super.setText(message,type);
+                if(message!=null&&message.length()>0)Toast.makeText(Main.this,message,Toast.LENGTH_SHORT).show();
+            }
+        };
+        probe=new DeviceProbe(this);
+        refresh();
+        web=new WebView(this);
+        // 폰 화면에서 실제로 무슨 일이 나는지 PC 크롬 개발자도구로 붙어 보려면 필요하다.
+        WebView.setWebContentsDebuggingEnabled(true);
+        web.setBackgroundColor(0xff171824);
+        // WebView 자체에 패딩을 주면 CSS 뷰포트가 시스템 바까지 그려진다.
+        FrameLayout viewport=new FrameLayout(this);
+        viewport.setBackgroundColor(0xff171824);
+        viewport.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        viewport.setOnApplyWindowInsetsListener((v,insets)->{
+            var bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        WebSettings settings=web.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){
+                // 카메라만 요청해도, 카메라+마이크를 함께 요청해도 승인한다.
+                // hasWindowFocus()를 요구하면 알림·키보드 때문에 목록 조회가 실패한다.
+                boolean origin=ORIGIN.equals(request.getOrigin().toString().replaceFirst("/$",""));
+                java.util.List<String> grant=new java.util.ArrayList<>();
+                for(String r:request.getResources()){
+                    if(PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)&&checkSelfPermission(CAMERA)==0)grant.add(r);
+                    else if(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)&&checkSelfPermission(RECORD_AUDIO)==0)grant.add(r);
+                }
+                if(origin&&!grant.isEmpty())request.grant(grant.toArray(new String[0]));
+                else request.deny();
+            }
+            @Override public boolean onConsoleMessage(ConsoleMessage m){
+                android.util.Log.i("WebConsole",m.messageLevel()+" "+m.message()+" @"+m.sourceId()+":"+m.lineNumber());
+                return true;
+            }
+        });
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest r){return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
+                Uri uri=request.getUrl();
+                String path=uri.getPath();
+                if(ORIGIN.equals(uri.getScheme()+"://"+uri.getAuthority())&&path!=null
+                        &&path.matches("/[a-zA-Z0-9_/-]+\\.(html|js|css)")&&"GET".equals(request.getMethod())){
+                    String mime=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":"text/html";
+                    try{
+                        return new WebResourceResponse(mime,"UTF-8",200,"OK",Map.of(
+                          "Cache-Control","no-store",
+                          "Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'none'; form-action 'none'; base-uri 'none'"),
+                          getAssets().open("web"+path));
+                    }catch(IOException ignored){}
+                }
+                return new WebResourceResponse("text/plain","UTF-8",404,"Missing",null,null);
+            }
+        });
+        web.addJavascriptInterface(new Bridge(),"MyAI");
+        setContentView(viewport);
+        viewport.requestApplyInsets();
+        web.loadUrl(ORIGIN+"/dashboard.html");
+        if(!getPreferences(0).getBoolean("requested.camera.v5",false)){
+            getPreferences(0).edit().putBoolean("requested.camera.v5",true).apply();
+            requestMissing();
+        }
+    }
+
+    void requestMissing(){
+        String[] all=Build.VERSION.SDK_INT>=33?new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN,POST_NOTIFICATIONS}
+                :new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN};
+        String[] missing=Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
+        if(missing.length>0)requestPermissions(missing,1);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
+        super.onRequestPermissionsResult(code,p,results);
+        batteries.retry();changed();
+    }
+    @Override public void onResume(){super.onResume();batteries.start();Realtime.visible=new java.lang.ref.WeakReference<>(this);}
+    @Override public void onPause(){if(Realtime.visible.get()==this)Realtime.visible.clear();batteries.stop();super.onPause();}
+    // 촬영 요청은 포커스와 무관하게 전달한다. 화면이 꺼져 있거나 알림이 떠 있으면 hasWindowFocus가 false가 되어
+    // 8초 타임아웃 후 "사진을 받지 못했습니다"로 끝났다. 대화 중에는 항상 포커스가 있다고 볼 수 없다.
+    void capture(String token){js("Phone.photo("+JSONObject.quote(token)+")");}
+    private void select(int id){
+        SharedPreferences prefs=getPreferences(0);
+        provider=id;key=Keys.read(prefs,id);model=prefs.getString("model."+id,MODELS[id]);
+        live=id!=3&&prefs.getBoolean("live."+id,false);
+        local=prefs.getBoolean("local",false);
+        prefs.edit().putInt("ai",id).apply();
+    }
+    void refresh(){
+        Set<String> connected=new HashSet<>();
+        Set<Integer> ids=new HashSet<>();
+        devices=new JSONArray();
+        connectedDevices=new JSONArray();
+        boolean allowed=checkSelfPermission(BLUETOOTH_CONNECT)==0;
+        connectionNote=allowed?"":"주변 기기 권한을 허용하세요.";
+        try{
+            if(allowed){
+                Map<String,Set<String>> roles=new LinkedHashMap<>();
+                var bluetooth=batteries.connected(roles);
+                var routes=getSystemService(AudioManager.class).getAvailableCommunicationDevices();
+                int btCount=(int)routes.stream().filter(Listen::bluetooth).count();
+                for(AudioDeviceInfo d:routes){
+                    boolean bt=Listen.bluetooth(d);
+                    if(!bt&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
+                    ids.add(d.getId());
+                    JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",bt)
+                        .put("name",bt?d.getProductName().toString():"휴대폰 스피커");
+                    if(bt){
+                        String address=batteries.address(d.getAddress(),btCount);
+                        if(!address.isEmpty())roles.computeIfAbsent(address,k->new LinkedHashSet<>()).add("통화");
+                        else connectedDevices.put(new JSONObject().put("name",d.getProductName().toString()).put("role","통화").put("batteryInfo","기기 주소 미제공"));
+                    }
+                    devices.put(row);
+                }
+                for(var entry:roles.entrySet()){
+                    String address=entry.getKey();
+                    connected.add(address);
+                    var bt=bluetooth.get(address);
+                    String name=bt==null?null:bt.getName();
+                    if(name==null||name.isEmpty()){
+                        for(AudioDeviceInfo d:routes)if(address.equalsIgnoreCase(d.getAddress())){name=d.getProductName().toString();break;}
+                    }
+                    connectedDevices.put(new JSONObject().put("name",name==null?"블루투스 기기":name)
+                        .put("role",String.join(" · ",entry.getValue()))
+                        .put("battery",batteries.read(address)).put("batteryInfo",batteries.detail(address)));
+                }
+            }
+            batteries.retain(connected);
+            if(!ids.contains(backup))backup=-1;
+            if(!ids.contains(device)){
+                device=-1;
+                for(int i=0;i<devices.length();i++){
+                    JSONObject row=devices.getJSONObject(i);
+                    if(row.getBoolean("bluetooth")){device=row.getInt("id");break;}
+                }
+                if(device<0&&devices.length()>0)device=devices.getJSONObject(0).getInt("id");
+                if(device==backup)backup=-1;
+            }
+        }catch(JSONException|SecurityException e){connectionNote="주변 기기 권한과 블루투스 연결을 확인하세요.";}
+        publish();
+    }
+    private void publish(){
+        try{
+            JSONObject saved=new JSONObject();
+            for(int i=1;i<=3;i++)saved.put(""+i,getPreferences(0).contains("key."+i));
+            snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
+                .put("configured",!key.isEmpty()).put("device",device).put("backup",backup).put("devices",devices).put("connected",connectedDevices).put("connectionNote",connectionNote)
+                // 화면 상단에 빌드 버전을 보여 준다. "고쳤다는데 그대로다"를 막기 위해 빌드마다 값이 바뀐다.
+                .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
+                .put("buildTime",BuildConfig.BUILD_TIME).toString();
+        }catch(JSONException ignored){}
+    }
+    private void js(String script){
+        if(web!=null&&!isFinishing()&&!isDestroyed())web.evaluateJavascript(script,null);
+    }
+    private void changed(){publish();js("if(window.MyAI && typeof Phone!=='undefined')Phone.changed()");}
+    private final class Bridge {
+        @JavascriptInterface public String snapshot(){
+            try{
+                String stage=switching;
+                return new JSONObject(snapshot).put("status",stage.isEmpty()?Listen.state:stage)
+                    .put("switching",!stage.isEmpty()).put("streaming",Listen.streaming)
+                    .put("active",Listen.active()).put("auto",stage.isEmpty()?Listen.automatic&&Listen.active():nextAuto)
+                    .put("live",stage.isEmpty()?live:nextLive).toString();
+            }
+            catch(JSONException e){return snapshot;}
+        }
+        @JavascriptInterface public String memory(String q){return Notebook.command(Main.this,q);}
+        @JavascriptInterface public String notes(){
+            JSONArray list=new JSONArray();
+            for(String k:Notebook.find(Main.this,"")){
+                try{list.put(new JSONObject().put("id",k).put("date",Long.parseLong(k))
+                    .put("text",Notebook.notes(Main.this).getString(k,"")));}
+                catch(JSONException|NumberFormatException ignored){}
+            }
+            return list.toString();
+        }
+        @JavascriptInterface public void forget(String id){Notebook.notes(Main.this).edit().remove(id).apply();}
+        @JavascriptInterface public void post(String raw){
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
+                try{dispatch(new JSONObject(raw));}
+                catch(JSONException|RuntimeException e){status.setText("입력과 앱 권한을 확인하세요.");}
+            });
+        }
+    }
+
+    private void dispatch(JSONObject data)throws JSONException{
+        switch(data.getString("action")){
+            case "test" -> test(data);
+            case "ask" -> ask(data.getString("text"));
+            case "provider","local","alias" -> {
+                if(Listen.active()||testing){status.setText("먼저 음성 또는 시험을 종료하세요.");changed();return;}
+                if(data.has("provider")){
+                    int id=data.getInt("provider");if(id<1||id>3)return;
+                    select(id);changed();
+                }else if(data.has("alias")){
+                    String name=data.getString("alias");
+                    if(!name.matches("[가-힣]{1,12}")){status.setText("한글 1~12자로 입력하세요.");return;}
+                    alias=name;getPreferences(0).edit().putString("name",alias).apply();changed();
+                }else{
+                    local=data.getBoolean("on");getPreferences(0).edit().putBoolean("local",local).apply();publish();
+                }
+            }
+            case "login" -> Commands.open(this,new Intent(Intent.ACTION_VIEW,Uri.parse("https://muse.ai/")));
+            case "guide" -> Commands.open(this,new Intent(Intent.ACTION_VIEW,Uri.parse(provider==1?"https://aistudio.google.com/apikey":provider==2?"https://platform.openai.com/api-keys":"https://dev.meta.ai/")));
+            case "frame" -> Realtime.frame(data.getString("token"),data.getString("data"));
+            case "live","auto","once","voice" -> requestVoice(data);
+            case "stop","clear" -> {
+                switchId++;switching="";
+                stopService(new Intent(this,Listen.class));
+                if(data.getString("action").equals("clear")){
+                    if(testing){status.setText("시험 완료 후 삭제하세요.");return;}
+                    getPreferences(0).edit().remove("key."+provider).remove("model."+provider).remove("live."+provider).apply();
+                    select(provider);changed();
+                }
+            }
+            case "route" -> {
+                if(!Listen.active()){
+                    device=data.getInt("device");backup=data.getInt("backup");refresh();
+                }
+            }
+            case "refresh" -> {requestMissing();batteries.retry();}
+            case "battery" -> batteries.retry();
+            case "permissions" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+            case "bluetooth" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+            case "downloads" -> Commands.open(this,new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+            case "update" -> requestUpdate();
+            case "scan" -> probe.start();
+            case "profiles" -> Notebook.profiles(this);
+            case "shortcuts" -> shortcuts();
+            case "writing" -> PhotoQuestion.writing(this);
+            case "photo" -> PhotoQuestion.choose(this);
+            case "selectPhoto","inspect" -> {
+                photoPrompt=data.optString("prompt");
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*"),photoPrompt.isEmpty()?52:51);
+            }
+            case "exit" -> moveTaskToBack(true);
+        }
+    }
+
+    private void test(JSONObject data)throws JSONException{
+        final int ticket=data.getInt("ticket"),id=data.getInt("provider");
+        if(id!=provider)return;
+        final boolean stream=data.optBoolean("liveTest"),enableLive=data.optBoolean("enableLive");
+        final String target=stream?LIVE[id]:data.getString("model"),entered=data.getString("key");
+        final String secret=entered.isEmpty()&&id==provider?key:entered;
+        if(testing||Listen.active()){tested(ticket,false,"진행 중인 시험이나 음성을 먼저 종료하세요.");return;}
+        if((id<1||id>3)||!target.matches("[a-zA-Z0-9._-]+")||secret.isEmpty()){
+            tested(ticket,false,"모델 ID와 API 키를 확인하세요.");return;
+        }
+        testing=true;
+        new Thread(()->{
+            String result;boolean ok=false;
+            try{
+                if(stream){
+                    liveTest=new Realtime(id==2,target);
+                    result=liveTest.test(secret);
+                    ok=result.equals("실시간 세션 연결 성공");
+                }else{
+                    String answer=testClient.ask(id,target,secret,"대한민국의 수도는 어디인가요? 한국어로 도시 이름만 답하세요.");
+                    ok=answer.contains("서울");
+                    result=ok?"응답 확인 · 서울":answer.matches("연결 오류 [0-9]+")?answer:"서울 응답을 확인하지 못했습니다.";
+                }
+            }catch(Exception error){result="연결 실패 · 네트워크, 키와 모델을 확인하세요.";}
+            final String message=result;final boolean success=ok;
+            runOnUiThread(()->{
+                testing=false;liveTest=null;
+                if(isDestroyed()||provider!=id)return;
+                if(success&&!stream){
+                    try{Keys.save(getPreferences(0),id,secret,target);}
+                    catch(Exception e){tested(ticket,false,"응답 성공 · 암호화 저장 실패");return;}
+                    key=secret;model=target;
+                    if(enableLive&&id!=3)saveLive(true);
+                    publish();
+                }
+                tested(ticket,success,success&&!stream?message+" · 키 저장됨":message);
+            });
+        }).start();
+    }
+    private void tested(int ticket,boolean ok,String result){
+        js("Phone.tested("+ticket+","+ok+","+JSONObject.quote(result)+")");
+    }
+
+    private void requestUpdate(){
+        if(!updateId.isEmpty())return;
+        if(Listen.active()||testing){
+            updateStatus="음성과 연결 시험을 먼저 중지하세요.";publish();return;
+        }
+        new AlertDialog.Builder(this).setTitle("연결된 PC에서 업데이트")
+            .setMessage("PC의 현재 소스를 빌드하고 이 앱을 다시 시작합니다. 실행 중인 대화와 임시 API 키는 사라집니다.")
+            .setNegativeButton("취소",null).setPositiveButton("업데이트",(dialog,which)->{
+                updateId=UUID.randomUUID().toString().replace("-","");
+                try{
+                    java.nio.file.Files.write(new File(getFilesDir(),"pc-request").toPath(),updateId.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    updateStarted=SystemClock.elapsedRealtime();
+                    acknowledged=false;updateStatus="PC 응답을 기다리고 있습니다…";publish();
+                    updates.postDelayed(this::pollUpdate,700);
+                }catch(IOException e){finishUpdate("업데이트 요청을 저장하지 못했습니다.");}
+            }).show();
+    }
+    private void finishUpdate(String message){
+        try{java.nio.file.Files.write(new File(getFilesDir(),"pc-request").toPath(),new byte[0]);}
+        catch(IOException ignored){}
+        updateId="";updateStatus=message;publish();
+    }
+    private void pollUpdate(){
+        File file=new File(getFilesDir(),"pc-status");
+        if(file.length()>0&&file.length()<128){
+            try{
+                String reply=new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.US_ASCII).trim();
+                if(reply.equals(updateId+" failed")){finishUpdate("업데이트 실패 · PC 설정에서 원인을 확인하세요.");return;}
+                if(reply.equals(updateId+" building")||reply.equals(updateId+" installing")){
+                    acknowledged=true;
+                    updateStatus=reply.endsWith(" building")?"PC에서 빌드와 서명 확인 중…":"업데이트 설치 중…";
+                    publish();
+                }
+            }catch(IOException ignored){}
+        }
+        if(SystemClock.elapsedRealtime()-updateStarted>(acknowledged?840000:12000)){
+            finishUpdate(acknowledged?"시간 초과 · PC의 설치 상태를 확인하세요.":"PC 설정에서 업데이트 대기를 켜고 연결을 확인하세요.");return;
+        }
+        updates.postDelayed(this::pollUpdate,900);
+    }
+
+    private void ask(String q){
+        // 호출 이름만 보냈으면 대화를 새로 시작하라는 뜻으로 받는다.
+        if(alias!=null&&!alias.isEmpty()){
+            String said=q.replace(" ","");
+            if(said.equals(alias)||said.equals(alias+"야")||said.equals(alias+"아"))q="안녕, 짧게 인사해 줘.";
+        }
+        final String ask=q;
+        String local=Notebook.command(this,ask);
+        if(local!=null){answer(local);return;}
+        if(key.isEmpty()){answer("설정에서 AI 키를 연결하세요.");return;}
+        int id=provider;String token=key,target=model;
+        new Thread(()->{
+            try{answer(textClient.ask(id,target,token,ask));}
+            catch(Exception e){answer("연결 실패 · 키와 모델을 확인하세요.");}
+        }).start();
+    }
+    private void answer(String text){runOnUiThread(()->js("Phone.answer("+JSONObject.quote(text)+")"));}
+    // 음성 대화의 질문과 답변도 대화 탭에 남긴다. Listen/Realtime 스레드에서 부른다.
+    static volatile java.lang.ref.WeakReference<Main> ui;
+    static void echo(String heard,String said){
+        Main m=ui==null?null:ui.get();if(m==null)return;
+        // android-ui.js의 Phone은 const라 window에 없다. typeof로 존재를 확인한다.
+        m.runOnUiThread(()->m.js("if(typeof Phone!=='undefined'&&Phone.talk)Phone.talk("+JSONObject.quote(heard)+","+JSONObject.quote(said)+")"));
+    }
+    private void requestVoice(JSONObject data)throws JSONException{
+        String action=data.getString("action");
+        if(!switching.isEmpty())return;
+        if(testing){status.setText("연결 시험이 끝나면 다시 눌러 주세요.");return;}
+        boolean change=action.equals("live");
+        boolean target=change?data.getBoolean("on"):live;
+        boolean useLocal=local&&!(change&&target);
+        if(!useLocal&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
+        if(change&&!Listen.active()){saveLive(target);return;}
+        boolean auto=action.equals("auto")||(change&&Listen.automatic);
+        boolean once=action.equals("once");
+        boolean stream=target&&!useLocal&&!once;
+        boolean camera=stream&&provider==1&&data.optBoolean("camera");
+        nextAuto=auto;nextLive=target;
+        switching="음성 시작 확인 중";
+        int ticket=++switchId;
+        String info=useLocal?"기기에서만 처리합니다.":(auto?"호출어를 감지한 뒤":"지금부터")+
+            (stream?" 실시간 대화 음성을":provider==1?" 질문 음성을":" 인식한 질문을")+" 전송합니다. 요금이 발생할 수 있습니다.";
+        if(camera)info+=" 앱이 보이는 동안 시각 질문에 카메라 사진 한 장을 전송할 수 있습니다.";
+        if(auto)info+=" 알림에서 중지할 수 있습니다.";
+        if(Listen.active())info="현재 음성을 중지하고 새 모드로 전환합니다. "+info;
+        new AlertDialog.Builder(this).setTitle(useLocal?"로컬 호출":Cloud.names[stream?provider+3:provider]).setMessage(info)
+            .setPositiveButton(Listen.active()?"전환":"시작",(d,w)->{
+                if(ticket!=switchId)return;
+                switching="음성 전환 중";
+                if(Listen.active())stopService(new Intent(this,Listen.class));
+                afterStop(ticket,60,()->{
+                    if(change)saveLive(target);
+                    start(auto,once,camera);
+                });
+            }).setNegativeButton("취소",(d,w)->switching="").setOnCancelListener(d->switching="").show();
+    }
+    private void saveLive(boolean on){
+        live=on&&provider!=3&&!key.isEmpty();
+        if(live)local=false;
+        getPreferences(0).edit().putBoolean("live."+provider,live).putBoolean("local",local).apply();
+        publish();
+    }
+    private void afterStop(int ticket,int attempts,Runnable resume){
+        if(ticket!=switchId)return;
+        if(isDestroyed()||isFinishing()||Realtime.visible.get()!=this){switching="";return;}
+        if(Listen.active()){
+            if(attempts==0){switching="";status.setText("음성 종료 지연 · 다시 전환하세요.");return;}
+            updates.postDelayed(()->afterStop(ticket,attempts-1,resume),100);
+            return;
+        }
+        try{resume.run();}finally{switching="";}
+    }
+    private void start(boolean auto,boolean once,boolean camera){
+        if(checkSelfPermission(RECORD_AUDIO)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0||
+                Build.VERSION.SDK_INT>=33&&checkSelfPermission(POST_NOTIFICATIONS)!=0){
+            requestMissing();status.setText(Listen.state="설정에서 마이크, 주변 기기와 알림 권한을 확인하세요.");return;
+        }
+        if(device<0){status.setText(Listen.state="기기 탭에서 통화 장치를 선택하세요.");return;}
+        boolean streaming=live&&!local&&!once;
+        if(!streaming&&backup==device){status.setText(Listen.state="예비 장치를 다르게 선택하세요.");return;}
+        int mode=local?0:streaming?provider+3:provider;
+        Intent i=new Intent(this,Listen.class).putExtra("backup",backup).putExtra("device",device)
+            .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
+            .putExtra("alias",alias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model);
+        if(!Listen.reserve(key))return;
+        Listen.automatic=auto;Listen.state="마이크 준비 중";
+        try{startForegroundService(i);status.setText("시작 요청 · 알림을 확인하세요.");}
+        catch(RuntimeException e){Listen.release();Listen.state="마이크 실행 불가";status.setText(Listen.state);}
+    }
+    EditText field(String label){
+        EditText x=new EditText(this);x.setSingleLine();x.setHint(label);root.addView(x);return x;
+    }
+    void button(String label,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setOnClickListener(v->action.run());root.addView(b);
+    }
+    private void shortcuts(){
+        ScrollView scroll=new ScrollView(this);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);scroll.addView(root);
+        Commands.settings(this);
+        new AlertDialog.Builder(this).setTitle("전화와 앱").setView(scroll).setNegativeButton("닫기",null).show();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(request==52)PhotoQuestion.inspect(this,data.getData());
+        if(request==51)PhotoQuestion.confirm(this,photoPrompt,data.getData());
+    }
+    @Override public void onBackPressed(){js("Phone.back()");}
+    @Override protected void onDestroy(){
+        updates.removeCallbacksAndMessages(null);
+        if(liveTest!=null)liveTest.stop();
+        batteries.close();probe.close();new Thread(()->{photoClient.cancel();textClient.cancel();testClient.cancel();}).start();
+        web.removeJavascriptInterface("MyAI");web.destroy();web=null;key="";
+        super.onDestroy();
+    }
+}
