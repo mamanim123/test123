@@ -510,7 +510,7 @@ function render(){
  const screens=[home(),page===1?deviceScreen():'','',page===3?settingsPage():'',
  '<h2>기기 사용 상태</h2><small>이 화면을 연 뒤부터 잰 값입니다. 배터리는 4분마다 읽습니다.</small><article id="usage-body" style="margin-top:10px"></article><button data-reset="usage" style="padding:9px 14px;margin-bottom:18px">측정 다시 시작</button><h2>최근 상태 기록</h2><small>음성 상태가 바뀐 순서입니다. 최근 것이 위에 있고, 초기화를 누르거나 새로고침하면 지워집니다.</small><button data-reset="log" style="margin-top:10px;padding:9px 14px">기록 초기화</button><article style="margin-top:10px"><small id="wake-log-body" style="display:block;white-space:pre-wrap;line-height:1.7"></small></article>'];
  if(!Phone&&page===3)screens[3]+='<article id="pc-update"><h2>휴대폰 업데이트</h2><small>USB 또는 무선 디버깅으로 연결한 휴대폰 한 대에서 업데이트 요청을 받습니다. 기존 앱과 같은 서명을 사용합니다.</small><p role="status">연결 상태 확인 중…</p><button type="button" disabled>업데이트 대기 시작</button></article>';
- talk.hidden=page!==2;$('main').hidden=page===2;$('main').innerHTML=screens[page];if(page===2)$('#answer').scrollTop=1e9;
+ talk.hidden=page!==2;$('main').hidden=page===2;$('main').innerHTML=screens[page];if(page===2){window.LiveTalk?.paint?.();$('#answer').scrollTop=1e9}
  if(page===1||page===0)paintBatt();
  if(page===4)paintUsage();
  if(Phone){$('main').scrollTop=0;Phone.mount();return}

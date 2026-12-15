@@ -6,7 +6,44 @@ import android.provider.*;
 
 final class Commands {
  static Intent camera(){return new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);}
- // 설치된 실행 가능 앱을 이름으로 찾는다. 별칭 등록 없이도 "유튜브 열어"가 되게 한다.
+ // 설치된 실행 가능 앱을 이름으로 찾는다. 별칭 등록 없이도 자연어로 모든 설치 앱을 실행한다.
+ private static final java.util.Map<String,String[]> ALIASES=java.util.Map.ofEntries(
+  java.util.Map.entry("카톡",new String[]{"카카오톡","kakaotalk"}),
+  java.util.Map.entry("카카오톡",new String[]{"kakaotalk"}),
+  java.util.Map.entry("유튜브",new String[]{"youtube"}),
+  java.util.Map.entry("인스타",new String[]{"instagram","인스타그램"}),
+  java.util.Map.entry("인스타그램",new String[]{"instagram"}),
+  java.util.Map.entry("크롬",new String[]{"chrome"}),
+  java.util.Map.entry("티맵",new String[]{"tmap"}),
+  java.util.Map.entry("카카오맵",new String[]{"kakaomap"}),
+  java.util.Map.entry("카카오택시",new String[]{"카카오t","kakaot"}),
+  java.util.Map.entry("배민",new String[]{"배달의민족"}),
+  java.util.Map.entry("넷플릭스",new String[]{"netflix"}),
+  java.util.Map.entry("스포티파이",new String[]{"spotify"}),
+  java.util.Map.entry("텔레그램",new String[]{"telegram"}),
+  java.util.Map.entry("지메일",new String[]{"gmail"}),
+  java.util.Map.entry("구글",new String[]{"google"}),
+  java.util.Map.entry("네이버",new String[]{"naver"}),
+  java.util.Map.entry("네이버지도",new String[]{"navermap","nmap"}),
+  java.util.Map.entry("문자",new String[]{"메시지","messages"}),
+  java.util.Map.entry("메시지",new String[]{"messages"}),
+  java.util.Map.entry("달력",new String[]{"캘린더","calendar"}),
+  java.util.Map.entry("사진첩",new String[]{"갤러리","gallery","포토","photos"})
+ );
+ private static int editDistance(String a,String b){
+  int n=a.length(),m=b.length();
+  int[] dp=new int[m+1];
+  for(int j=0;j<=m;j++)dp[j]=j;
+  for(int i=1;i<=n;i++){
+   int prev=dp[0];dp[0]=i;
+   for(int j=1;j<=m;j++){
+    int tmp=dp[j];
+    dp[j]=Math.min(Math.min(dp[j]+1,dp[j-1]+1),prev+(a.charAt(i-1)==b.charAt(j-1)?0:1));
+    prev=tmp;
+   }
+  }
+  return dp[m];
+ }
  static Intent resolve(Context c,String name){
   String want=normalized(name);
   if(want.isEmpty())return null;
@@ -14,9 +51,12 @@ final class Commands {
   var pm=c.getPackageManager();
   ComponentName preferred=saved==null?null:ComponentName.unflattenFromString(saved);
   var list=pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
+  java.util.List<String> candidates=new java.util.ArrayList<>();
+  candidates.add(want);
+  String[] extra=ALIASES.get(want);
+  if(extra!=null)for(String e:extra)candidates.add(normalized(e));
   ComponentName best=null;
   int bestScore=0;
-  boolean ambiguous=false;
   for(var info:list){
    var a=info.activityInfo;
    if(!a.exported||!a.enabled||a.packageName.equals(c.getPackageName()))continue;
@@ -25,19 +65,28 @@ final class Commands {
    String label=normalized(info.loadLabel(pm).toString());
    String app=normalized(a.applicationInfo.loadLabel(pm).toString());
    String pkg=a.packageName.toLowerCase(java.util.Locale.ROOT);
-   int score=label.equals(want)||pkg.equals(want)?4:app.equals(want)?3:
-       pkg.endsWith("."+want)?2:want.length()>=2&&label.startsWith(want)?1:0;
-   if(score>bestScore){bestScore=score;best=component;ambiguous=false;}
-   else if(score>0&&score==bestScore&&!component.equals(best))ambiguous=true;
+   int score=0;
+   for(String cand:candidates){
+    if(cand.isEmpty())continue;
+    int s=0;
+    if(label.equals(cand)||pkg.equals(cand))s=6;
+    else if(app.equals(cand))s=5;
+    else if(pkg.endsWith("."+cand))s=4;
+    else if(cand.length()>=2&&(label.startsWith(cand)||app.startsWith(cand)))s=3;
+    else if(cand.length()>=2&&(label.contains(cand)||app.contains(cand)||pkg.contains(cand)))s=2;
+    else if(cand.length()>=2&&label.length()>=2&&editDistance(cand,label)<=1)s=1;
+    if(s>score)score=s;
+   }
+   if(score>bestScore){bestScore=score;best=component;}
   }
-  if(best==null||ambiguous)return null;
+  if(best==null)return null;
   return Intent.makeMainActivity(best);
  }
  static String normalized(String name){
   return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[ _·-]","").trim();
  }
  static String appRequest(String text){
-  var match=java.util.regex.Pattern.compile("(?i)^open +([a-z0-9._ -]{1,60})$|^(.{1,40}?)(?: 앱)?(?:을|를)? *(?:실행해|열어|켜)(?: *줘| *주세요)?[.!]?$").matcher(text.trim());
+  var match=java.util.regex.Pattern.compile("(?i)^open +([a-z0-9._ -]{1,60})$|^(.{1,40}?)(?: 앱| 어플)?(?:을|를)? *(?:실행시켜|실행해|실행|열어|켜|틀어|띄워|들어가)(?: *줘| *주세요| *해줘)?[.!]?$").matcher(text.trim());
   return match.matches()?(match.group(1)!=null?match.group(1):match.group(2)).trim():null;
  }
  static void chooseAlias(Main m,String alias){
@@ -80,8 +129,8 @@ final class Commands {
    String a=q.replaceFirst("(한테|에게|에)?전화(를)?(걸어|해|하기)?(줘|주세요)?$","");String n=prefs(service).getString("tel:"+a,null);
    if(n==null||a.equals(q))return "전화 별칭을 확인하세요.";
    target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
-  }else if(q.matches(".+(켜|열어|실행해|실행|틀어)(줘|주세요)?")){
-   String a=q.replaceFirst("(켜|열어|실행해|실행|틀어)(줘|주세요)?$","");
+  }else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
+   String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
    if(a.equals("설정"))target=new Intent(Settings.ACTION_SETTINGS);
    else{String saved=prefs(service).getString("app:"+a,null);
     if(saved!=null){var c=ComponentName.unflattenFromString(saved);if(c!=null)target=Intent.makeMainActivity(c);}
