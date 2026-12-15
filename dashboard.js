@@ -165,7 +165,7 @@ function rolePanel(){
  const pick=(key,kind,cur,first)=>{
   if(audio&&kind.startsWith('audio')){
    const opts=key==='mic'?(audio.micChoices||audio.choices):(audio.speakerChoices||audio.choices);
-   return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.active?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
+   return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.testing?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
   }
   const list=mediaList.filter(d=>d.kind===kind),id=cur?.id||'';
   const opts=list.map(d=>`<option value="${escapeText(d.deviceId)}" ${d.deviceId===id?'selected':''}>${escapeText(d.label)}</option>`);
@@ -174,9 +174,10 @@ function rolePanel(){
  };
  const row=(title,body)=>`<label style="display:block;font-size:13px">${title}${body}</label>`;
  return `<h2>역할</h2><article><small>마이크, 스피커, 카메라로 쓸 장치를 고르세요.${Phone||mediaList.length?'':' 목록이 비어 있으면 아래 “장치 목록 읽기”를 누르세요.'}</small>
- ${Phone?`<small>통화 마이크와 스피커는 함께 전환됩니다. ${audio?.active?'변경하려면 음성을 완전히 중지하세요.':'목록에 없으면 블루투스 설정에서 통화에 사용할 기기를 선택하세요.'}</small>`:''}
+ ${Phone?`<button data-native="bluetooth">＋ 새 기기 추가</button><small>블루투스 설정에서 페어링 후 돌아오세요. USB는 연결하면 자동으로 갱신됩니다. 통화용 출력만 대화에 사용됩니다. 음성 중 변경하면 대화가 다시 시작됩니다.</small>`:''}
  ${row('마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
  ${row('스피커 · Live 대화 음성',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
+ ${Phone?`<small id="audio-actual" role="status"></small><button data-native="micCheck">마이크 테스트</button> <button data-native="speakerCheck">스피커 테스트</button><small>음성을 중지하고 테스트하세요. 마이크는 5초간 음량만 측정하고 저장·전송하지 않습니다. 스피커는 짧은 확인음을 냅니다.</small>`:''}
  ${row('카메라',pick('cam','videoinput',cam,'기본 카메라'))}
  ${row('예비 카메라 · 위 카메라가 안 열릴 때',pick('cam2','videoinput',roles.cam2,'사용 안 함'))}
  <button data-roles="1" style="padding:9px 14px">장치 목록 읽기</button></article>`;

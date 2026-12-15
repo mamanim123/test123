@@ -164,7 +164,11 @@ public class Main extends Activity {
     };
     private final AudioManager.OnCommunicationDeviceChangedListener routeChange=device->routesChanged();
     private int userRoute=-1;
-    private String userRouteKey="",userMicKey="";
+    private volatile String audioResult="";
+    private String userRouteKey="",userMicKey="",backupKey="";
+    private volatile boolean audioTesting;
+    private boolean lastCamera,lastOnce;
+    private final AudioProbe audioProbe=new AudioProbe();
     private static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
         String addr=d.getAddress()==null?"":d.getAddress();
@@ -189,6 +193,7 @@ public class Main extends Activity {
         var p=getPreferences(0);
         userRoute=p.getInt("userRoute",-1);
         userRouteKey=p.getString("userRouteKey","");
+        backupKey=p.getString("backupKey","");
         userMicKey=p.getString("userMicKey","");
     }
     static volatile String lastPhotoNote="";
@@ -211,6 +216,7 @@ public class Main extends Activity {
         audio.removeOnCommunicationDeviceChangedListener(routeChange);
         routeHandler.removeCallbacksAndMessages(null);
         if(Realtime.visible.get()==this)Realtime.visible.clear();
+        audioProbe.cancel=true;
         batteries.stop();super.onPause();
     }
     // 촬영 요청은 포커스와 무관하게 전달한다. 화면이 꺼져 있거나 알림이 떠 있으면 hasWindowFocus가 false가 되어
@@ -299,7 +305,7 @@ public class Main extends Activity {
                     // 남겨서 A2DP로만 연결된 기기는 선택 자체가 불가능했다.
                     boolean wireless=bt||d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                         ||d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLE_BROADCAST;
-                    boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET;
+                    boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE;
                     if(!wireless&&!wired&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
                     if(wireless&&!allowed)continue;
                     ids.add(d.getId());
@@ -316,7 +322,7 @@ public class Main extends Activity {
                 }
                 for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
                     boolean bt=Listen.bluetooth(d);
-                    boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET;
+                    boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE;
                     if(!bt&&!wired&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC)continue;
                     if(bt&&!allowed)continue;
                     micList.add(d);
@@ -345,12 +351,14 @@ public class Main extends Activity {
                 }
             }
             batteries.retain(connected);
-            if(!ids.contains(backup))backup=-1;
+            backup=findByKey(routeList,backupKey);
             int restoredOut=findByKey(routeList,userRouteKey);
             if(restoredOut>=0)userRoute=restoredOut;
             if(!ids.contains(userRoute))userRoute=-1;
             // 사용자가 고른 장치를 먼저 살린다. 예전에는 refresh마다 다시 계산해 선택을 덮어썼다.
+            if(!userRouteKey.isEmpty())userRoute=restoredOut;
             if(userRoute>=0&&ids.contains(userRoute))device=userRoute;
+            else if(!userRouteKey.isEmpty()&&backup>=0)device=backup;
             else if(!Listen.active()||!ids.contains(device)){
                 device=AudioChoice.select(headsets,phoneRoute,userRoute,systemRoute,device);
             }
@@ -380,6 +388,7 @@ public class Main extends Activity {
             JSONObject saved=new JSONObject();
             for(int i=1;i<=3;i++)saved.put(""+i,getPreferences(0).contains("key."+i));
             snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
+                .put("audioTesting",audioTesting).put("audioInfo",Listen.active()?AudioProbe.actual:audioResult)
                 .put("configured",!key.isEmpty()).put("device",device).put("micDevice",micDevice).put("backup",backup).put("devices",devices).put("mics",mics).put("paired",paired).put("connected",connectedDevices).put("connectionNote",connectionNote)
                 .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
                 .put("appLabel",getApplicationInfo().loadLabel(getPackageManager()).toString())
@@ -401,6 +410,7 @@ public class Main extends Activity {
                 return new JSONObject(snapshot).put("status",stage.isEmpty()?Listen.state:stage)
                     .put("switching",!stage.isEmpty()).put("streaming",Listen.streaming)
                     .put("events",new JSONArray(Listen.recentEvents()))
+                    .put("audioTesting",audioTesting).put("audioInfo",Listen.active()?AudioProbe.actual:audioResult)
                     .put("waitingWake",Listen.waitingWake).put("active",Listen.active()).put("auto",stage.isEmpty()?Listen.automatic&&Listen.active():nextAuto)
                     .put("live",stage.isEmpty()?live:nextLive).toString();
             }
@@ -459,8 +469,21 @@ public class Main extends Activity {
                     select(provider);changed();
                 }
             }
+            case "micCheck", "speakerCheck" -> {
+                if(audioTesting||Listen.active()||testing)return;
+                if(checkSelfPermission(RECORD_AUDIO)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
+                boolean input=data.optBoolean("input",false);
+                int outId=device,inId=micDevice;
+                audioTesting=true;audioProbe.cancel=false;audioResult="장치 연결 중";publish();
+                new Thread(()->{
+                    String message=audioProbe.run(getSystemService(AudioManager.class),outId,inId,input,s->updates.post(()->{audioResult=s;publish();}));
+                    updates.post(()->{audioTesting=false;audioResult=message;refresh();});
+                },"AudioProbe").start();
+            }
             case "route" -> {
-                if(!Listen.active()){
+                if(!audioTesting){
+                    boolean restart=Listen.active(),autoWake=Listen.automatic;
+                    audioResult="";
                     var audio=getSystemService(AudioManager.class);
                     if(data.has("device")&&data.getInt("device")>=0){
                         int requested=data.getInt("device");
@@ -472,8 +495,17 @@ public class Main extends Activity {
                         micDevice=reqMic;
                         for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS))if(d.getId()==reqMic){userMicKey=deviceKey(d);break;}
                     }
-                    if(data.has("backup"))backup=data.getInt("backup");
+                    if(data.has("backup")){
+                        backup=data.getInt("backup");backupKey="";
+                        for(AudioDeviceInfo d:audio.getAvailableCommunicationDevices())if(d.getId()==backup)backupKey=deviceKey(d);
+                        getPreferences(0).edit().putString("backupKey",backupKey).apply();
+                    }
                     refresh();
+                    if(restart){
+                        int ticket=++switchId;switching="음성 전환 중";
+                        stopService(new Intent(this,Listen.class));
+                        afterStop(ticket,60,()->start(autoWake,lastOnce,lastCamera));
+                    }
                 }
             }
             case "cameraPermission" -> {
@@ -681,6 +713,8 @@ public class Main extends Activity {
         try{resume.run();}finally{switching="";}
     }
     private void start(boolean auto,boolean once,boolean camera){
+        if(audioTesting){status.setText("장치 테스트 중입니다.");return;}
+        lastCamera=camera;lastOnce=once;
         if(checkSelfPermission(RECORD_AUDIO)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0||
                 Build.VERSION.SDK_INT>=33&&checkSelfPermission(POST_NOTIFICATIONS)!=0){
             requestMissing();status.setText(Listen.state="설정에서 마이크, 주변 기기와 알림 권한을 확인하세요.");return;

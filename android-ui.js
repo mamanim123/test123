@@ -95,18 +95,18 @@ const Phone = window.MyAI ? (() => {
   route();
  }
  function audioRoles(){
-  const micList=(state.mics&&state.mics.length)?state.mics:state.devices;
+  const micList=state.mics||[];
   return {
    choices:options(state.devices.map(d=>[d.id,d.name]),state.device),
    speakerChoices:options(state.devices.map(d=>[d.id,d.name]),state.device),
    micChoices:options(micList.map(d=>[d.id,d.name]),state.micDevice??state.device),
-   active:state.active
+   active:state.active,testing:state.audioTesting
   };
  }
  function deviceActions(){
   const choices=state.devices.map(d=>[d.id,d.name]);
   return `<section id="tools"><button data-native="battery">배터리 다시 조회</button><small>잔량이 없으면 앱을 열어 둔 채 블루투스를 다시 연결해 보세요. 휴대폰 설정에만 표시되는 경우도 있습니다.</small><article><label>예비 장치<select id="backup">${options([[-1,'자동 전환 끔'],...choices],state.backup)}</select></label>
-  <small>예비 장치는 일반 호출에서만 사용합니다.</small></article>
+  <small>예비 출력은 주 출력 연결이 끊길 때 사용합니다. 마이크가 사라지면 다시 선택하세요.</small></article>
   <button data-native="refresh">권한 확인 · 장치 새로고침</button>
   <button data-native="bluetooth">블루투스 설정</button>
   <h2>앱 실행</h2><small>음성으로 부를 이름을 입력하고 설치된 앱을 지정할 수 있습니다.</small>
@@ -133,9 +133,11 @@ const Phone = window.MyAI ? (() => {
   const raw=MyAI.snapshot();
   if(poll===true&&raw===lastSnapshot&&Date.now()-battAt<240000)return;
   lastSnapshot=raw;
-  const routes=s=>JSON.stringify([s.device,s.backup,s.active,s.devices.map(d=>[d.id,d.name])]);
+  const routes=s=>JSON.stringify([s.device,s.backup,s.active,s.audioTesting,s.micDevice,s.mics,s.devices.map(d=>[d.id,d.name])]);
   const prior=routes(state);
   state=JSON.parse(raw);alias=state.alias;
+  const actual=$('#audio-actual');
+  if(actual)actual.textContent=state.audioInfo||'대기 중 · 테스트로 실제 경로를 확인하세요.';
   const permissionNote=$('#phone-permissions');
   if(permissionNote){
    const missing=[['cameraPermission','카메라'],['micPermission','마이크'],['btPermission','주변 기기'],['notificationPermission','알림']].filter(([k])=>state[k]===false).map(([,v])=>v);
@@ -195,7 +197,8 @@ const Phone = window.MyAI ? (() => {
   if(hero)hero.innerHTML=active?'음성 중지<small>'+escapeText(mode)+' · '+(state.auto?'자동 대기 켜짐':'마이크 사용 중')+'</small>':'말로 대화하기<small>'+(state.live&&!state.local?'눌러서 실시간 대화 시작':'“'+escapeText(alias)+'야” · 눌러서 질문')+'</small>';
  }
  function setAudio(device=state.device,backup=state.backup,mic=state.micDevice){
-  if(state.active)return;
+  if(state.audioTesting)return;
+  if(state.active&&!confirm('현재 대화를 종료하고 선택한 장치로 음성을 다시 시작할까요? Live 대화 내용은 이어지지 않습니다.')){render();return}
   if(device!==undefined&&device>=0)state.device=device;
   if(mic!==undefined&&mic>=0)state.micDevice=mic;
   state.backup=backup===state.device?-1:backup;
@@ -209,8 +212,12 @@ const Phone = window.MyAI ? (() => {
   if(page===3){setting();bindSettings()}
   if(page===1){
    loadMedia(false);
-   $('#backup').disabled=!!state.active;
-   $('#backup').onchange=()=>setAudio(+$('#role-mic').value,+$('#backup').value);
+   $('#backup').disabled=!!state.audioTesting;
+   $('#backup').onchange=()=>setAudio(state.device,+$('#backup').value);
+   for(const name of ['micCheck','speakerCheck']){
+    const button=$(`[data-native="${name}"]`);
+    if(button){button.disabled=!!state.audioTesting;button.onclick=e=>{e.stopPropagation();if(state.active)return alert('음성을 먼저 중지하세요.');send(name,{input:name==='micCheck'})}}
+   }
   }
   $('#listen').onclick=voice;
   $('#ask').onsubmit=e=>{
@@ -285,7 +292,7 @@ const Phone = window.MyAI ? (() => {
  let timer;
  function schedule(){
   clearTimeout(timer);
-  if(!document.hidden)timer=setTimeout(()=>{if(!document.hidden)update(true);schedule()},state.streaming||state.switching?400:state.active?900:2000);
+  if(!document.hidden)timer=setTimeout(()=>{if(!document.hidden)update(true);schedule()},state.audioTesting?200:state.streaming||state.switching?400:state.active?900:2000);
  }
  document.addEventListener('visibilitychange',schedule);
  schedule();

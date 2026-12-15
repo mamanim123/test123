@@ -7,6 +7,7 @@ if errorlevel 1 goto failed
 if not defined ANDROID_HOME set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
 set /p CODE=<version-code.txt
 set /a MAJOR=CODE/10, MINOR=CODE%%10
+if %CODE% GEQ 40 set /a "MAJOR=4+(CODE-40)/100, MINOR=(CODE-40)%%100"
 set "OUT=%~dp0dist\V%MAJOR%.%MINOR%"
 if not exist "%OUT%" mkdir "%OUT%"
 call "%ANDROID_HOME%\build-tools\35.0.0\apksigner.bat" verify "app\build\outputs\apk\fieldTest\app-fieldTest.apk"

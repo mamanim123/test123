@@ -358,7 +358,19 @@ final class Realtime extends WebSocketListener {
             int offset=0;
             while(!done&&!service.stopped){
                 long now=SystemClock.elapsedRealtime();
-                if(!service.routed(manager,id,mic)&&!service.reselect(manager,id))return "선택한 장치 연결 끊김";
+                if(!service.routed(manager,id,mic)){
+                    mic.stop();
+                    if(!service.reselect(manager,id)){
+                        int fallback=service.backupOut;
+                        if(fallback<0||fallback==id||!service.reselect(manager,fallback))return "출력 연결 끊김";
+                        service.backupOut=id;id=fallback;
+                        Listen.logEvent("Live 예비 출력 전환");
+                    }
+                    service.applyMic(manager,mic);mic.startRecording();
+                    for(int n=0;n<25&&!service.stopped&&!service.routed(manager,id,mic);n++)Thread.sleep(100);
+                    if(!service.routed(manager,id,mic))return "마이크 불일치 · 기기 탭을 확인하세요";
+                    continue;
+                }
                 if(now-start>=300000||now-activity>=(phase.isEmpty()?20000:50000)) return "대화 시간 종료";
                 if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();}
                 if(playing==null){playing=output.poll();offset=0;}

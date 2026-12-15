@@ -27,14 +27,16 @@ public class Listen extends Service {
   int t=d.getType();
   return bluetooth(d)||t==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
    ||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST
-   ||t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
+   ||t==AudioDeviceInfo.TYPE_USB_DEVICE||t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
  }
+ int backupOut=-1;
+ private AudioDeviceInfo chosenInput;
+ private long nextReport;
  volatile int preferredMicId=-1;
  void applyMic(AudioManager a,AudioRecord rec){
   if(preferredMicId<0||rec==null)return;
-  for(AudioDeviceInfo d:a.getDevices(AudioManager.GET_DEVICES_INPUTS)){
-   if(d.getId()==preferredMicId){rec.setPreferredDevice(d);return;}
-  }
+  chosenInput=AudioProbe.input(a,preferredMicId);
+  if(chosenInput!=null&&!rec.setPreferredDevice(chosenInput))logEvent("마이크 선택 거부 · 실제 입력 확인 중");
  }
  volatile Realtime realtime;
  volatile boolean stopped;Thread worker;final Cloud cloud=new Cloud();TextToSpeech voice;
@@ -61,14 +63,13 @@ public class Listen extends Service {
  static class Lost extends Exception {}
  boolean routed(AudioManager a,int id,AudioRecord rec){
   var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
-  if(in==null||out==null||out.getId()!=id)return false;
-  if(preferredMicId>=0){
-   if(in.getId()==preferredMicId)return true;
-   AudioDeviceInfo pref=null;
-   for(AudioDeviceInfo d:a.getDevices(AudioManager.GET_DEVICES_INPUTS))if(d.getId()==preferredMicId){pref=d;break;}
-   if(pref!=null&&pref.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC)return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;
-   if(pref!=null&&bluetooth(pref)&&bluetooth(in))return in.getAddress().isEmpty()||pref.getAddress().isEmpty()||in.getAddress().equals(pref.getAddress());
+  boolean valid=preferredMicId<0?in!=null:AudioProbe.matches(chosenInput,in);
+  if(SystemClock.elapsedRealtime()>=nextReport){
+   nextReport=SystemClock.elapsedRealtime()+350;
+   AudioProbe.actual=(valid&&out!=null&&out.getId()==id?"":"경로 불일치 · ")+"입력: "+AudioProbe.name(in)+" / 통화 출력: "+AudioProbe.name(out);
   }
+  if(!valid||out==null||out.getId()!=id)return false;
+  if(preferredMicId>=0)return true;
   int ot=out.getType();
   if(ot==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||ot==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||ot==AudioDeviceInfo.TYPE_BLE_SPEAKER||ot==AudioDeviceInfo.TYPE_BLE_BROADCAST||ot==AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
    return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC||in.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||in.getType()==AudioDeviceInfo.TYPE_USB_HEADSET;
@@ -127,6 +128,8 @@ public class Listen extends Service {
   var audio=getSystemService(AudioManager.class);var lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"glasses:listen");
   int old=audio.getMode();boolean changed=false;AudioRecord rec=null;String failure="음성 서비스 시작 실패";
   try{lock.acquire(3610000L);
+   AudioProbe.actual="장치 확인 중";
+   backupOut=intent.getIntExtra("backup",-1);
    preferredMicId=intent.getIntExtra("micDevice",-1);
    int provider=intent.getIntExtra("provider",0);
    boolean once=intent.getBooleanExtra("once",false);

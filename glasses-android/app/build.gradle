@@ -6,6 +6,18 @@ def label = code < 40 ? "${code.intdiv(10)}.${code % 10}" : "${4 + minor.intdiv(
 // Advance once per successful APK build, including a combined debug + fieldTest build.
 gradle.buildFinished { result ->
  if (!result.failure && gradle.taskGraph.allTasks.any { it.path in [':app:packageDebug',':app:packageFieldTest',':app:packageRelease'] }) {
+  def dest = rootProject.file("../빌드 파일/V${label}")
+  ['debug':'MaMa-AI', 'fieldTest':'MaMa-AI-Live', 'release':'MaMa-AI-release'].each { variant, name ->
+   def task = gradle.taskGraph.allTasks.find { it.path == ":app:package${variant.capitalize()}" }
+   if (task && !task.state.skipped || task?.state?.upToDate) {
+    def folder = layout.buildDirectory.dir("outputs/apk/${variant}").get().asFile
+    def apk = fileTree(folder) { include '*.apk' }.singleFile
+    java.nio.file.Files.createDirectories(dest.toPath())
+    def target = new File(dest, "${name}.apk")
+    java.nio.file.Files.copy(apk.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    println "Saved APK: ${target}"
+   }
+  }
   counter.text = code.toString() + '\n'
   println "MaMa-AI V ${label}"
  }
