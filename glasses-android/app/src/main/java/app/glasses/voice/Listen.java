@@ -133,7 +133,11 @@ public class Listen extends Service {
     byte[] frame=new byte[3200];long until=0;
     java.io.ByteArrayOutputStream utterance=new java.io.ByteArrayOutputStream();
     long deadline=SystemClock.elapsedRealtime()+30000;
-    while(!stopped){if(!selected(audio,id))throw new Lost();rec.startRecording();for(int i=0;i<30&&!routed(audio,id,rec);i++)Thread.sleep(100);
+    while(!stopped){
+     if(!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
+     if(!selected(audio,id))throw new Lost();
+     if(rec==null)rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+     rec.startRecording();for(int i=0;i<30&&!routed(audio,id,rec);i++)Thread.sleep(100);
      if(!routed(audio,id,rec))throw new Lost();
      if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":until>0?" · 후속 질문 대기":" · 호출 대기")));
      while(!stopped){if(until>0&&SystemClock.elapsedRealtime()>=until){until=0;if(automatic)state=name+"야 · 호출 대기";}int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
@@ -161,46 +165,44 @@ public class Listen extends Service {
       byte[] pcm=utterance.toByteArray();utterance.reset();
       String raw=new JSONObject(decoder.getResult()).optString("text").trim();
       if(raw.isEmpty())continue;
-      String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);
+      String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact);
       // 호출 후 12초가 지났어도 중지어는 반드시 처리한다.
-      if(automatic&&!called&&SystemClock.elapsedRealtime()>=until&&!StopWord.match(raw))continue;
-      String q=compact.equals(name)?"":called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):raw;
-      // 로컬에서 이름만 불렀으면 질문 없이 Live로 넘어간다. 중지하면 다시 로컬로 돌아온다.
-      if(called&&q.trim().isEmpty()&&liveProvider>=4&&!once){
-       android.util.Log.i("VoiceService","wake accepted -> live");
-       try{rec.stop();}catch(Exception ignored){}
-       rec.release();rec=null;utterance.reset();decoder.reset();
-       intent.putExtra("device",id);provider=liveProvider;waitingWake=false;state="라이브 연결 중";
-       continue outer;
-      }
+      if(automatic&&!called&&!localCalled&&SystemClock.elapsedRealtime()>=until&&!StopWord.match(raw))continue;
+      String q=compact.equals(name)||compact.equals("비서")?"":called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):localCalled?raw.replaceFirst("^비 *서 *[야아] *",""):raw;
       // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
       if(StopWord.match(q)){
        cloud.cancel();voice.stop();decoder.reset();utterance.reset();until=0;
        state="음성 중지 · "+name+"야 · 호출 대기";
        continue;
       }
-      // Live 모드에서도 "기억해"를 먼저 처리한다.
-      if(provider>=4&&!q.isEmpty()){
-       String memo=Notebook.command(this,q);
-       if(memo!=null){Main.echo(q,memo);rec.stop();decoder.reset();state=memo;say(memo,audio,id);continue;}
+      // "마마야" 호출어가 감지되면 기존과 동일하게 즉시 Live로 연결한다.
+      if(called&&liveProvider>=4&&!once){
+       android.util.Log.i("VoiceService","wake accepted -> live");
+       try{rec.stop();}catch(Exception ignored){}
+       rec.release();rec=null;utterance.reset();decoder.reset();
+       intent.putExtra("device",id);provider=liveProvider;waitingWake=false;state="라이브 연결 중";
+       continue outer;
       }
-      rec.stop();decoder.reset();String reply="네, 말씀하세요.";
+      // "비서야"(로컬 전용 호출어) 또는 로컬 전용 모드일 때만 Android 내장 한국어 STT로 자유 문장을 받아 로컬에서 처리한다.
+      if(!localCalled&&liveProvider>=4&&!once)continue;
+      try{rec.stop();}catch(Exception ignored){}
+      rec.release();rec=null;utterance.reset();decoder.reset();
       if(stopped)break;
-      // 로컬 전용 모드에서 호출어("마마야")만 불렀을 때 Android 내장 한국어 STT로 자유 문장을 받는다.
-      if(q.isEmpty()&&(liveProvider<4||once)){
-       state="질문을 말씀하세요 (한국어 인식)";
-       String heardText=AndroidSpeech.listen(this);
-       if(!heardText.isEmpty())q=heardText;
-      }
+      state="로컬 명령을 말씀하세요 (한국어 인식)";
+      String heardText=AndroidSpeech.listen(this);
+      if(!stopped&&!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
+      q=heardText==null?"":heardText.trim();
+      String reply=null;
       if(!q.isEmpty()){
-       state="질문 처리 중";
+       state="로컬 명령 처리 중";
        reply=Notebook.command(this,q);
-       // 로컬 명령은 자동 대기가 아니어도 처리한다.
        if(reply==null)reply=Commands.handle(this,q);
        if(reply==null)reply=LocalAnswer.of(q);
-       if(reply==null&&automatic)try{reply=provider==1?cloud.audio(intent.getStringExtra("model"),key,pcm):cloud.ask(provider,intent.getStringExtra("model"),key,q);}catch(Exception error){reply="연결에 실패했습니다.";}
        if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 시간·날짜·앱 열기·기억을 말해 보세요.";
        Main.echo(q,reply);
+      }else{
+       state=name+"야 · 호출 대기";
+       break;
       }
       if(stopped)return;
       if(finishCommand){state="전화 대기 · 호출 종료";return;}
