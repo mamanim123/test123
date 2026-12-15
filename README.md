@@ -1,5 +1,37 @@
 # MaMa-AI
 
+## Android V 4.0 · 2026-12-15
+
+최신 실기 설치 버전은 `app.glasses.voice` **V 4.0**(`versionCode=40`)이다.
+
+### 주요 변경 사항 (V 3.1 ~ V 4.0)
+
+1. **호출어 분리 (`Listen.java`)**
+   - **`"마마야"`**: 기존과 동일하게 즉시 **Gemini/GPT Live** 연결 (`"그만"`/`"종료"` 시 호출 대기 복귀).
+   - **`"비서야"`**: 로컬 비서 연속 세션 진입. Android 내장 한국어 STT(`AndroidSpeech.java`)로 문장을 인식하며, `"그만"`/`"종료"`를 말하거나 2회 연속 무음일 때 호출 대기로 복귀.
+2. **백그라운드 Live 및 촬영 안정화 (`Realtime.java`, `Main.java`, `Listen.java`)**
+   - 화면을 닫거나 백그라운드로 내려도 Live가 끊기지 않도록 미확정 중간 인식(`partial`) 중지어 오탐 차단.
+   - 백그라운드 사진 분석 시 Live 오디오 전용 모델(`native-audio`) 대신 일반 비전 모델(`visionModel`)이 `:generateContent`로 전달되도록 수정.
+3. **대화 기록 유지 (`dashboard.js`, `live-talk.js`)**
+   - 앱 재실행·새로고침 시에도 `localStorage`에 저장된 이전 대화가 대화 탭(`page===2`)에 복원되도록 `window.LiveTalk?.paint?.()` 호출 추가.
+4. **설치된 모든 앱 자연어 실행 및 로컬 기기 제어 (`Commands.java`)**
+   - `PackageManager`로 설치된 전체 런처 앱을 조회해 정확 일치·앞글자·포함·편집 거리(Levenshtein) 유사도 및 한글/영문 줄임말 별칭으로 매칭.
+   - 앱 닫기(홈 화면 복귀), 배터리 잔량 확인, 볼륨(올려/내려/음소거), 손전등(켜/꺼), 미디어(다음/이전/일시정지/재생), 타이머 지원.
+5. **자연어 기억 저장·검색 (`Notebook.java`)**
+   - `기억해`/`메모해`/`저장해`/`적어둬` 저장, 최근 기억 읽기·삭제 지원.
+   - 다른 로컬 명령에 해당하지 않는 자연어 질문(`"내가 어디 산다고"`, `"주차 어디에 있지"` 등)은 `Notebook.recall()`로 저장된 기억에서 조사 제거·키워드 점수 기반으로 자동 검색.
+
+### 검증 현황
+- Node.js 단위 테스트 (`node --test`): 50건 통과 / 0건 실패
+- Python 단위 테스트 (`bt_bridge_test.py` + `tests/test_*.py`): 74건 통과 / 0건 실패
+
+### 현재 미해결 이슈 (실기 로그 확인)
+- **로컬 비서 2턴째 `장치 전환 실패 · 새로고침 후 다시 시작하세요 (Listen$Lost)`**
+  - 1턴(`"지금 몇 시야"`) 답변 후 2턴(`"며칠이야"`)에서 `AndroidSpeech.listen()` 종료 직후 시스템이 블루투스 통신 장치를 재할당하는 동안 `selected(audio, id)`가 `false` 상태로 `Listen.say()`(`Listen.java:47`)에 진입해 `Lost` 예외가 발생하며 서비스가 중단됨.
+  - 후속 수정 필요: `say()` 진입 전 통신 장치 재연결(또는 로컬 TTS 시 통신 장치 강제 실패 대신 폴백 출력) 처리.
+
+---
+
 ## Android V 2.2 · 2026-12-15
 
 기본 앱은 `app.glasses.voice`이며 검증한 APK는 `dist/V2.2/MaMa-AI.apk`다. [개발 기록](DEVELOPMENT.md)과 [작업 계획](GLASSES-ROADMAP.md)을 참고한다. MaMa-AI Live와 기본 앱, Android 사용자별 프로필은 권한과 API 키를 따로 관리한다.
