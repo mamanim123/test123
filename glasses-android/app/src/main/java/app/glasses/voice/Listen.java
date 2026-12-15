@@ -73,6 +73,10 @@ public class Listen extends Service {
    try(Recognizer decoder=needsWake?new Recognizer(model,16000f,StopWord.grammar(wakeName)):null){
     Recognizer full=decoder;
    if(stopped)return;
+   // 로컬에서 이름만 불렀을 때 넘어갈 Live provider. 0이면 Live로 넘어가지 않는다.
+   int liveProvider=intent.getIntExtra("live",0);
+   outer:
+   do{
    if(provider>=4){
     state="통화 장치 연결 중";failure="통화 장치 연결 실패 · 기기에서 마이크를 다시 선택하세요";
     int id=intent.getIntExtra("device",-1);
@@ -132,23 +136,28 @@ public class Listen extends Service {
     int rate=provider==5?24000:16000;
     int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(rate,min*2));
-    realtime=new Realtime(provider==5,intent.getStringExtra("model"));
+    // 로컬로 시작한 뒤 Live로 넘어온 경우에는 Live 모델 이름을 따로 쓴다.
+    String liveModel=intent.getStringExtra("liveModel");
+    realtime=new Realtime(provider==5,liveModel==null||liveModel.isEmpty()?intent.getStringExtra("model"):liveModel);
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
     // Live 중에는 중지어 전용 문법으로만 판정한다. 전체 어휘는 오인식이 많다.
     Recognizer stop=null;boolean ownStop=false;
     try{
-     stop=new Recognizer(model,provider==5?24000f:16000f,StopWord.grammar());ownStop=true;
+     // 실측: 중지어만 담은 좁은 문법은 어떤 문장이든 중지어로 매핑해 일반 문장까지 끊어 버렸다.
+     // 전체 어휘(문법 없음)로 돌리고, 부분/최종 두 단계 판정으로 중지어를 가려낸다.
+     stop=new Recognizer(model,provider==5?24000f:16000f);ownStop=true;
      state=realtime.run(this,audio,id,rec,key,camera,question,stop);
     }finally{
      if(ownStop&&stop!=null)stop.close();
      rec.release();rec=null;realtime=null;decoder.reset();
     }
-    // "라이브 중지"로 끝났으면 로컬 호출어 대기로 돌아간다. 다시 이름을 불러야 Live가 열린다.
-    if("라이브 중지".equals(state))state="라이브 중지됨 · "+intent.getStringExtra("alias")+"야 로 다시 시작";
     }while(false);
-    // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 모드로 돌아간다.
+    // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 호출어 대기로 돌아간다.
+    boolean stoppedLive="라이브 중지".equals(state);
     provider=0;decoder.reset();
-    state="라이브 종료 · 로컬 모드";
+    // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
+    automatic=true;
+    state=stoppedLive?"라이브 중지됨 · 로컬 호출 대기":"라이브 종료 · 로컬 호출 대기";
     if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    }
    failure="한국어 음성 합성 초기화 실패";
@@ -192,6 +201,13 @@ public class Listen extends Service {
       // 호출 후 12초가 지났어도 중지어는 반드시 처리한다.
       if(automatic&&!called&&SystemClock.elapsedRealtime()>=until&&!StopWord.match(raw))continue;
       String q=called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):raw;
+      // 로컬에서 이름만 불렀으면 질문 없이 Live로 넘어간다. 중지하면 다시 로컬로 돌아온다.
+      if(called&&q.trim().isEmpty()&&liveProvider>=4&&!once){
+       try{rec.stop();}catch(Exception ignored){}
+       rec.release();rec=null;utterance.reset();decoder.reset();
+       provider=liveProvider;state="라이브 연결 중";
+       continue outer;
+      }
       // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
       if(StopWord.match(q)){
        cloud.cancel();voice.stop();decoder.reset();utterance.reset();until=0;
@@ -228,6 +244,7 @@ public class Listen extends Service {
      int previous=id;id=alternate;alternate=previous;
      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 중"));Thread.sleep(600);
     }}
+   }while(!stopped);
    }
    }
   }catch(LinkageError e){if(!stopped)state="한국어 음성 라이브러리 로드 실패 · "+e.getClass().getSimpleName();}
