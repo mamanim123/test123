@@ -23,7 +23,7 @@ final class Cloud {
     android.util.Base64.encodeToString(wav.array(),android.util.Base64.NO_WRAP));
  }
  private String ask(int provider,String model,String key,String q,String jpeg,String audio)throws Exception{
-  if(provider==0)return "호출 확인. 질문을 인식했습니다.";
+  if(provider==0)return "로컬에서 처리할 수 없는 명령입니다.";
   if(provider<1||provider>3)throw new IOException();
   boolean g=provider==1;
   var c=(HttpsURLConnection)new URL(g?"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent":provider==3?"https://api.meta.ai/v1/chat/completions":"https://api.openai.com/v1/responses").openConnection();active=c;

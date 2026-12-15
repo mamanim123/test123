@@ -1,6 +1,6 @@
 /* 로컬 브리지와 같은 주소에서 검색 및 연결 요청을 보낸다. */
 (function (root) {
-  if(root.MyAI)return;
+  // Android도 공통 함수를 초기화한 뒤 하단에서 네이티브 어댑터를 선택한다.
   const KEY = 'glasses.bridge';
   const DEFAULT = 'http://127.0.0.1:8778';
 
@@ -189,6 +189,42 @@
         method:'POST', ...(body ? {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {})
       });
     } catch (e) { return {ok:false,error:e.message}; }
+  }
+
+  /* 휴대폰 앱(WebView)에서는 로컬 브리지가 없다. 네이티브 브리지(MyAI)의 스냅샷을
+     같은 인터페이스로 감싸서, 대시보드가 PC와 똑같은 코드로 기기 목록을 그리게 한다. */
+  if (root.MyAI) {
+    const snap = () => { try { return JSON.parse(root.MyAI.snapshot()) || {}; } catch { return {}; } };
+    const send = (name, data) => { try { root.MyAI.post(JSON.stringify(Object.assign({ action: name }, data))); } catch {} };
+    const rowsOf = s => (Array.isArray(s.devices) ? s.devices : []).map(d => ({
+      address: String(d.id), name: d.name || '휴대폰 오디오 장치', rssi: null,
+      kind: d.bluetooth ? 'audio' : 'unknown', source: 'aep', why: '휴대폰 통화 장치',
+    }));
+    const pairedOf = s => (Array.isArray(s.paired) ? s.paired : []).map(n => ({
+      address: 'paired:' + n, name: n, rssi: null, kind: 'audio', source: 'windows', why: '휴대폰 등록 기기',
+    }));
+    async function androidSearch(update) {
+      const s = snap(), list = rowsOf(s), paired = pairedOf(s);
+      list.forEach(d => { if (d.name) names[d.address.toLowerCase()] = d.name; });
+      update(list.concat(paired), [], []);
+      return { ok: true, devices: list.concat(paired), count: list.length + paired.length };
+    }
+    root.Scan = { base: () => 'native', label, signal, known, remember, forget, save, last,
+      search: androidSearch,
+      list: async () => ({ ok: true, devices: rowsOf(snap()) }),
+      audio: async () => { const s = snap(); return { ok: true, devices: rowsOf(s).map(d => Object.assign({}, d, { connected: String(s.device) === d.address })) }; },
+      status: async () => ({ ok: true, note: snap().connectionNote || '' }),
+      health: async () => ({ ok: true, native: true }),
+      connect: async (address, note) => {
+        const s = snap(), d = rowsOf(s).find(x => x.address === String(address));
+        if (d) { send('route', { device: +d.address }); remember({ address: d.address, name: d.name, source: 'aep', auto: true }); }
+        if (typeof note === 'function') note(d ? d.name + ' · 휴대폰 통화 장치로 선택했습니다.' : '휴대폰에 등록된 기기입니다. 블루투스 설정에서 연결하세요.');
+        return { ok: !!d, devices: rowsOf(s) };
+      },
+      disconnect: async () => ({ ok: true }),
+      webBluetooth: () => fail('휴대폰 앱에서는 위 목록의 기기를 누르세요.'),
+    };
+    return;
   }
 
   root.Scan = { audio:()=>action('/audio'), dropAudio:address=>action('/audio/disconnect',{address}),
