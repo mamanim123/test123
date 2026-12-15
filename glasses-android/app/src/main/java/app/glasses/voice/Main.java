@@ -46,6 +46,7 @@ public class Main extends Activity {
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        Listen.openJournal(this);
         getWindow().setDecorFitsSystemWindows(false);
         getFilesDir();
         alias=getPreferences(0).getString("name","마마");
@@ -426,7 +427,7 @@ public class Main extends Activity {
             }
             return list.toString();
         }
-        @JavascriptInterface public void forget(String id){Notebook.notes(Main.this).edit().remove(id).apply();}
+        @JavascriptInterface public void forget(String id){Notebook.forget(Main.this,id);}
         @JavascriptInterface public void post(String raw){
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
@@ -516,6 +517,16 @@ public class Main extends Activity {
             case "battery" -> batteries.retry();
             case "permissions" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
             case "bluetooth" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+            case "diagRun" -> {
+                Listen.logEvent("진단 · 마이크 권한 "+(checkSelfPermission(RECORD_AUDIO)==0?"허용":"없음")+" · 카메라 권한 "+(checkSelfPermission(CAMERA)==0?"허용":"없음")+" · 주변 기기 권한 "+(checkSelfPermission(BLUETOOTH_CONNECT)==0?"허용":"없음"));
+                Listen.logEvent("입력 선택 "+(micDevice>=0?"있음":"없음")+" · 출력 선택 "+(device>=0?"있음":"없음")+" · "+(Listen.streaming?"Live 전송 중":Listen.waitingWake?"호출 대기":Listen.active()?"음성 실행":"음성 꺼짐"));
+            }
+            case "diagCopy" -> {
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("MaMa-AI",diagnosticText()));
+                android.widget.Toast.makeText(this,"진단 기록 복사 완료",0).show();
+            }
+            case "diagSave" -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MaMa-diagnostics.txt"),8401);
+            case "diagClear" -> new AlertDialog.Builder(this).setMessage("진단 기록만 삭제할까요?").setPositiveButton("삭제",(d,w)->Listen.clearJournal()).setNegativeButton("취소",null).show();
             case "downloads" -> Commands.open(this,new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
             case "update" -> requestUpdate();
             case "scan" -> probe.start();
@@ -749,8 +760,21 @@ public class Main extends Activity {
         Commands.settings(this);
         new AlertDialog.Builder(this).setTitle("전화와 앱").setView(scroll).setNegativeButton("닫기",null).show();
     }
+    private String diagnosticText(){return "MaMa-AI "+BuildConfig.VERSION_NAME+" · Android SDK "+Build.VERSION.SDK_INT+"\n"+String.join("\n",Listen.recentEvents());}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==8401){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                String report=diagnosticText();
+                new Thread(()->{
+                    try(var out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                        out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }catch(Exception e){runOnUiThread(()->android.widget.Toast.makeText(this,"진단 파일 저장 실패",0).show());return;}
+                    runOnUiThread(()->android.widget.Toast.makeText(this,"진단 파일 저장 완료",0).show());
+                }).start();
+            }
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         if(request==52)PhotoQuestion.inspect(this,data.getData());
         if(request==51)PhotoQuestion.confirm(this,photoPrompt,data.getData());

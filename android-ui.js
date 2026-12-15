@@ -36,6 +36,9 @@ const Phone = window.MyAI ? (() => {
   <button class="primary" data-native="update">PC에서 업데이트</button>
   <small role="status" id="update-state"></small>
   <button data-native="downloads">다운로드한 APK 열기</button></article>
+  <article id="diagnostics"><h2>시스템 진단</h2><small>이 휴대폰에 최근 120건만 보관 · 최신순<br>권한 및 장치 선택을 점검합니다. 실제 음량은 기기 탭에서 시험하세요.</small>
+  <button data-native="diagRun">진단 실행</button> <button data-native="diagCopy">복사</button> <button data-native="diagSave">파일 저장</button> <button data-native="diagClear">기록 삭제</button>
+  <pre id="diag-lines" style="white-space:pre-wrap;overflow:auto;max-height:38vh;font:13px/1.7 sans-serif;overflow-wrap:anywhere"></pre></article>
   <button data-native="permissions">앱 권한 설정</button></section>`);
  }
  function route(){
@@ -153,8 +156,7 @@ const Phone = window.MyAI ? (() => {
    if($('#wake-input'))$('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
   }
   if($('#wake-mic'))$('#wake-mic').textContent='선택한 마이크 · '+(state.devices.find(d=>d.id===state.device)?.name||'미선택');
-  $('#ai-badge').dataset.kind=state.configured?'saved':'off';
-  $('#ai-badge').textContent=names[state.provider]+(state.configured?' · 키 저장됨':' · 미연결');
+  const badge=$('#ai-badge');
   $('#subtitle').textContent=state.local?'로컬 호출':state.live?state.liveModel:state.model;
   const ver=$('#app-version');
   if(ver&&state.appLabel)ver.parentElement.firstChild.textContent=state.appLabel+' ';
@@ -176,12 +178,25 @@ const Phone = window.MyAI ? (() => {
   const liveOn=state.streaming||(state.active&&(state.provider>=4||state.live));
   const mode=state.waitingWake?'로컬 호출 대기':liveOn?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':names[state.provider]+(state.live&&!active?(state.provider===2?' Realtime':' Live'):'');
   const phase=state.status||'대기';
-  const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
+  const trouble=/실패|끊김|오류|불일치|복구/.test(phase);
+  const waiting=active&&state.waitingWake&&!state.streaming&&!state.switching&&!trouble;
+  const title=state.streaming||(!state.local&&state.configured&&waiting)?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':mode;
+  const detail=trouble?phase:!active&&!state.switching?'음성 꺼짐':waiting?alias+'야 · 호출 대기':phase.replace(/^대화 중 · /,'');
+  const label='● '+title+'\n'+detail;
+  if(badge.textContent!==label){
+   badge.textContent=label;
+   badge.style.cssText='white-space:pre-line;text-align:right;line-height:1.4;max-width:58%;height:auto;overflow-wrap:anywhere;color:'+(trouble?'#ff988a':state.streaming?'#80efbd':waiting?'#ffd577':'#cfdaef');
+  }
+  $('#wake-status').style.display='none';
   const indicator=$('#home-state');
+  if(indicator)indicator.style.display='none';
+  const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
   if(indicator)indicator.dataset.active=active?'true':'false';
   if($('#wake-status').textContent!==status)$('#wake-status').textContent=status;
   if(last!==status){history.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+status);history.length=Math.min(history.length,60);last=status}
   const ev=Array.isArray(state.events)?state.events:[];
+  const panel=$('#diag-lines');
+  if(panel)panel.textContent=ev.join('\n')||'기록 없음 · 진단 실행을 눌러 주세요.';
   if($('#wake-log-body'))$('#wake-log-body').textContent=[...ev,...history].slice(0,80).join('\n');
   if(indicator&&indicator.textContent!==status)indicator.textContent=status;
   battRows=state.connected??state.devices.filter(d=>d.bluetooth);

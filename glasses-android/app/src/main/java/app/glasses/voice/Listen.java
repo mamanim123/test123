@@ -12,9 +12,21 @@ public class Listen extends Service {
  static volatile boolean automatic,streaming,waitingWake;
  static volatile String state="대기";
  private static final java.util.List<String> events=java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+ private static android.content.SharedPreferences journal;
+ static void openJournal(android.content.Context c){
+  synchronized(events){
+   if(journal!=null)return;
+   journal=c.getApplicationContext().getSharedPreferences("diagnostics_v1",0);
+   String saved=journal.getString("lines","");
+   if(!saved.isEmpty())java.util.Collections.addAll(events,saved.split("\n"));
+  }
+ }
+ static void clearJournal(){synchronized(events){events.clear();if(journal!=null)journal.edit().clear().apply();}}
  static void logEvent(String msg){
-  String line=new java.text.SimpleDateFormat("HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+msg;
-  synchronized(events){events.add(0,line);while(events.size()>40)events.remove(events.size()-1);}
+  String line=new java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+msg;
+  synchronized(events){events.add(0,line);while(events.size()>120)events.remove(events.size()-1);
+   if(journal!=null)journal.edit().putString("lines",String.join("\n",events)).apply();
+  }
  }
  static java.util.List<String> recentEvents(){synchronized(events){return new java.util.ArrayList<>(events);}}
  private static String pending;
@@ -181,7 +193,9 @@ public class Listen extends Service {
     Recognizer stopUse=stop24!=null?stop24:decoder;
     if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
     try{
+     logEvent("Live 연결 시도");
      state=realtime.run(this,audio,id,rec,key,camera,question,stopUse);
+     logEvent("라이브 중지".equals(state)?"Live 중지 명령":"대화 시간 종료".equals(state)?"Live 시간 종료":"Live 종료 · "+(state.contains("마이크")?"입력 확인":state.contains("출력")?"출력 확인":"세션 닫힘"));
     }finally{
      // 호출어 인식기(decoder)는 계속 쓰므로 새로 만든 것만 닫는다.
      if(stopUse!=stop24&&stopUse!=decoder)try{stopUse.close();}catch(Exception ignored){}
@@ -260,6 +274,7 @@ public class Listen extends Service {
       }
       // "마마야" 호출어가 감지되면 기존과 동일하게 즉시 Live로 연결한다.
       if(called&&liveProvider>=4&&!once){
+       logEvent("호출어 감지 → Live");
        android.util.Log.i("VoiceService","wake accepted -> live");
        try{rec.stop();}catch(Exception ignored){}
        rec.release();rec=null;utterance.reset();decoder.reset();
@@ -275,6 +290,7 @@ public class Listen extends Service {
       while(!stopped){
        state="로컬 비서 · 말씀하세요 (종료: 그만)";
        Cue.ready();
+       waitingWake=false;logEvent("로컬 인식 시작");
        String heardText=AndroidSpeech.listen(this);
        if(!stopped&&(heardText==null||heardText.trim().isEmpty())&&model!=null){
         logEvent("음성 인식 무응답 → 오프라인 인식 전환");
@@ -282,6 +298,7 @@ public class Listen extends Service {
        }
        if(!stopped&&!selected(audio,id)){reselect(audio,id);}
        q=heardText==null?"":heardText.trim();
+       logEvent(q.isEmpty()?"로컬 인식 결과 없음":"로컬 인식 성공");
        if(q.isEmpty()){
         emptyCount++;
         if(emptyCount>=2||once){state=name+"야 · 호출 대기";break;}

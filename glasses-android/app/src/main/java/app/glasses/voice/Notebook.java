@@ -11,10 +11,26 @@ import org.json.JSONObject;
 final class Notebook {
     static byte[] read(java.io.InputStream input)throws java.io.IOException{var b=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=input.read(buf))>0)b.write(buf,0,n);return b.toByteArray();}
     static SharedPreferences notes(Context c){return c.getSharedPreferences("notes",0);}
-    static String save(Context c,String text){
-        if(text.trim().isEmpty()||text.length()>4000)return "1~4000자로 입력하세요.";
-        notes(c).edit().putString(String.valueOf(System.currentTimeMillis()),text.trim()).apply();
-        return "이 휴대폰에 기억했어요.";
+    static final String SAVED="이 휴대폰에 기억했어요.";
+    static synchronized String save(Context c,String text){
+        if(text==null||text.trim().isEmpty()||text.length()>4000){Listen.logEvent("기억 저장 거절 · 길이 확인");return "1~4000자로 입력하세요.";}
+        SharedPreferences p=notes(c);
+        long n=System.currentTimeMillis();while(p.contains(Long.toString(n)))n++;
+        String id=Long.toString(n),value=text.trim();
+        boolean ok=p.edit().putString(id,value).commit()&&value.equals(p.getString(id,null));
+        if(!ok)p.edit().remove(id).apply();
+        Listen.logEvent(ok?"기억 저장 확인":"기억 저장 실패");
+        return ok?SAVED:"저장에 실패했어요.";
+    }
+    static String search(Context c,String query){
+        var hits=find(c,query==null?"":query.trim());
+        Listen.logEvent("기억 검색 · "+hits.size()+"건");
+        return hits.isEmpty()?"기억을 찾지 못했어요.":notes(c).getString(hits.get(0),"");
+    }
+    static boolean forget(Context c,String id){
+        if(!notes(c).contains(id))return false;
+        boolean ok=notes(c).edit().remove(id).commit();
+        Listen.logEvent(ok?"기억 삭제 완료":"기억 삭제 실패");return ok;
     }
     private static List<String> tokens(String text){
         String cleaned=text.toLowerCase(Locale.ROOT).replaceAll("[^가-힣a-z0-9\\s]"," ");
@@ -51,6 +67,7 @@ final class Notebook {
     static List<String> find(Context c,String query){
         List<String> all=new ArrayList<>(notes(c).getAll().keySet());
         all.sort(Collections.reverseOrder());
+        if(query==null||query.trim().isEmpty())return all;
         List<String> vals=new ArrayList<>();
         for(String k:all)vals.add(notes(c).getString(k,""));
         List<String> hits=searchValues(vals,query);
@@ -71,12 +88,15 @@ final class Notebook {
     }
     static String command(Context c,String text){
         String t=text.trim().replaceAll("[.!?]$","").trim();
+        var lookup=java.util.regex.Pattern.compile("^(?:기억|메모)\\s*(?:검색(?:해줘|해)?|찾아줘|찾아|알려줘)\\s*(.*)$").matcher(t);
+        if(lookup.matches())return search(c,lookup.group(1));
+        if(t.matches("(?:기억|메모)\\s*(?:목록|리스트|읽어줘|보여줘|뭐야)"))t="최근 기억 알려줘";
         // "기억해/메모해/저장해/적어둬 ..." (앞쪽 명령)
         var save=java.util.regex.Pattern.compile("^(?:(?:이거|이것|이걸|방금|지금)\\s*)?(?:기억|메모|저장|적어)\\s*(?:해|둬|놔)?\\s*(?:줘|둬|놔|두세요|주세요)?\\s*(.*)$").matcher(t);
-        if(save.matches()){
+        if(save.matches()&&!t.matches("(?:기억|메모).*?(?:삭제|지워).*")){
             String body=save.group(1).trim();
             if(body.isEmpty()||body.equals("사진")||body.equals("방금 사진")){
-                if(!Main.lastPhotoNote.isEmpty()){save(c,"[사진] "+Main.lastPhotoNote);return "방금 사진 내용을 기억했어요.";}
+                if(!Main.lastPhotoNote.isEmpty())return save(c,"[사진] "+Main.lastPhotoNote);
                 return "기억할 내용을 같이 말해 주세요. 예) 주차는 지하 2층 B12 기억해";
             }
             return save(c,body);
@@ -86,7 +106,7 @@ final class Notebook {
         if(saveTail.matches()){
             String body=saveTail.group(1).trim();
             if((body.equals("이거")||body.equals("이것")||body.equals("이걸")||body.equals("사진")||body.equals("방금 사진"))&&!Main.lastPhotoNote.isEmpty()){
-                save(c,"[사진] "+Main.lastPhotoNote);return "방금 사진 내용을 기억했어요.";
+                return save(c,"[사진] "+Main.lastPhotoNote);
             }
             if(!body.isEmpty())return save(c,body);
         }
@@ -117,7 +137,7 @@ final class Notebook {
             all.sort(Collections.reverseOrder());
             if(all.isEmpty())return "지울 기억이 없습니다.";
             String k=all.get(0),removed=notes(c).getString(k,"");
-            notes(c).edit().remove(k).apply();
+            if(!forget(c,k))return "기억 삭제에 실패했어요.";
             return "최근 기억을 지웠습니다. "+removed;
         }
         return null;
