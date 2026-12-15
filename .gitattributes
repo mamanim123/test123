@@ -1,0 +1,2 @@
+*.bat whitespace=cr-at-eol
+*.cmd whitespace=cr-at-eol

@@ -16,6 +16,7 @@ const Phone = window.MyAI ? (() => {
   $('#ai-overview').innerHTML=chips;
   $('#name-form').onsubmit=e=>{e.preventDefault();action('alias')};
   $('#auth').innerHTML=`
+   <small id="phone-permissions"></small>
    <div id="ai-details">${name} · ${state.configured?'키 저장됨':'미연결'}</div>
    <div id="ai-proof" ${state.configured?'':'hidden'}>이 휴대폰에 암호화 저장됨 · ${escapeText(state.model)}</div>
    <button id="key-guide" data-native="guide">API 키 발급 안내 ↗</button>
@@ -118,10 +119,19 @@ const Phone = window.MyAI ? (() => {
    cards.innerHTML=html+(state.paired?.length?'<div class="phone-device">등록된 기기 · 연결 미확인<br>'+state.paired.map(escapeText).join(' · ')+'</div>':'');
   }
  }
- function update(){
+ let lastSnapshot='';
+ function update(poll=false){
+  const raw=MyAI.snapshot();
+  if(poll===true&&raw===lastSnapshot&&Date.now()-battAt<240000)return;
+  lastSnapshot=raw;
   const routes=s=>JSON.stringify([s.device,s.backup,s.active,s.devices.map(d=>[d.id,d.name])]);
   const prior=routes(state);
-  state=JSON.parse(MyAI.snapshot());alias=state.alias;
+  state=JSON.parse(raw);alias=state.alias;
+  const permissionNote=$('#phone-permissions');
+  if(permissionNote){
+   const missing=[['cameraPermission','카메라'],['micPermission','마이크'],['btPermission','주변 기기']].filter(([k])=>state[k]===false).map(([,v])=>v);
+   permissionNote.textContent=missing.length?'이 앱에서 허용 필요 · '+missing.join(', ')+' · 기기 탭에서 권한 확인을 누르세요.':'';
+  }
   if(prior!==routes(state)){
    if(page===1){const y=$('main').scrollTop;render();$('main').scrollTop=y;return}
    if($('#wake-input'))$('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
@@ -130,9 +140,8 @@ const Phone = window.MyAI ? (() => {
   $('#ai-badge').dataset.kind=state.configured?'saved':'off';
   $('#ai-badge').textContent=names[state.provider]+(state.configured?' · 키 저장됨':' · 미연결');
   $('#subtitle').textContent=state.local?'로컬 호출':state.live?state.liveModel:state.model;
-  // 상단 제목 옆에 빌드 버전과 시각을 보여 준다. 이 값이 바뀌지 않았으면 새 APK가 설치되지 않은 것이다.
   const ver=$('#app-version');
-  if(ver)ver.textContent='v'+(state.version||'?')+(state.buildTime?' · '+state.buildTime:'');
+  if(ver)ver.textContent='V '+(state.version||'?').split('-')[0];
   if($('#auto-wake')){
    $('#auto-wake').checked=!!state.auto;$('#auto-wake').disabled=!!state.switching;
    $('#engine').value=state.local?'local':'ai';
@@ -244,10 +253,20 @@ const Phone = window.MyAI ? (() => {
    document.querySelector('#cam-shot')?.remove();
    window.LiveTalk.shot('data:image/jpeg;base64,'+data,id);
   }
+  if(data&&!document.hidden){
+   const image=Array.from(document.querySelectorAll('#talk-log img')).at(-1);
+   if(image?.decode)await Promise.race([image.decode().catch(()=>{}),new Promise(done=>setTimeout(done,500))]);
+  }
   send('frame',{token,data:Cam.enabled()&&!document.hidden?data:''});
  }
  function back(){if(page===0&&!$('#tools'))return send('exit');page=0;render()}
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
- setInterval(()=>{if(!document.hidden)update()},350);
+ let timer;
+ function schedule(){
+  clearTimeout(timer);
+  if(!document.hidden)timer=setTimeout(()=>{if(!document.hidden)update(true);schedule()},state.streaming||state.switching?400:state.active?900:2000);
+ }
+ document.addEventListener('visibilitychange',schedule);
+ schedule();
  return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,answer,talk,changed,back};
 })() : null;

@@ -329,3 +329,9 @@ cd F:\test\스마트앱\glasses-android
 - **cookbook** — Gemini Live API 예제.
 
 가져올 것: 서비스 목록 기반 자동 판별(제품명 미사용, 방식 표는 데이터 파일), 통역과 회의 기록, 목소리 등록.
+### Windows에서 APK 빌드
+
+프로젝트 루트의 `build-mama.bat`를 더블클릭한다. 기존 빌드 환경의 JDK 17, Gradle 8.13과 Android SDK 35를 쓴다. 자동 실행에는 `build-mama.bat quiet`를 쓴다.
+기본 앱과 테스트 앱을 한 번에 빌드하고 서명을 검사한다. `dist/V0.9/`처럼 버전별 폴더에 `MaMa-AI.apk`와 `MaMa-AI-test.apk`를 저장하며 설치는 따로 한다.
+Gradle에서 APK 빌드에 성공하면 `glasses-android/version-code.txt` 값이 1 증가한다. 두 앱을 함께 빌드하면 같은 번호를 쓴다. 9 다음은 10이며 화면에는 V 0.9 다음 V 1.0으로 보인다. 후속 서명 검사나 복사에 실패해도 이미 빌드한 번호는 유지된다.
+기존 앱을 업데이트하려면 같은 패키지와 같은 서명 키가 필요하다. 테스트 앱과 기본 앱, Android 사용자별 프로필은 설정과 권한을 따로 관리한다.

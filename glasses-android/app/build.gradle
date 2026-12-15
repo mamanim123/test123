@@ -1,20 +1,25 @@
 plugins { id 'com.android.application' version '8.9.2' }
+def counter = rootProject.file('version-code.txt')
+def code = counter.text.trim().toInteger()+1
+def label = "${code.intdiv(10)}.${code % 10}"
+// Advance once per successful APK build, including a combined debug + fieldTest build.
+gradle.buildFinished { result ->
+ if (!result.failure && gradle.taskGraph.allTasks.any { it.path in [':app:packageDebug',':app:packageFieldTest',':app:packageRelease'] }) {
+  counter.text = code.toString() + '\n'
+  println "MaMa-AI V ${label}"
+ }
+}
 android {
  namespace 'app.glasses.voice'
  compileSdk 35
- defaultConfig { applicationId 'app.glasses.voice'; minSdk 31; targetSdk 35; versionCode 7; versionName '0.7'
-  // 화면 상단에 "언제 빌드한 것인지"를 보여 준다. 같은 versionName으로 다시 빌드해도 값이 바뀌어
-  // "고쳤는데 그대로다"를 눈으로 구분할 수 있다.
-  buildConfigField 'String', 'BUILD_TIME', '"' + new Date().format('MMdd-HHmm') + '"'
+ defaultConfig { applicationId 'app.glasses.voice'; minSdk 31; targetSdk 35; versionCode code; versionName label
  }
- // BuildConfig.VERSION_NAME/BUILD_TIME을 코드에서 읽으려면 필요하다.
  buildFeatures { buildConfig true }
  buildTypes {
-  debug { versionNameSuffix '-d' }
+  debug {}
   fieldTest {
    initWith debug
    applicationIdSuffix '.fieldtest'
-   versionNameSuffix '-test'
    matchingFallbacks = ['debug']
   }
  }

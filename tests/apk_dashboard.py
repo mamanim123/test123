@@ -34,7 +34,7 @@ with sync_playwright() as pw:
     p.on('dialog',lambda d:d.accept())
     p.set_default_timeout(3500)
     p.add_init_script("""window.actions=[];window.entries=[];
-    window.cfg={provider:1,liveModel:'gemini-4-live',saved:{},live:false,configured:false,alias:'마마',device:5,backup:-1,devices:[{id:5,name:'이어폰',bluetooth:true,battery:0},{id:6,name:'안경',bluetooth:true},{id:7,name:'휴대폰 스피커'}],status:'대기',model:''};
+    window.cfg={version:"0.9",buildTime:"1215-0009",provider:1,liveModel:'gemini-4-live',saved:{},live:false,configured:false,alias:'마마',device:5,backup:-1,devices:[{id:5,name:'이어폰',bluetooth:true,battery:0},{id:6,name:'안경',bluetooth:true},{id:7,name:'휴대폰 스피커'}],status:'대기',model:''};
     window.MyAI={
       snapshot:()=>JSON.stringify(cfg),
       post:raw=>{const o=JSON.parse(raw);actions.push(o);
@@ -51,6 +51,7 @@ with sync_playwright() as pw:
     }""")
     p.goto(origin+'/dashboard.html')
     assert not errors,errors
+    assert p.inner_text('#app-version')=='V 0.9'
     assert p.inner_text('#home-batt')=='이어폰 · 0%\n안경 · 잔량 미확인'
     p.evaluate("cfg.devices[0].battery=83;Phone.changed()")
     assert '83%' in p.inner_text('#home-batt')
@@ -111,6 +112,7 @@ with sync_playwright() as pw:
     p.screenshot(path=str(root/'dist/MaMa-AI-0.7-settings.png'))
     p.click('#cam-test')
     p.wait_for_selector('#cam-shot')
+    p.evaluate("window.testJPEG=document.querySelector('#cam-shot').src.split(',')[1]")
     assert p.locator('#cam-shot').get_attribute('src').startswith('data:image/jpeg')
     p.locator('#ai-connect').scroll_into_view_if_needed()
     p.screenshot(path=str(root/'dist/MaMa-AI-0.7-key.png'))
@@ -122,5 +124,21 @@ with sync_playwright() as pw:
     p.fill('#ask input','안녕하세요');p.press('#ask input','Enter')
     assert '응답' in p.inner_text('#answer')
     assert p.evaluate("actions.map(o=>o.action)")==['selectPhoto','scan','route','test','update','provider','provider','live','auto','live','live','stop','once','voice','ask']
+    # Delay capture and verify the native bridge only receives the pictured turn.
+    p.evaluate("""() => {
+      Cam.enabled=()=>true;
+      Cam.capture=()=>new Promise(done=>window.finishShot=done);
+      LiveTalk.nativeTurn('42','이게 뭐야?','');
+      window.pendingShot=Phone.photo('token','42');
+    }""")
+    assert not p.evaluate("actions.some(a=>a.action==='frame')")
+    p.evaluate("""async () => {
+      const data=window.testJPEG;
+      finishShot({data});await pendingShot;
+    }""")
+    assert p.evaluate("""() => {
+      const frame=actions.at(-1),image=document.querySelector('#talk-log img');
+      return frame.action==='frame'&&frame.token==='token'&&frame.data&&image.src==='data:image/jpeg;base64,'+frame.data;
+    }""")
     assert not errors,errors
     browser.close()

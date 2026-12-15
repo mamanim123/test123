@@ -16,6 +16,7 @@ function show(){
 }
 async function capture(force=false){
  if(!on&&!force)throw Error('카메라 사용이 꺼져 있습니다');
+ if(window.MyAI?.snapshot&&JSON.parse(MyAI.snapshot()).cameraPermission===false)throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
  const video={width:{ideal:1280},height:{ideal:720}};
  if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
@@ -51,7 +52,7 @@ async function list(ask){
   if(id&&!cams.some(d=>d.deviceId===id))box.add(new Option((label||'선택한 카메라')+' · 연결 안 됨',id));
   box.value=id;
   if(ask)note(cams.length?'카메라 '+cams.length+'개 · 쓸 카메라를 고르세요.':'카메라를 찾지 못했습니다.'+(window.MyAI?' (권한 승인 확인)':''));
- }catch(e){if(ask)note('카메라 실패 · '+(e.name||'')+' '+(e.message||''));console.error('camera',e)}
+ }catch(e){if(ask)note('카메라 실패 · '+(e.name||'')+' '+(e.message||''));console.error('camera',e.name)}
 }
 function mount(host){
  if(!host||q('#cam-row'))return;

@@ -89,7 +89,7 @@ final class BatteryMonitor extends BroadcastReceiver {
     private boolean watching;
     BatteryMonitor(Main host){this.host=host;}
     private final Runnable poll=new Runnable(){
-        public void run(){if(watching){host.refresh();main.postDelayed(this,15000);}}
+        public void run(){if(watching){host.refresh();main.postDelayed(this,60000);}}
     };
     void start(){
         if(watching)return;
@@ -107,7 +107,6 @@ final class BatteryMonitor extends BroadcastReceiver {
         watching=false;
         main.removeCallbacksAndMessages(null);
         for(String a:new HashSet<>(pending.keySet()))finish(a,pending.get(a),-1);
-        attempted.clear();
     }
     void close(){
         stop();

@@ -132,7 +132,7 @@ public class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
         super.onRequestPermissionsResult(code,p,results);
-        batteries.retry();changed();
+        batteries.retry();publish();
     }
     @Override public void onResume(){super.onResume();batteries.start();Realtime.visible=new java.lang.ref.WeakReference<>(this);}
     @Override public void onPause(){if(Realtime.visible.get()==this)Realtime.visible.clear();batteries.stop();super.onPause();}
@@ -222,9 +222,10 @@ public class Main extends Activity {
             for(int i=1;i<=3;i++)saved.put(""+i,getPreferences(0).contains("key."+i));
             snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
                 .put("configured",!key.isEmpty()).put("device",device).put("backup",backup).put("devices",devices).put("paired",paired).put("connected",connectedDevices).put("connectionNote",connectionNote)
-                // 화면 상단에 빌드 버전을 보여 준다. "고쳤다는데 그대로다"를 막기 위해 빌드마다 값이 바뀐다.
                 .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
-                .put("buildTime",BuildConfig.BUILD_TIME).toString();
+                .put("cameraPermission",checkSelfPermission(CAMERA)==0)
+                .put("micPermission",checkSelfPermission(RECORD_AUDIO)==0)
+                .put("btPermission",checkSelfPermission(BLUETOOTH_CONNECT)==0).toString();
         }catch(JSONException ignored){}
     }
     private void js(String script){
@@ -339,10 +340,20 @@ public class Main extends Activity {
                     ok=result.equals("실시간 세션 연결 성공");
                 }else{
                     String answer=testClient.ask(id,target,secret,"대한민국의 수도는 어디인가요? 한국어로 도시 이름만 답하세요.");
-                    ok=answer.contains("서울");
+                    ok=answer.contains("서울")||answer.toLowerCase(Locale.ROOT).contains("seoul");
                     result=ok?"응답 확인 · 서울":answer.matches("연결 오류 [0-9]+")?answer:"서울 응답을 확인하지 못했습니다.";
                 }
             }catch(Exception error){result="연결 실패 · 네트워크, 키와 모델을 확인하세요.";}
+            if(!ok&&result.matches("연결 오류 [0-9]+")){
+                android.util.Log.w("PhoneSetup",result);
+                result+=switch(result.substring(result.lastIndexOf(' ')+1)){
+                    case "400","401" -> " · API 키와 요청 설정을 확인하세요.";
+                    case "403" -> " · 서비스 접근 거부. API 키 제한과 프로젝트 권한을 확인하세요.";
+                    case "404" -> " · 모델 ID를 확인하세요.";
+                    case "429" -> " · API 사용 한도 또는 요청 빈도를 확인하세요.";
+                    default -> " · 서비스 상태를 확인하세요.";
+                };
+            }
             final String message=result;final boolean success=ok;
             runOnUiThread(()->{
                 testing=false;liveTest=null;

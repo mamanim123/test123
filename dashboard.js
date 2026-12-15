@@ -125,7 +125,7 @@ async function manageAudio(action,address){
   (r.error||'요청 실패')+' · Windows 연결 관리에서 확인하세요.';
  paintAudio();
 }
-setInterval(pollAudio,3500);
+if(!Phone)setInterval(pollAudio,3500);
 window.addEventListener('focus',pollAudio);
 let bleInfo=null;
 // 연결 직후 브리지가 자동으로 읽은 정보를 보여 준다. 제품명으로 판정하지 않는다.
@@ -317,7 +317,7 @@ async function checkLink(){
   refreshDevices();
  }
 }
-setInterval(checkLink,4000);
+if(!Phone)setInterval(checkLink,4000);
 // 선택한 장치만 일시적으로 열고 음성 데이터는 저장하지 않는다.
 let endAudioTest=()=>{};
 function mountAudioTest(){
@@ -444,7 +444,7 @@ async function pollBatt(){
   battRows=rows;paintBatt();recordBattery(rows);
  }finally{battBusy=false}
 }
-setInterval(pollBatt,60000);
+if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
