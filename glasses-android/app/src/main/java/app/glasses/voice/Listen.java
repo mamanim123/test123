@@ -67,10 +67,10 @@ public class Listen extends Service {
    try(Model model=needsWake?KoreanModel.open(this):null){
    failure="한국어 인식기 초기화 실패";
    String wakeName=intent.getStringExtra("alias");
-   // 호출어만 잠깐 볼 때는 문법을 좁혀 오인식을 줄인다.
-   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,wakeGrammar(wakeName)):null;
-       // 명령·중지어는 좁은 문법으로는 절대 잡히지 않으므로 전체 어휘 인식기를 따로 둔다.
-       Recognizer full=needsWake?new Recognizer(model,16000f):null){
+   // 인식기는 하나만 쓴다. 두 인식기를 따로 돌리면 결과 도착 시점이 어긋나 문장이 깨진다.
+   // 호출어 판정은 인식 결과 문자열에서 직접 하고, 문법은 전체 어휘를 쓴다.
+   try(Recognizer decoder=needsWake?new Recognizer(model,16000f):null){
+    Recognizer full=decoder;
    if(stopped)return;
    if(provider>=4){
     state="통화 장치 연결 중";failure="통화 장치 연결 실패 · 기기에서 마이크를 다시 선택하세요";
@@ -171,8 +171,7 @@ public class Listen extends Service {
      if(stopped)break;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":until>0?" · 후속 질문 대기":" · 호출 대기")));
      while(!stopped){if(until>0&&SystemClock.elapsedRealtime()>=until){until=0;if(automatic)state=name+"야 · 호출 대기";}int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0||!routed(audio,id,rec))throw new Lost();if(size==0){Thread.sleep(25);continue;}
       if(!automatic&&SystemClock.elapsedRealtime()>deadline){state="발화 대기 시간 초과";return;}
-      // 호출어 판정은 좁은 문법(decoder), 실제 명령은 전체 어휘(full)로 받는다.
-      if(full!=null)full.acceptWaveForm(frame,size);
+      // 호출어 판정과 명령 판정을 같은 결과 문자열로 처리한다.
       if(provider==1){
        if(utterance.size()+size>16000*2*12)utterance.reset();
        utterance.write(frame,0,size);
@@ -184,10 +183,6 @@ public class Listen extends Service {
       state=automatic?(until>SystemClock.elapsedRealtime()?"후속 질문 대기":name+"야 · 호출 대기"):"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
       String raw=new JSONObject(decoder.getResult()).optString("text").trim();
-      // 전체 어휘 결과가 있으면 그쪽을 쓴다. 좁은 문법은 호출어 외 말을 지워 버린다.
-      String whole=full==null?"":new JSONObject(full.getResult()).optString("text").trim();
-      if(full!=null)full.reset();
-      if(whole.length()>raw.length())raw=whole;
       if(raw.isEmpty())continue;
       String compact=raw.replace(" ","");boolean called=compact.startsWith(name+"야")||compact.startsWith(name+"아");
       // 호출 후 12초가 지났어도 중지어는 반드시 처리한다.
