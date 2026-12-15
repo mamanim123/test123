@@ -119,9 +119,18 @@ public class Listen extends Service {
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(rate,min*2));
     realtime=new Realtime(provider==5,intent.getStringExtra("model"));
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
-    state=realtime.run(this,audio,id,rec,key,camera,question);
-    rec.release();rec=null;realtime=null;
-    }while(automatic&&!stopped&&"대화 시간 종료".equals(state));
+    // GPT Realtime은 24kHz로 녹음하므로 중지어 인식기도 같은 비율로 따로 만든다.
+    Recognizer stop=null;
+    try{
+     stop=provider==5?new Recognizer(model,24000f):decoder;
+     state=realtime.run(this,audio,id,rec,key,camera,question,stop);
+    }finally{
+     if(stop!=null&&stop!=decoder)stop.close();
+     rec.release();rec=null;realtime=null;decoder.reset();
+    }
+    // "라이브 중지"로 끝났으면 로컬 호출어 대기로 돌아간다. 다시 이름을 불러야 Live가 열린다.
+    if("라이브 중지".equals(state))state="라이브 중지됨 · "+intent.getStringExtra("alias")+"야 로 다시 시작";
+    }while(automatic&&!stopped&&("대화 시간 종료".equals(state)||state.startsWith("라이브 중지됨")));
     return;
    }
    failure="한국어 음성 합성 초기화 실패";
@@ -162,6 +171,12 @@ public class Listen extends Service {
       String compact=raw.replace(" ","");boolean called=compact.startsWith(name+"야")||compact.startsWith(name+"아");
       if(automatic&&!called&&SystemClock.elapsedRealtime()>=until)continue;
       String q=called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):raw;
+      // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
+      if(StopWord.match(q)){
+       cloud.cancel();voice.stop();decoder.reset();utterance.reset();until=0;
+       state="음성 중지 · "+name+"야 · 호출 대기";
+       continue;
+      }
       // Live 모드에서도 "기억해"를 먼저 처리한다.
       if(provider>=4&&!q.isEmpty()){
        String memo=Notebook.command(this,q);
