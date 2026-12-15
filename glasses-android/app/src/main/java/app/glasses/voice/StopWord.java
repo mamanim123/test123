@@ -51,8 +51,14 @@ final class StopWord {
 
     static boolean match(String text){
         if(text==null)return false;
+        String raw=text.trim();
+        if(raw.isEmpty())return false;
+        // 제한 문법 Vosk가 잡음에서 여러 후보를 한 문장처럼 이어 붙이는 경우가 있다.
+        // 실제 종료 명령은 짧으므로 5어절을 넘는 결과는 종료로 판정하지 않는다.
+        // 예: "그만 요일 지금 카메라 날씨 라이브 종료" 같은 오탐으로 Live가 끊기는 것을 방지한다.
+        if(raw.split("\\s+").length>5)return false;
         // 한글/영문만 남긴다. 띄어쓰기와 문장부호 때문에 판정이 갈리지 않게 한다.
-        String t=text.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
+        String t=raw.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
         if(t.isEmpty())return false;
         if(TAIL.matcher(t).find())return true;
         for(String w:MISHEARD)if(t.endsWith(w))return true;
