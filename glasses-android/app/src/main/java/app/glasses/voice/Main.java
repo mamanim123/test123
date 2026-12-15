@@ -38,6 +38,7 @@ public class Main extends Activity {
     private int switchId;
     int provider=1,device=-1,backup=-1;
     private volatile String snapshot="{}";
+    private JSONArray paired=new JSONArray();
     private JSONArray devices=new JSONArray(), connectedDevices=new JSONArray();
     private String connectionNote="";
     private LinearLayout root;
@@ -137,7 +138,20 @@ public class Main extends Activity {
     @Override public void onPause(){if(Realtime.visible.get()==this)Realtime.visible.clear();batteries.stop();super.onPause();}
     // 촬영 요청은 포커스와 무관하게 전달한다. 화면이 꺼져 있거나 알림이 떠 있으면 hasWindowFocus가 false가 되어
     // 8초 타임아웃 후 "사진을 받지 못했습니다"로 끝났다. 대화 중에는 항상 포커스가 있다고 볼 수 없다.
-    void capture(String token){js("Phone.photo("+JSONObject.quote(token)+")");}
+    void capture(String token,long id){js("Phone.photo("+JSONObject.quote(token)+",'"+id+"')");}
+    static void liveText(long id,String h,String s,boolean end){
+        Main m=ui==null?null:ui.get();
+        if(m!=null)m.runOnUiThread(()->m.js("window.LiveTalk?.nativeTurn('"+id+"',"+JSONObject.quote(h)+","+JSONObject.quote(s)+","+end+")"));
+    }
+    JSONObject deviceSummary()throws JSONException{
+        JSONObject data=new JSONObject(snapshot);
+        JSONArray routes=data.getJSONArray("devices");
+        for(int i=0;i<routes.length();i++){
+            JSONObject d=routes.getJSONObject(i);
+            if(d.getInt("id")==data.optInt("device"))data.put("selected",d.getString("name"));
+        }
+        return new JSONObject().put("selected",data.opt("selected")).put("connected",data.getJSONArray("connected")).put("note",data.optString("connectionNote"));
+    }
     private void select(int id){
         SharedPreferences prefs=getPreferences(0);
         provider=id;key=Keys.read(prefs,id);model=prefs.getString("model."+id,MODELS[id]);
@@ -149,7 +163,7 @@ public class Main extends Activity {
         Set<String> connected=new HashSet<>();
         Set<Integer> ids=new HashSet<>();
         devices=new JSONArray();
-        connectedDevices=new JSONArray();
+        connectedDevices=new JSONArray();paired=new JSONArray();
         boolean allowed=checkSelfPermission(BLUETOOTH_CONNECT)==0;
         connectionNote=allowed?"":"주변 기기 권한을 허용하세요.";
         try{
@@ -183,6 +197,10 @@ public class Main extends Activity {
                         .put("role",String.join(" · ",entry.getValue()))
                         .put("battery",batteries.read(address)).put("batteryInfo",batteries.detail(address)));
                 }
+                var adapter=getSystemService(android.bluetooth.BluetoothManager.class).getAdapter();
+                if(adapter!=null)for(var bt:adapter.getBondedDevices()){
+                    if(!connected.contains(bt.getAddress())&&bt.getName()!=null)paired.put(bt.getName());
+                }
             }
             batteries.retain(connected);
             if(!ids.contains(backup))backup=-1;
@@ -203,7 +221,7 @@ public class Main extends Activity {
             JSONObject saved=new JSONObject();
             for(int i=1;i<=3;i++)saved.put(""+i,getPreferences(0).contains("key."+i));
             snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
-                .put("configured",!key.isEmpty()).put("device",device).put("backup",backup).put("devices",devices).put("connected",connectedDevices).put("connectionNote",connectionNote)
+                .put("configured",!key.isEmpty()).put("device",device).put("backup",backup).put("devices",devices).put("paired",paired).put("connected",connectedDevices).put("connectionNote",connectionNote)
                 // 화면 상단에 빌드 버전을 보여 준다. "고쳤다는데 그대로다"를 막기 위해 빌드마다 값이 바뀐다.
                 .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
                 .put("buildTime",BuildConfig.BUILD_TIME).toString();
@@ -247,6 +265,8 @@ public class Main extends Activity {
     private void dispatch(JSONObject data)throws JSONException{
         switch(data.getString("action")){
             case "test" -> test(data);
+            case "contacts" -> requestPermissions(new String[]{READ_CONTACTS},31);
+            case "calling" -> requestPermissions(new String[]{CALL_PHONE},32);
             case "ask" -> ask(data.getString("text"));
             case "provider","local","alias" -> {
                 if(Listen.active()||testing){status.setText("먼저 음성 또는 시험을 종료하세요.");changed();return;}
@@ -425,7 +445,7 @@ public class Main extends Activity {
         int ticket=++switchId;
         String info=useLocal?"기기에서만 처리합니다.":(auto?"호출어를 감지한 뒤":"지금부터")+
             (stream?" 실시간 대화 음성을":provider==1?" 질문 음성을":" 인식한 질문을")+" 전송합니다. 요금이 발생할 수 있습니다.";
-        if(camera)info+=" 앱이 보이는 동안 시각 질문에 카메라 사진 한 장을 전송할 수 있습니다.";
+        if(camera)info+=" 앱이 보이는 동안 시각 질문마다 카메라 사진 한 장을 별도 Gemini 분석 요청으로 전송합니다. 추가 API 비용이 발생할 수 있습니다.";
         if(auto)info+=" 알림에서 중지할 수 있습니다.";
         if(Listen.active())info="현재 음성을 중지하고 새 모드로 전환합니다. "+info;
         new AlertDialog.Builder(this).setTitle(useLocal?"로컬 호출":Cloud.names[stream?provider+3:provider]).setMessage(info)

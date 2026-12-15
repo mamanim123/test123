@@ -101,9 +101,22 @@ const Phone = window.MyAI ? (() => {
   <small>예비 장치는 일반 호출에서만 사용합니다.</small></article>
   <button data-native="refresh">권한 확인 · 장치 새로고침</button>
   <button data-native="bluetooth">블루투스 설정</button>
+  <h2>전화 설정</h2><small>연락처는 이름 검색에 사용합니다. 직접 발신 권한이 없으면 번호를 선택한 뒤 전화 앱에서 발신합니다.</small>
+  <button data-native="contacts">연락처 접근 허용</button><button data-native="calling">직접 발신 허용</button>
   <h2>장치 진단</h2><button data-native="scan">BLE 검색과 서비스 조회</button>
   <button data-native="profiles">안경 판별 기준</button>
   <button data-native="inspect">원본 사진 정보 · 전송 없음</button></section>`;
+ }
+ function paintDevices(){
+  const cards=$('#connected-batt');
+  if(cards&&battRows){
+   const signature=JSON.stringify([battRows,state.paired,state.device]);
+   if(cards.dataset.signature===signature)return;
+   cards.dataset.signature=signature;
+   const selected=state.devices.find(d=>d.id===state.device)?.name;
+   const html=battRows.map(d=>`<div class="phone-device"><b>${escapeText(d.name)}</b>${d.role?' · '+escapeText(d.role):''}<br>연결됨${d.name===selected?' · 통화 장치 선택됨':''}<br>${Number.isInteger(d.battery)&&d.battery>=0&&d.battery<=100?'배터리 '+d.battery+'%':escapeText(d.batteryInfo||'잔량 미확인')}</div>`).join('')||'연결된 기기 없음';
+   cards.innerHTML=html+(state.paired?.length?'<div class="phone-device">등록된 기기 · 연결 미확인<br>'+state.paired.map(escapeText).join(' · ')+'</div>':'');
+  }
  }
  function update(){
   const routes=s=>JSON.stringify([s.device,s.backup,s.active,s.devices.map(d=>[d.id,d.name])]);
@@ -221,7 +234,7 @@ const Phone = window.MyAI ? (() => {
   send(name);
  }
  function changed(){const y=$('main').scrollTop;update();render();$('main').scrollTop=y}
- async function photo(token){
+ async function photo(token,id){
   let data='',why='';
   try{if(!Cam.enabled())why='카메라 사용 꺼짐';else if(document.hidden)why='화면 가림';else data=(await Cam.capture()).data}catch(e){why='촬영 실패 '+e.name+' '+e.message}
   if(!data)console.log('CAMERA_PHOTO '+why);
@@ -229,12 +242,12 @@ const Phone = window.MyAI ? (() => {
   // 대화 기록(#talk-log)에 넣어 두면 전사문이 와도 사라지지 않고 계속 확인할 수 있다.
   if(data&&window.LiveTalk?.shot){
    document.querySelector('#cam-shot')?.remove();
-   window.LiveTalk.shot('data:image/jpeg;base64,'+data);
+   window.LiveTalk.shot('data:image/jpeg;base64,'+data,id);
   }
   send('frame',{token,data:Cam.enabled()&&!document.hidden?data:''});
  }
  function back(){if(page===0&&!$('#tools'))return send('exit');page=0;render()}
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
  setInterval(()=>{if(!document.hidden)update()},350);
- return {audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,answer,talk,changed,back};
+ return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,answer,talk,changed,back};
 })() : null;

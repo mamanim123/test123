@@ -25,3 +25,5 @@ __pycache__/
 _probe_*.py
 *.bak-*
 devices/seen/
+
+/dist/MaMa-AI-*.png

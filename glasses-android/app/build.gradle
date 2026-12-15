@@ -9,7 +9,15 @@ android {
  }
  // BuildConfig.VERSION_NAME/BUILD_TIME을 코드에서 읽으려면 필요하다.
  buildFeatures { buildConfig true }
- buildTypes { debug { versionNameSuffix '-d' } }
+ buildTypes {
+  debug { versionNameSuffix '-d' }
+  fieldTest {
+   initWith debug
+   applicationIdSuffix '.fieldtest'
+   versionNameSuffix '-test'
+   matchingFallbacks = ['debug']
+  }
+ }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {

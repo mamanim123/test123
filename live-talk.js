@@ -95,7 +95,8 @@ function turn(){
  if(!fresh)return;
  fresh=false;
  if(cur.heard.trim()||cur.said.trim()||cur.shot)past.push(cur);
- while(past.length>20)past.shift();
+ // 사진 원본이 메모리에 계속 쌓이지 않게 하고 대화 텍스트는 유지한다.
+ if(past.length>20)past[past.length-21].shot='';
  cur={heard:'',said:'',shot:''};
 }
 function row(t,done){
@@ -110,6 +111,7 @@ function paintTalk(){
  let box=document.querySelector('#answer');
  if(!box)return;
  if(!past.length&&!cur.heard&&!cur.said&&!cur.shot)return;
+ const follow=box.scrollHeight-box.scrollTop-box.clientHeight<65;
  box.dataset.live='1';
  let p=box.querySelector('p');
  if(!p){p=document.createElement('p');box.append(p)}
@@ -119,7 +121,7 @@ function paintTalk(){
  if(!log){log=document.createElement('div');log.id='talk-log';p.before(log)}
  log.replaceChildren(...past.flatMap(t=>row(t,true)),...row(cur,false));
  p.textContent=cur.said.trim();
- p.scrollIntoView({block:'nearest'});
+ if(follow)box.scrollTop=box.scrollHeight;
 }
 // 글 질문과 발화별 음성 답변도 같은 대화 기록에 남긴다.
 function next(heard){fresh=true;turn();cur.heard=heard||'';paintTalk()}
@@ -133,7 +135,20 @@ function reply(heard,said){
  fresh=true;paintTalk()
 }
 // 네이티브가 찍은 사진을 대화 기록에 남긴다. 화면이 그려졌으면 true를 돌려준다.
-function setShot(url){
+function nativeTurn(id,h,s,end=false,shot=''){
+ let t=cur.id===id?cur:past.find(r=>r.id===id);
+ if(!t){
+  if(!h&&!s&&!shot)return;
+  fresh=true;turn();cur.id=id;t=cur;
+ }
+ if(h)t.heard=h;
+ if(s)t.said=s;
+ if(shot)t.shot=shot;
+ if(end&&t===cur)fresh=true;
+ paintTalk();
+}
+function setShot(url,id){
+ if(id){nativeTurn(id,'','',false,url);return true}
  if(!url)return false;
  cur.shot=url;fresh=true;paintTalk();
  return !!document.querySelector('#answer');
@@ -199,5 +214,5 @@ function feed(frame){
  sendPcm(frame);
 }
 for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>{player?.resume().catch(()=>{})},true);
-window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,next,reply,shot:setShot,clear:clearTalk,active:()=>!!ws};
+window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,nativeTurn,next,reply,shot:setShot,clear:clearTalk,active:()=>!!ws};
 })();

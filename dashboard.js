@@ -421,6 +421,7 @@ function recordBattery(rows){
  paintUsage();
 }
 function paintBatt(){
+ if(Phone&&page===1)return Phone.paintDevices();
  const el=$('#home-batt')||$('#connected-batt');if(!el)return;
  el.textContent=!battRows?'배터리 확인 중…':battRows.length?battRows.map(r=>r.name+(r.role&&page===1?' · '+r.role:'')+' · '+(Number.isInteger(r.battery)&&r.battery>=0&&r.battery<=100?r.battery+'%':'잔량 미확인')+(r.batteryInfo?' ('+r.batteryInfo+')':'')).join('\n'):'연결된 기기 없음';
 }
