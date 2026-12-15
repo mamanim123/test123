@@ -170,6 +170,7 @@ public class Main extends Activity {
         audio.registerAudioDeviceCallback(audioChanges,routeHandler);
         audio.addOnCommunicationDeviceChangedListener(getMainExecutor(),routeChange);
         batteries.start();
+        refresh();
         Realtime.visible=new java.lang.ref.WeakReference<>(this);
     }
     @Override public void onPause(){

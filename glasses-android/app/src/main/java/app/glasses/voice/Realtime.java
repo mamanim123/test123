@@ -250,10 +250,11 @@ final class Realtime extends WebSocketListener {
     private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
         try{
             boolean end=stop.acceptWaveForm(frame,size);
-            if(!end)return false;
-            String text=new JSONObject(stop.getResult()).optString("text");
+            String text=end
+                ? new JSONObject(stop.getResult()).optString("text")
+                : new JSONObject(stop.getPartialResult()).optString("partial");
             if(StopWord.match(text)){
-                android.util.Log.i("VoiceService","로컬 중지 명령 감지");return true;
+                android.util.Log.i("VoiceService","로컬 중지 명령 감지: "+text);return true;
             }
         }catch(Exception e){android.util.Log.i("VoiceService","중지 판정 오류: "+e);}
         return false;
