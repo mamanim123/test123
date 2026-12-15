@@ -92,6 +92,11 @@ final class Commands {
   }else return null;
   String result=notifyAction(service,target,label);
   service.finishCommand=Intent.ACTION_DIAL.equals(target.getAction())&&result.startsWith("알림을");
+  // 알림을 누르지 않아도 바로 열리면 그대로 실행한다.
+  if(result.startsWith("알림을")){
+   try{service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));result=label+" 실행";}
+   catch(RuntimeException ignored){}
+  }
   return service.finishCommand?"호출을 종료합니다. 알림을 눌러 번호를 확인하세요.":result;
  }
  static String notifyAction(Context service,Intent target,String label){

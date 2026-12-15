@@ -8,6 +8,16 @@ final class StopWord {
     private static final String[] STRONG = {"중지", "정지", "멈춰", "멈춤", "취소", "중단", "스톱", "stop"};
     private StopWord() {}
 
+    /** Vosk 문법: 중지어와 그 변형만 담는다. */
+    static String grammar() {
+        StringBuilder b = new StringBuilder("[");
+        for (String w : new String[]{"중지", "중지해", "중지해줘", "라이브 중지", "라이브중지", "정지", "멈춰", "멈춰줘", "라이브 멈춰", "라이브멈춰", "그만", "그만해", "취소", "중단", "스톱"}) {
+            if (b.length() > 1) b.append(',');
+            b.append('"').append(w).append('"');
+        }
+        return b.append(']').toString();
+    }
+
     static boolean match(String text) {
         if (text == null) return false;
         String t = text.toLowerCase(Locale.KOREAN).replaceAll("[\\s,.!?~'\"]", "");

@@ -16,6 +16,16 @@ public class Listen extends Service {
  static synchronized boolean active(){return pending!=null;}
  static synchronized void release(){pending=null;automatic=false;streaming=false;}
  static boolean bluetooth(AudioDeviceInfo d){return d!=null&&(d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||d.getType()==AudioDeviceInfo.TYPE_BLE_HEADSET);}
+ // 호출어 대기용 문법. 전체 어휘 인식기와 별도로 쓰인다.
+ static String wakeGrammar(String name){
+  String n=name==null||name.isEmpty()?"마마":name;
+  StringBuilder b=new StringBuilder("[");
+  for(String w:new String[]{n,n+"야",n+"아","중지","멈춰","그만","취소"}){
+   if(b.length()>1)b.append(',');
+   b.append('"').append(w).append('"');
+  }
+  return b.append(']').toString();
+ }
  volatile Realtime realtime;
  volatile boolean stopped;Thread worker;final Cloud cloud=new Cloud();TextToSpeech voice;
  final Handler main=new Handler(Looper.getMainLooper());
@@ -56,7 +66,11 @@ public class Listen extends Service {
    if(needsWake)state="한국어 모델 검사 중";
    try(Model model=needsWake?KoreanModel.open(this):null){
    failure="한국어 인식기 초기화 실패";
-   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,"[\"마마\",\"마마야\",\"마마아\",\"마마야오늘\",\"엄마야\",\"마마야지금\"]"):null){
+   String wakeName=intent.getStringExtra("alias");
+   // 호출어만 잠깐 볼 때는 문법을 좁혀 오인식을 줄인다.
+   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,wakeGrammar(wakeName)):null;
+       // 명령·중지어는 좁은 문법으로는 절대 잡히지 않으므로 전체 어휘 인식기를 따로 둔다.
+       Recognizer full=needsWake?new Recognizer(model,16000f):null){
    if(stopped)return;
    if(provider>=4){
     state="통화 장치 연결 중";failure="통화 장치 연결 실패 · 기기에서 마이크를 다시 선택하세요";
@@ -119,13 +133,13 @@ public class Listen extends Service {
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(rate,min*2));
     realtime=new Realtime(provider==5,intent.getStringExtra("model"));
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
-    // GPT Realtime은 24kHz로 녹음하므로 중지어 인식기도 같은 비율로 따로 만든다.
-    Recognizer stop=null;
+    // Live 중에는 중지어 전용 문법으로만 판정한다. 전체 어휘는 오인식이 많다.
+    Recognizer stop=null;boolean ownStop=false;
     try{
-     stop=provider==5?new Recognizer(model,24000f):decoder;
+     stop=new Recognizer(model,provider==5?24000f:16000f,StopWord.grammar());ownStop=true;
      state=realtime.run(this,audio,id,rec,key,camera,question,stop);
     }finally{
-     if(stop!=null&&stop!=decoder)stop.close();
+     if(ownStop&&stop!=null)stop.close();
      rec.release();rec=null;realtime=null;decoder.reset();
     }
     // "라이브 중지"로 끝났으면 로컬 호출어 대기로 돌아간다. 다시 이름을 불러야 Live가 열린다.
@@ -157,6 +171,8 @@ public class Listen extends Service {
      if(stopped)break;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":until>0?" · 후속 질문 대기":" · 호출 대기")));
      while(!stopped){if(until>0&&SystemClock.elapsedRealtime()>=until){until=0;if(automatic)state=name+"야 · 호출 대기";}int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0||!routed(audio,id,rec))throw new Lost();if(size==0){Thread.sleep(25);continue;}
       if(!automatic&&SystemClock.elapsedRealtime()>deadline){state="발화 대기 시간 초과";return;}
+      // 호출어 판정은 좁은 문법(decoder), 실제 명령은 전체 어휘(full)로 받는다.
+      if(full!=null)full.acceptWaveForm(frame,size);
       if(provider==1){
        if(utterance.size()+size>16000*2*12)utterance.reset();
        utterance.write(frame,0,size);
@@ -167,9 +183,15 @@ public class Listen extends Service {
       }
       state=automatic?(until>SystemClock.elapsedRealtime()?"후속 질문 대기":name+"야 · 호출 대기"):"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
-      String raw=new JSONObject(decoder.getResult()).optString("text").trim();if(raw.isEmpty())continue;
+      String raw=new JSONObject(decoder.getResult()).optString("text").trim();
+      // 전체 어휘 결과가 있으면 그쪽을 쓴다. 좁은 문법은 호출어 외 말을 지워 버린다.
+      String whole=full==null?"":new JSONObject(full.getResult()).optString("text").trim();
+      if(full!=null)full.reset();
+      if(whole.length()>raw.length())raw=whole;
+      if(raw.isEmpty())continue;
       String compact=raw.replace(" ","");boolean called=compact.startsWith(name+"야")||compact.startsWith(name+"아");
-      if(automatic&&!called&&SystemClock.elapsedRealtime()>=until)continue;
+      // 호출 후 12초가 지났어도 중지어는 반드시 처리한다.
+      if(automatic&&!called&&SystemClock.elapsedRealtime()>=until&&!StopWord.match(raw))continue;
       String q=called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):raw;
       // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
       if(StopWord.match(q)){
@@ -187,8 +209,11 @@ public class Listen extends Service {
       if(!q.isEmpty()){
        state="질문 처리 중";
        reply=Notebook.command(this,q);
-       if(reply==null&&automatic)reply=Commands.handle(this,q);
-       if(reply==null)try{reply=provider==1?cloud.audio(intent.getStringExtra("model"),key,pcm):cloud.ask(provider,intent.getStringExtra("model"),key,q);}catch(Exception error){reply="연결에 실패했습니다.";}
+       // 로컬 명령은 자동 대기가 아니어도 처리한다.
+       if(reply==null)reply=Commands.handle(this,q);
+       if(reply==null)reply=LocalAnswer.of(q);
+       if(reply==null&&automatic)try{reply=provider==1?cloud.audio(intent.getStringExtra("model"),key,pcm):cloud.ask(provider,intent.getStringExtra("model"),key,q);}catch(Exception error){reply="연결에 실패했습니다.";}
+       if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 시간·날짜·앱 열기·기억을 말해 보세요.";
        Main.echo(q,reply);
       }
       if(stopped)return;
