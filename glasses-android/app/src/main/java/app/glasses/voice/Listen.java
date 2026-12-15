@@ -88,8 +88,9 @@ public class Listen extends Service {
     // 로컬로 시작한 뒤 Live로 넘어온 경우에는 Live 모델 이름을 따로 쓴다.
     String liveModel=intent.getStringExtra("liveModel");
     String chatModel=intent.getStringExtra("model");
+    String vModel=intent.getStringExtra("visionModel");
     realtime=new Realtime(provider==5,liveModel==null||liveModel.isEmpty()?chatModel:liveModel);
-    if(chatModel!=null&&!chatModel.isEmpty())realtime.visionModel=chatModel;
+    if(vModel!=null&&!vModel.isEmpty()&&!vModel.contains("native-audio"))realtime.visionModel=vModel;
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
     decoder.reset();
     // 16kHz 라우트에서도 중지 판정기가 돌아야 한다. 예전에는 rate==16000이면 null을 넘겨

@@ -221,9 +221,8 @@ public class Main extends Activity {
         boolean allowed=checkSelfPermission(BLUETOOTH_CONNECT)==0;
         connectionNote=allowed?"":"주변 기기 권한을 허용하세요.";
         try{
-            if(allowed){
+            {
                 Map<String,Set<String>> roles=new LinkedHashMap<>();
-                var bluetooth=batteries.connected(roles);
                 var audio=getSystemService(AudioManager.class);
                 var routes=audio.getAvailableCommunicationDevices();
                 var current=audio.getCommunicationDevice();
@@ -236,16 +235,20 @@ public class Main extends Activity {
                     boolean wireless=bt||d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                         ||d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLE_BROADCAST;
                     if(!wireless&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
+                    if(wireless&&!allowed)continue;
                     ids.add(d.getId());
                     if(bt)headsets.add(d.getId());else if(!wireless)phoneRoute=d.getId();
                     JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",wireless)
                         .put("name",wireless?d.getProductName().toString():"휴대폰 스피커");
+                    devices.put(row);
                     if(bt){
                         String address=batteries.address(d.getAddress(),btCount);
                         if(!address.isEmpty())roles.computeIfAbsent(address,k->new LinkedHashSet<>()).add("통화");
                         else connectedDevices.put(new JSONObject().put("name",d.getProductName().toString()).put("role","통화").put("batteryInfo","기기 주소 미제공"));
                     }
                 }
+                if(allowed){
+                var bluetooth=batteries.connected(roles);
                 for(var entry:roles.entrySet()){
                     String address=entry.getKey();
                     connected.add(address);
@@ -261,6 +264,7 @@ public class Main extends Activity {
                 var adapter=getSystemService(android.bluetooth.BluetoothManager.class).getAdapter();
                 if(adapter!=null)for(var bt:adapter.getBondedDevices()){
                     if(!connected.contains(bt.getAddress())&&bt.getName()!=null)paired.put(bt.getName());
+                }
                 }
             }
             batteries.retain(connected);
@@ -587,6 +591,7 @@ public class Main extends Activity {
         Intent i=new Intent(this,Listen.class).putExtra("backup",backup).putExtra("device",device)
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
             .putExtra("alias",alias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
+            .putExtra("visionModel",model)
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);
