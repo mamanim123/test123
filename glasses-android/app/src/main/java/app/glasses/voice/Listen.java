@@ -186,6 +186,12 @@ public class Listen extends Service {
       }
       rec.stop();decoder.reset();String reply="네, 말씀하세요.";
       if(stopped)break;
+      // 로컬 전용 모드에서 호출어("마마야")만 불렀을 때 Android 내장 한국어 STT로 자유 문장을 받는다.
+      if(q.isEmpty()&&(liveProvider<4||once)){
+       state="질문을 말씀하세요 (한국어 인식)";
+       String heardText=AndroidSpeech.listen(this);
+       if(!heardText.isEmpty())q=heardText;
+      }
       if(!q.isEmpty()){
        state="질문 처리 중";
        reply=Notebook.command(this,q);

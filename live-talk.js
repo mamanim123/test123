@@ -102,9 +102,21 @@ function begin(pcm){
   if(now-lastActive>IDLE_MS)finish('');
  },1000);
 }
-// Live 대화를 답변 칸에 글자로 남긴다. 최근 20개 문답을 이 탭 메모리에만 둔다.
+// Live 대화를 답변 칸에 글자로 남긴다. 텍스트는 localStorage에 자동 저장하고 지우기 버튼으로 초기화한다.
+const TALK_KEY='glasses.talk.v1';
 let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0;
 const past=[];
+try{
+ const saved=JSON.parse(localStorage.getItem(TALK_KEY)||'[]');
+ if(Array.isArray(saved))for(const r of saved)if(r&&(r.heard||r.said))past.push({id:r.id||'',heard:String(r.heard||''),said:String(r.said||''),shot:''});
+}catch{}
+function saveTalk(){
+ try{
+  const list=past.map(t=>({id:t.id||'',heard:t.heard||'',said:t.said||''}));
+  if(cur.heard.trim()||cur.said.trim())list.push({id:cur.id||'',heard:cur.heard||'',said:cur.said||''});
+  localStorage.setItem(TALK_KEY,JSON.stringify(list.slice(-100)));
+ }catch{}
+}
 function turn(){
  if(!fresh)return;
  fresh=false;
@@ -112,6 +124,7 @@ function turn(){
  // 사진 원본이 메모리에 계속 쌓이지 않게 하고 대화 텍스트는 유지한다.
  if(past.length>20)past[past.length-21].shot='';
  cur={heard:'',said:'',shot:''};
+ saveTalk();
 }
 function row(t,done){
  const out=[];
@@ -136,6 +149,7 @@ function paintTalk(){
  log.replaceChildren(...past.flatMap(t=>row(t,true)),...row(cur,false));
  p.textContent=cur.said.trim();
  if(follow)box.scrollTop=box.scrollHeight;
+ saveTalk();
 }
 // 글 질문과 발화별 음성 답변도 같은 대화 기록에 남긴다.
 function next(heard){fresh=true;turn();cur.heard=heard||'';paintTalk()}
@@ -169,6 +183,7 @@ function setShot(url,id){
 }
 function clearTalk(){
  past.length=0;cur={heard:'',said:'',shot:''};fresh=true;
+ try{localStorage.removeItem(TALK_KEY)}catch{}
  document.querySelector('#talk-log')?.remove();
  const p=document.querySelector('#answer p');if(p)p.textContent='대화를 지웠습니다.';
 }

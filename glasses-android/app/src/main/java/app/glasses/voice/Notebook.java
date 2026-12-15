@@ -24,12 +24,17 @@ final class Notebook {
     }
     static String command(Context c,String text){
         String t=text.trim().replaceAll("[.!?]$","").trim();
-        // "기억해", "이거 기억해", "기억해줘", "기억해 둬"를 모두 받는다.
+        // "기억해 ...", "이거 기억해 ...", "... 기억해", "... 기억해줘"를 모두 받는다.
         var save=java.util.regex.Pattern.compile("^(?:(?:이거|이것|이걸|방금|지금)\\s*)?기억\\s*해\\s*(?:줘|둬|놔|두세요)?\\s*(.*)$").matcher(t);
         if(save.matches()){
             String body=save.group(1).trim();
             if(body.isEmpty())return "기억할 내용을 같이 말해 주세요. 예) 마마야 주차는 지하 2층 B12 기억해";
             return save(c,body);
+        }
+        var saveTail=java.util.regex.Pattern.compile("^(.+?)\\s*(?:라고\\s*)?기억\\s*해\\s*(?:줘|둬|놔|두세요)?$").matcher(t);
+        if(saveTail.matches()){
+            String body=saveTail.group(1).trim();
+            if(!body.isEmpty())return save(c,body);
         }
         // "기억 검색 X", "X 기억 찾아", "X 뭐였지"
         var find=java.util.regex.Pattern.compile("^(?:기억\\s*검색\\s*(.+)|(.+?)\\s*기억\\s*(?:찾아|검색해|뭐였지|뭐지)?)$").matcher(t);
