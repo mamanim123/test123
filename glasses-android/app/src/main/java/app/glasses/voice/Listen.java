@@ -11,11 +11,31 @@ import java.util.concurrent.*;
 public class Listen extends Service {
  static volatile boolean automatic,streaming,waitingWake;
  static volatile String state="대기";
+ private static final java.util.List<String> events=java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+ static void logEvent(String msg){
+  String line=new java.text.SimpleDateFormat("HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+msg;
+  synchronized(events){events.add(0,line);while(events.size()>40)events.remove(events.size()-1);}
+ }
+ static java.util.List<String> recentEvents(){synchronized(events){return new java.util.ArrayList<>(events);}}
  private static String pending;
  static synchronized boolean reserve(String k){if(pending!=null)return false;pending=k;return true;}
  static synchronized boolean active(){return pending!=null;}
  static synchronized void release(){pending=null;automatic=false;streaming=false;waitingWake=false;}
  static boolean bluetooth(AudioDeviceInfo d){return d!=null&&(d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||d.getType()==AudioDeviceInfo.TYPE_BLE_HEADSET);}
+ static boolean allowedOutput(AudioDeviceInfo d){
+  if(d==null)return false;
+  int t=d.getType();
+  return bluetooth(d)||t==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+   ||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST
+   ||t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
+ }
+ volatile int preferredMicId=-1;
+ void applyMic(AudioManager a,AudioRecord rec){
+  if(preferredMicId<0||rec==null)return;
+  for(AudioDeviceInfo d:a.getDevices(AudioManager.GET_DEVICES_INPUTS)){
+   if(d.getId()==preferredMicId){rec.setPreferredDevice(d);return;}
+  }
+ }
  volatile Realtime realtime;
  volatile boolean stopped;Thread worker;final Cloud cloud=new Cloud();TextToSpeech voice;
  final Handler main=new Handler(Looper.getMainLooper());
@@ -39,17 +59,75 @@ public class Listen extends Service {
  boolean finishCommand;
  boolean selected(AudioManager a,int id){var d=a.getCommunicationDevice();return d!=null&&d.getId()==id;}
  static class Lost extends Exception {}
- boolean routed(AudioManager a,int id,AudioRecord rec){var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();if(in==null||out==null||out.getId()!=id)return false;if(out.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;if(!bluetooth(in)||!bluetooth(out))return false;return in.getAddress().isEmpty()||out.getAddress().isEmpty()||in.getAddress().equals(out.getAddress());}
+ boolean routed(AudioManager a,int id,AudioRecord rec){
+  var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
+  if(in==null||out==null||out.getId()!=id)return false;
+  if(preferredMicId>=0){
+   if(in.getId()==preferredMicId)return true;
+   AudioDeviceInfo pref=null;
+   for(AudioDeviceInfo d:a.getDevices(AudioManager.GET_DEVICES_INPUTS))if(d.getId()==preferredMicId){pref=d;break;}
+   if(pref!=null&&pref.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC)return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;
+   if(pref!=null&&bluetooth(pref)&&bluetooth(in))return in.getAddress().isEmpty()||pref.getAddress().isEmpty()||in.getAddress().equals(pref.getAddress());
+  }
+  int ot=out.getType();
+  if(ot==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||ot==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||ot==AudioDeviceInfo.TYPE_BLE_SPEAKER||ot==AudioDeviceInfo.TYPE_BLE_BROADCAST||ot==AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+   return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC||in.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||in.getType()==AudioDeviceInfo.TYPE_USB_HEADSET;
+  if(ot==AudioDeviceInfo.TYPE_WIRED_HEADSET||ot==AudioDeviceInfo.TYPE_USB_HEADSET)
+   return in.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||in.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;
+  if(!bluetooth(in)||!bluetooth(out))return in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC;
+  return in.getAddress().isEmpty()||out.getAddress().isEmpty()||in.getAddress().equals(out.getAddress());
+ }
+ boolean reselect(AudioManager audio,int id)throws InterruptedException{
+  if(selected(audio,id))return true;
+  var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==id&&allowedOutput(d)).findFirst().orElse(null);
+  if(route==null||!audio.setCommunicationDevice(route))return false;
+  for(int i=0;i<15&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
+  boolean ok=selected(audio,id);
+  if(ok){Cue.reconnect();logEvent("오디오 장치 재연결 성공");}
+  else logEvent("오디오 장치 재연결 실패");
+  return ok;
+ }
+ String voskListen(Model model,AudioManager audio,int id){
+  if(model==null||stopped)return "";
+  AudioRecord localRec=null;
+  try(Recognizer free=new Recognizer(model,16000f)){
+   if(!reselect(audio,id))return "";
+   int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+   localRec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+   applyMic(audio,localRec);
+   localRec.startRecording();
+   for(int i=0;i<20&&!stopped&&!routed(audio,id,localRec);i++)Thread.sleep(100);
+   if(!routed(audio,id,localRec))return "";
+   byte[] frame=new byte[3200];
+   long end=SystemClock.elapsedRealtime()+4500;
+   while(!stopped&&SystemClock.elapsedRealtime()<end){
+    int size=localRec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
+    if(size<0)break;
+    if(size==0){Thread.sleep(25);continue;}
+    if(free.acceptWaveForm(frame,size)){
+     String t=new JSONObject(free.getResult()).optString("text").trim();
+     if(!t.isEmpty())return t;
+    }
+   }
+   String tail=new JSONObject(free.getFinalResult()).optString("text").trim();
+   return tail;
+  }catch(Exception e){
+   return "";
+  }finally{
+   if(localRec!=null)try{localRec.stop();localRec.release();}catch(Exception ignored){}
+  }
+ }
  void say(String text,AudioManager audio,int id)throws Exception{
-  if(!selected(audio,id))throw new Lost();
+  if(!reselect(audio,id))throw new Lost();
   CountDownLatch done=new CountDownLatch(1);voice.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){} public void onDone(String id){done.countDown();}public void onError(String id){done.countDown();}});
   if(voice.speak(text.substring(0,Math.min(1000,text.length())),TextToSpeech.QUEUE_FLUSH,null,"reply")<0)throw new Exception();
-  for(int tick=0;tick<450;tick++){if(!selected(audio,id)){voice.stop();throw new Lost();}if(done.await(100,TimeUnit.MILLISECONDS))return;}voice.stop();
+  for(int tick=0;tick<450;tick++){if(!selected(audio,id)&&!reselect(audio,id)){voice.stop();throw new Lost();}if(done.await(100,TimeUnit.MILLISECONDS))return;}voice.stop();
  }
  void runLoop(Intent intent,String key,CompletableFuture<Integer> init){
   var audio=getSystemService(AudioManager.class);var lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"glasses:listen");
   int old=audio.getMode();boolean changed=false;AudioRecord rec=null;String failure="음성 서비스 시작 실패";
   try{lock.acquire(3610000L);
+   preferredMicId=intent.getIntExtra("micDevice",-1);
    int provider=intent.getIntExtra("provider",0);
    boolean once=intent.getBooleanExtra("once",false);
    boolean camera=intent.getBooleanExtra("camera",false);
@@ -85,6 +163,7 @@ public class Listen extends Service {
     int rate=provider==5?24000:16000;
     int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(rate,min*2));
+    applyMic(audio,rec);
     // 로컬로 시작한 뒤 Live로 넘어온 경우에는 Live 모델 이름을 따로 쓴다.
     String liveModel=intent.getStringExtra("liveModel");
     String chatModel=intent.getStringExtra("model");
@@ -123,20 +202,21 @@ public class Listen extends Service {
     int alternate=intent.getIntExtra("backup",-1),losses=0;long lastLoss=0;
     while(!stopped){try{
     final int requested=id;
-    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&(bluetooth(d)||d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER)).findFirst().orElseThrow(Lost::new);
+    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElseThrow(Lost::new);
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id))throw new Lost();
     failure="블루투스 입력 확인 실패 또는 연결 끊김";
     int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+    applyMic(audio,rec);
     byte[] frame=new byte[3200];long until=0;
     java.io.ByteArrayOutputStream utterance=new java.io.ByteArrayOutputStream();
     long deadline=SystemClock.elapsedRealtime()+30000;
     while(!stopped){
      if(!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
      if(!selected(audio,id))throw new Lost();
-     if(rec==null)rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+     if(rec==null){rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));applyMic(audio,rec);}
      rec.startRecording();for(int i=0;i<30&&!routed(audio,id,rec);i++)Thread.sleep(100);
      if(!routed(audio,id,rec))throw new Lost();
      if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":until>0?" · 후속 질문 대기":" · 호출 대기")));
@@ -191,8 +271,13 @@ public class Listen extends Service {
       int emptyCount=0;
       while(!stopped){
        state="로컬 비서 · 말씀하세요 (종료: 그만)";
+       Cue.ready();
        String heardText=AndroidSpeech.listen(this);
-       if(!stopped&&!selected(audio,id)){audio.setCommunicationDevice(route);for(int i=0;i<30&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);}
+       if(!stopped&&(heardText==null||heardText.trim().isEmpty())&&model!=null){
+        logEvent("음성 인식 무응답 → 오프라인 인식 전환");
+        heardText=voskListen(model,audio,id);
+       }
+       if(!stopped&&!selected(audio,id)){reselect(audio,id);}
        q=heardText==null?"":heardText.trim();
        if(q.isEmpty()){
         emptyCount++;
@@ -232,10 +317,17 @@ public class Listen extends Service {
     }catch(Lost lost){
      long now=SystemClock.elapsedRealtime();if(now-lastLoss>20000)losses=0;lastLoss=now;
      failure="장치 전환 실패 · 새로고침 후 다시 시작하세요";
-     if(stopped||alternate<0||++losses>3)throw lost;
+     logEvent("오디오 연결 끊김 · 복구 시도("+ (losses+1) +"/3)");
+     if(stopped||++losses>3){Cue.error();throw lost;}
+     Cue.reconnect();
      if(rec!=null){rec.release();rec=null;}voice.stop();decoder.reset();
-     int previous=id;id=alternate;alternate=previous;
-     getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 중"));Thread.sleep(600);
+     if(alternate>=0){
+      int previous=id;id=alternate;alternate=previous;
+      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 중"));
+     }else{
+      getSystemService(NotificationManager.class).notify(18,notice("오디오 장치 다시 연결 중"));
+     }
+     Thread.sleep(600);
     }}
    }while(!stopped);
    }

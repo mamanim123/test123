@@ -1,7 +1,8 @@
 plugins { id 'com.android.application' version '8.9.2' }
 def counter = rootProject.file('version-code.txt')
 def code = counter.text.trim().toInteger()+1
-def label = "${code.intdiv(10)}.${code % 10}"
+def minor = code - 40
+def label = code < 40 ? "${code.intdiv(10)}.${code % 10}" : "${4 + minor.intdiv(100)}.${minor % 100}"
 // Advance once per successful APK build, including a combined debug + fieldTest build.
 gradle.buildFinished { result ->
  if (!result.failure && gradle.taskGraph.allTasks.any { it.path in [':app:packageDebug',':app:packageFieldTest',':app:packageRelease'] }) {

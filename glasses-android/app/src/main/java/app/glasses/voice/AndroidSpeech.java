@@ -61,9 +61,16 @@ final class AndroidSpeech {
         } catch (Exception e) {
             return "";
         } finally {
-            main.post(() -> {
+            java.util.concurrent.CountDownLatch cleaned = new java.util.concurrent.CountDownLatch(1);
+            Runnable cleanup = () -> {
                 try { if (ref[0] != null) { ref[0].stopListening(); ref[0].destroy(); } } catch (Exception ignored) {}
-            });
+                cleaned.countDown();
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run();
+            else {
+                main.post(cleanup);
+                try { cleaned.await(1500, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }
         }
     }
 }

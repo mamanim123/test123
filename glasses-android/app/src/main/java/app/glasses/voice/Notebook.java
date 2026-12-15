@@ -75,13 +75,19 @@ final class Notebook {
         var save=java.util.regex.Pattern.compile("^(?:(?:이거|이것|이걸|방금|지금)\\s*)?(?:기억|메모|저장|적어)\\s*(?:해|둬|놔)?\\s*(?:줘|둬|놔|두세요|주세요)?\\s*(.*)$").matcher(t);
         if(save.matches()){
             String body=save.group(1).trim();
-            if(body.isEmpty())return "기억할 내용을 같이 말해 주세요. 예) 주차는 지하 2층 B12 기억해";
+            if(body.isEmpty()||body.equals("사진")||body.equals("방금 사진")){
+                if(!Main.lastPhotoNote.isEmpty()){save(c,"[사진] "+Main.lastPhotoNote);return "방금 사진 내용을 기억했어요.";}
+                return "기억할 내용을 같이 말해 주세요. 예) 주차는 지하 2층 B12 기억해";
+            }
             return save(c,body);
         }
         // "... 기억해/메모해/저장해/적어둬" (뒤쪽 명령)
         var saveTail=java.util.regex.Pattern.compile("^(.+?)\\s*(?:라고\\s*)?(?:기억|메모|저장|적어)\\s*(?:해|둬|놔)?\\s*(?:줘|둬|놔|두세요|주세요)?$").matcher(t);
         if(saveTail.matches()){
             String body=saveTail.group(1).trim();
+            if((body.equals("이거")||body.equals("이것")||body.equals("이걸")||body.equals("사진")||body.equals("방금 사진"))&&!Main.lastPhotoNote.isEmpty()){
+                save(c,"[사진] "+Main.lastPhotoNote);return "방금 사진 내용을 기억했어요.";
+            }
             if(!body.isEmpty())return save(c,body);
         }
         // "기억 검색 X", "X 기억 찾아"

@@ -33,7 +33,10 @@ final class Cloud {
    JSONObject body=new JSONObject();
    if(g){var part=new JSONObject().put("text",q);var parts=new JSONArray().put(part);
     if(audio!=null)parts.put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","audio/wav").put("data",audio)));
-    if(jpeg!=null)parts.put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","image/jpeg").put("data",jpeg)));
+    if(jpeg!=null){
+     parts.put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","image/jpeg").put("data",jpeg)));
+     if(model.contains("2.5-flash"))body.put("generationConfig",new JSONObject().put("thinkingConfig",new JSONObject().put("thinkingBudget",0)));
+    }
     var content=new JSONObject().put("parts",parts);body.put("contents",new JSONArray().put(content));}
    else if(provider==3){
     body.put("model",model).put("messages",new JSONArray().put(new JSONObject().put("role","user").put("content",q)));

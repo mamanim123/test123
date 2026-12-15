@@ -95,7 +95,13 @@ const Phone = window.MyAI ? (() => {
   route();
  }
  function audioRoles(){
-  return {choices:options(state.devices.map(d=>[d.id,d.name]),state.device),active:state.active};
+  const micList=(state.mics&&state.mics.length)?state.mics:state.devices;
+  return {
+   choices:options(state.devices.map(d=>[d.id,d.name]),state.device),
+   speakerChoices:options(state.devices.map(d=>[d.id,d.name]),state.device),
+   micChoices:options(micList.map(d=>[d.id,d.name]),state.micDevice??state.device),
+   active:state.active
+  };
  }
  function deviceActions(){
   const choices=state.devices.map(d=>[d.id,d.name]);
@@ -173,7 +179,8 @@ const Phone = window.MyAI ? (() => {
   if(indicator)indicator.dataset.active=active?'true':'false';
   if($('#wake-status').textContent!==status)$('#wake-status').textContent=status;
   if(last!==status){history.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+status);history.length=Math.min(history.length,60);last=status}
-  if($('#wake-log-body'))$('#wake-log-body').textContent=history.join('\n');
+  const ev=Array.isArray(state.events)?state.events:[];
+  if($('#wake-log-body'))$('#wake-log-body').textContent=[...ev,...history].slice(0,80).join('\n');
   if(indicator&&indicator.textContent!==status)indicator.textContent=status;
   battRows=state.connected??state.devices.filter(d=>d.bluetooth);
   const info=$('#connection-note');
@@ -187,10 +194,12 @@ const Phone = window.MyAI ? (() => {
   const hero=$('[data-voice] span');
   if(hero)hero.innerHTML=active?'음성 중지<small>'+escapeText(mode)+' · '+(state.auto?'자동 대기 켜짐':'마이크 사용 중')+'</small>':'말로 대화하기<small>'+(state.live&&!state.local?'눌러서 실시간 대화 시작':'“'+escapeText(alias)+'야” · 눌러서 질문')+'</small>';
  }
- function setAudio(device,backup=state.backup){
+ function setAudio(device=state.device,backup=state.backup,mic=state.micDevice){
   if(state.active)return;
-  state.device=device;state.backup=backup===device?-1:backup;
-  send('route',{device,backup:state.backup});
+  if(device!==undefined&&device>=0)state.device=device;
+  if(mic!==undefined&&mic>=0)state.micDevice=mic;
+  state.backup=backup===state.device?-1:backup;
+  send('route',{device:state.device,backup:state.backup,mic:state.micDevice??-1});
   if($('#backup'))$('#backup').value=state.backup;
   refreshDevices();
  }

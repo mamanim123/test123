@@ -163,7 +163,10 @@ function rolePanel(){
  const cam=window.Cam?.current?.()||{},css='display:block;width:100%;margin:6px 0 12px;padding:10px;border-radius:12px;background:#212333;color:#fff;border:1px solid #555970';
  const audio=Phone?.audioRoles();
  const pick=(key,kind,cur,first)=>{
-  if(audio&&kind.startsWith('audio'))return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.active?'disabled':''}>${audio.choices||'<option disabled>연결 장치 없음</option>'}</select>`;
+  if(audio&&kind.startsWith('audio')){
+   const opts=key==='mic'?(audio.micChoices||audio.choices):(audio.speakerChoices||audio.choices);
+   return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.active?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
+  }
   const list=mediaList.filter(d=>d.kind===kind),id=cur?.id||'';
   const opts=list.map(d=>`<option value="${escapeText(d.deviceId)}" ${d.deviceId===id?'selected':''}>${escapeText(d.label)}</option>`);
   if(id&&!list.some(d=>d.deviceId===id))opts.push(`<option value="${escapeText(id)}" selected>${escapeText(cur.label||'선택한 장치')} · 지금 연결 안 됨</option>`);
@@ -181,7 +184,8 @@ function rolePanel(){
 document.addEventListener('change',e=>{
  const s=e.target.closest?.('select[data-role]');if(!s)return;
  const key=s.dataset.role,id=s.value,label=id?s.selectedOptions[0]?.textContent||'':'';
- if(Phone&&['mic','speaker'].includes(key))return Phone.setAudio(+id);
+ if(Phone&&key==='mic')return Phone.setAudio(undefined,undefined,+id);
+ if(Phone&&key==='speaker')return Phone.setAudio(+id);
  if(key==='mic')window.selectWakeInput?.(id);
  else if(key==='cam')window.Cam?.pick?.(id,label);
  else{roles[key]=id?{id,label}:null;try{localStorage.setItem(ROLE_KEY,JSON.stringify(roles))}catch{}}
