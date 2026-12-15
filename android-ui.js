@@ -164,7 +164,7 @@ const Phone = window.MyAI ? (() => {
   }
   const active=state.active;
   $('#listen').textContent=active?'음성 중지':'음성 시작';
-  const mode=state.local?'로컬':names[state.provider]+(state.streaming||state.live&&(!active||state.auto)?(state.provider===2?' Realtime':' Live'):'');
+  const mode=state.waitingWake?'로컬 호출 대기':state.streaming?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':names[state.provider]+(state.live&&!active?(state.provider===2?' Realtime':' Live'):'');
   const phase=state.status||'대기';
   const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
   const indicator=$('#home-state');

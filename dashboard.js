@@ -171,7 +171,7 @@ function rolePanel(){
  };
  const row=(title,body)=>`<label style="display:block;font-size:13px">${title}${body}</label>`;
  return `<h2>역할</h2><article><small>마이크, 스피커, 카메라로 쓸 장치를 고르세요.${Phone||mediaList.length?'':' 목록이 비어 있으면 아래 “장치 목록 읽기”를 누르세요.'}</small>
- ${Phone?'<small>통화 마이크와 스피커는 함께 전환됩니다. 휴대폰 스피커를 고르면 주변에도 들립니다.</small>':''}
+ ${Phone?`<small>통화 마이크와 스피커는 함께 전환됩니다. ${audio?.active?'변경하려면 음성을 완전히 중지하세요.':'목록에 없으면 블루투스 설정에서 통화에 사용할 기기를 선택하세요.'}</small>`:''}
  ${row('마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
  ${row('스피커 · Live 대화 음성',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
  ${row('카메라',pick('cam','videoinput',cam,'기본 카메라'))}

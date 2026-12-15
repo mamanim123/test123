@@ -209,7 +209,13 @@ final class Realtime extends WebSocketListener {
                 JSONObject out=content.optJSONObject("outputTranscription");
                 if(in!=null){
                     heard.append(in.optString("text"));
+                    if(StopWord.match(heard.toString())&&(in.optBoolean("finished")||content.has("modelTurn")||content.optBoolean("turnComplete"))){
+                        output.clear();interrupt=true;fail("라이브 중지");return;
+                    }
                     if(camera&&!gpt)scene.hear(heard.toString());
+                }
+                if(in==null&&StopWord.match(heard.toString())&&(content.has("modelTurn")||content.has("outputTranscription")||content.optBoolean("turnComplete"))){
+                    output.clear();interrupt=true;fail("라이브 중지");return;
                 }
                 if(scene.waiting()){
                     if(in!=null)publish(false);
@@ -244,13 +250,11 @@ final class Realtime extends WebSocketListener {
     private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
         try{
             boolean end=stop.acceptWaveForm(frame,size);
-            JSONObject got=new JSONObject(end?stop.getResult():stop.getPartialResult());
-            String text=got.optString("text");if(text.isEmpty())text=got.optString("partial");
-            if(text.isEmpty())return false;
-            // 부분 결과는 보수적으로, 문장이 끝난 최종 결과만 오인식까지 받아 준다(실측: 정탐 8/8, 오탐 0/7).
-            boolean hit=end?StopWord.loose(text):StopWord.match(text);
-            android.util.Log.i("VoiceService",(end?"중지 최종: ":"중지 부분: ")+text+(hit?" → 중지 확정":""));
-            if(hit){if(end)stop.reset();return true;}
+            if(!end)return false;
+            String text=new JSONObject(stop.getResult()).optString("text");
+            if(StopWord.match(text)){
+                android.util.Log.i("VoiceService","로컬 중지 명령 감지");return true;
+            }
         }catch(Exception e){android.util.Log.i("VoiceService","중지 판정 오류: "+e);}
         return false;
     }
@@ -327,7 +331,7 @@ final class Realtime extends WebSocketListener {
                 }
                 int size=mic.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
                 if(size<0)return "녹음 오류";
-                // "중지·멈춰·그만·취소"는 로컬에서 먼저 판정한다. 클라우드로 보내지 않으므로 토큰이 들지 않는다.
+                // Stop locally on a complete command. Earlier audio frames may already have streamed.
                 if(stop!=null&&size>0&&stopWord(stop,frame,size)){
                     // 재생 버퍼까지 비워야 "중지"라고 말한 뒤에 남은 소리가 이어지지 않는다.
                     output.clear();interrupt=true;playing=null;

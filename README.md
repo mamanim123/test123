@@ -1,8 +1,31 @@
-# MaMa-AI · 작업계획
+# MaMa-AI
 
-**v0.7 테스트 빌드** · [현재 체크리스트, 휴대폰 설치와 업데이트, 실기 기록](DEVELOPMENT.md) · 테스트 APK는 로컬 `dist/MaMa-AI-0.7-debug.apk`에 있습니다. 아래 내용은 시점별 이력입니다. PC 사진 전송은 사용자가 성공을 확인했고, 안경별 직접 수신과 휴대폰 실기는 별도로 확인합니다.
+## Android V 2.2 · 2026-12-15
 
-안경은 촬영에 쓰고 이어폰으로 질문과 답변을 주고받아 안경 배터리 소모를 줄이는 것이 목표다. 현재 Windows 노트북에서 이어폰과 Gemini를 먼저 시험하고 있다. Android 앱은 별도 실험 단계다. [상세 작업계획과 실기 절차](GLASSES-ROADMAP.md)
+기본 앱은 `app.glasses.voice`이며 검증한 APK는 `dist/V2.2/MaMa-AI.apk`다. [개발 기록](DEVELOPMENT.md)과 [작업 계획](GLASSES-ROADMAP.md)을 참고한다. MaMa-AI Live와 기본 앱, Android 사용자별 프로필은 권한과 API 키를 따로 관리한다.
+
+### 로컬 호출 대기와 Live
+
+1. **기기** 탭에서 통화용 마이크와 스피커를 확인한다. **설정**에서 API 키를 연결하고 Live와 자동 대기를 켠다.
+2. **마마야**라고 한 번 부른 뒤 안내가 들리면 질문한다. 로컬에서 호출어를 인식한 뒤 Live 시작 단계에서 또 기다리던 문제를 수정했다.
+3. **라이브 중지**, **라이브 정지**, **정지**, **스톱** 중 하나를 말하면 로컬 호출 대기로 돌아간다. 다시 **마마야**라고 부르면 새 Live 세션을 시작한다.
+4. 대기 중에도 마이크는 켜져 있다. 완전히 끄려면 화면이나 알림에서 **중지**를 누른다. 음성 서비스의 실행 제한은 1시간이다.
+
+호출 대기 중에는 로컬 Vosk가 호출어를 감지한다. 한국어 모델에서 호출 이름과 ‘야/아’를 분리해 인식한다. Live 중에는 로컬 중지 판정과 Gemini 입력 전사를 함께 확인한다. 중지 확정 전까지 일부 음성은 서버에 전송될 수 있다.
+
+### 블루투스 장치 선택
+
+- **등록된 기기**는 페어링 기록이다. **연결됨**은 Android가 통화·미디어·BLE 등의 연결을 보고한 상태다. **통화 장치 선택됨**은 앱에서 마이크와 스피커에 사용할 경로를 뜻한다. 실제 녹음 경로는 음성 시작 후 확인한다.
+- 제품명과 주소를 고정하지 않는다. `AudioChoice.java`는 유효한 수동 선택, Android의 활성 통화용 블루투스 기기, 기존 선택이 유효한 블루투스 기기, 사용 가능한 다른 통화용 블루투스 기기, 휴대폰 순으로 선택한다. 장치 추가·제거와 통화 경로 변경을 감시한다.
+- 두 이어폰이 모두 연결돼도 Android가 통화용으로 하나만 제공할 수 있다. 전환하려면 앱에서 음성을 완전히 중지하고 휴대폰 블루투스 설정에서 사용할 통화 장치를 선택한 뒤 **기기 → 새로고침**을 누른다. 마지막 배터리 값은 최대 30분 유지될 수 있으므로 잔량만으로 연결 여부를 판단하지 않는다.
+
+### 검증 결과
+
+V 2.2 설치 후 이어폰 두 대가 동시에 연결된 상황에서 삼성 블루투스 설정과 MaMa-AI의 연결 목록이 일치했고, 앱의 마이크와 스피커는 Android의 활성 통화 장치를 따라갔다. 전원이 꺼진 장치가 연결된 채 남는 현상은 확인되지 않았다.
+
+Node 50건, Windows Python 74건, Java 장치 선택·중지어 시험과 APK 화면 시험이 통과했다. 한국어 합성 음성 15문장 × 3가지 속도에서 호출·중지 여부를 45건 모두 구분했다. 실제 착용자의 반복 호출과 재생 중 중지 성공률은 추가 검증이 필요하다.
+
+이하 이전 버전별 기록은 당시 구현을 설명한다.
 
 ## Android 모바일 적용 현황 · v0.7
 
@@ -230,15 +253,7 @@ Android는 PC UI와 별개인 실험 앱이다. `glasses-android`를 Android Stu
 
 ### 화면 상단 빌드 버전 표시
 
-제목 `MaMa-AI` 옆에 `v0.7-d · 1215-0009`처럼 표시한다. **앞은 `versionName`, 뒤는 빌드한 시각(`MMdd-HHmm`)**이다. 같은 `versionName`으로 다시 빌드해도 시각이 바뀌므로, 숫자가 그대로면 새 APK가 설치되지 않은 것이다. "고쳤는데 그대로다"를 추측하지 않기 위해 넣었다.
-
-| 위치 | 내용 |
-|---|---|
-| `dashboard.html:15` | `<h1>MaMa-AI <span id="app-version">v?</span></h1>` |
-| `android-ui.js:121` | `state.version`·`state.buildTime`을 받아 표시 |
-| `Main.java:209` | 상태 스냅샷에 `version`, `versionCode`, `buildTime` 추가 |
-| `app/build.gradle:5` | `buildConfigField 'String','BUILD_TIME'`(빌드 시각), `buildFeatures { buildConfig true }` |
-| `dashboard.js:504` | PC 브라우저에는 `PC 미리보기`(빌드 정보 없음) |
+이전에는 빌드 시각까지 표시했다. 현재 Android에서는 앱 이름 옆에 `V 2.2` 형식의 버전만 표시한다.
 
 ### Live 대화가 채팅에 남지 않던 원인과 수정
 
@@ -315,11 +330,11 @@ cd F:\test\스마트앱\glasses-android
 | `sharedProfiles` | `devices/*.json` (`protocols.json` 제외) | `assets/devices` |
 | `speechAssets` | `vosk-model-small-ko-0.22.zip` | `assets` |
 
-`preBuild.dependsOn`으로 묶여 있어 빌드 전에 자동 실행된다. 그래서 **루트의 JS를 고치고 APK만 다시 빌드하면 폰에도 반영된다.** 반대로 폰에서 동작이 그대로면 상단 버전 시각이 바뀌었는지부터 확인한다.
+`preBuild.dependsOn`으로 묶여 있어 빌드 전에 자동 실행된다. 그래서 **루트의 JS를 고치고 APK만 다시 빌드하면 폰에도 반영된다.** 반대로 폰에서 동작이 그대로면 상단 버전 번호가 바뀌었는지부터 확인한다.
 
 ### 버전과 빌드 설정
 
-`app/build.gradle`의 `defaultConfig`에 있다. `minSdk 31`(Android 12), `targetSdk 35`, `compileSdk 35`, `versionCode 7`, `versionName '0.7'`이고 디버그 빌드는 `versionNameSuffix '-d'`로 `0.7-d`가 된다. 버전을 올릴 때는 `versionCode`와 `versionName`을 함께 올린다.
+Android 12 이상을 지원한다. `minSdk 31`, `targetSdk 35`, `compileSdk 35`를 사용한다. 버전은 [Windows에서 APK 빌드](#windows에서-apk-빌드) 절차로 자동 증가한다.
 
 ## 참고한 GitHub 프로젝트 (`reference/`, Git 제외)
 
@@ -332,6 +347,6 @@ cd F:\test\스마트앱\glasses-android
 ### Windows에서 APK 빌드
 
 프로젝트 루트의 `build-mama.bat`를 더블클릭한다. 기존 빌드 환경의 JDK 17, Gradle 8.13과 Android SDK 35를 쓴다. 자동 실행에는 `build-mama.bat quiet`를 쓴다.
-기본 앱과 Live 앱을 한 번에 빌드하고 서명을 검사한다. `dist/V0.9/`처럼 버전별 폴더에 `MaMa-AI.apk`와 `MaMa-AI-Live.apk`를 저장하며 설치는 따로 한다.
+기본 앱과 Live 앱을 한 번에 빌드하고 서명을 검사한다. `dist/V2.2/`처럼 버전별 폴더에 `MaMa-AI.apk`와 `MaMa-AI-Live.apk`를 저장하며 설치는 따로 한다.
 Gradle에서 APK 빌드에 성공하면 `glasses-android/version-code.txt` 값이 1 증가한다. 두 앱을 함께 빌드하면 같은 번호를 쓴다. 9 다음은 10이며 화면에는 V 0.9 다음 V 1.0으로 보인다. 후속 서명 검사나 복사에 실패해도 이미 빌드한 번호는 유지된다.
 기존 앱을 업데이트하려면 같은 패키지와 같은 서명 키가 필요하다. Live 앱과 기본 앱, Android 사용자별 프로필은 설정과 권한을 따로 관리한다.

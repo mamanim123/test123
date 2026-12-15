@@ -152,8 +152,34 @@ public class Main extends Activity {
             }
         }
     }
-    @Override public void onResume(){super.onResume();batteries.start();Realtime.visible=new java.lang.ref.WeakReference<>(this);}
-    @Override public void onPause(){if(Realtime.visible.get()==this)Realtime.visible.clear();batteries.stop();super.onPause();}
+    private final Handler routeHandler=new Handler(Looper.getMainLooper());
+    private final Runnable refreshAudio=this::refresh;
+    private void routesChanged(){
+        routeHandler.removeCallbacks(refreshAudio);
+        routeHandler.postDelayed(refreshAudio,250);
+    }
+    private final AudioDeviceCallback audioChanges=new AudioDeviceCallback(){
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices){routesChanged();}
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices){routesChanged();}
+    };
+    private final AudioManager.OnCommunicationDeviceChangedListener routeChange=device->routesChanged();
+    private int userRoute=-1;
+    @Override public void onResume(){
+        super.onResume();
+        var audio=getSystemService(AudioManager.class);
+        audio.registerAudioDeviceCallback(audioChanges,routeHandler);
+        audio.addOnCommunicationDeviceChangedListener(getMainExecutor(),routeChange);
+        batteries.start();
+        Realtime.visible=new java.lang.ref.WeakReference<>(this);
+    }
+    @Override public void onPause(){
+        var audio=getSystemService(AudioManager.class);
+        audio.unregisterAudioDeviceCallback(audioChanges);
+        audio.removeOnCommunicationDeviceChangedListener(routeChange);
+        routeHandler.removeCallbacksAndMessages(null);
+        if(Realtime.visible.get()==this)Realtime.visible.clear();
+        batteries.stop();super.onPause();
+    }
     // 촬영 요청은 포커스와 무관하게 전달한다. 화면이 꺼져 있거나 알림이 떠 있으면 hasWindowFocus가 false가 되어
     // 8초 타임아웃 후 "사진을 받지 못했습니다"로 끝났다. 대화 중에는 항상 포커스가 있다고 볼 수 없다.
     void capture(String token,long id){js("Phone.photo("+JSONObject.quote(token)+",'"+id+"')");}
@@ -177,23 +203,33 @@ public class Main extends Activity {
         local=prefs.getBoolean("local",false);
         prefs.edit().putInt("ai",id).apply();
     }
+    private static boolean rolesWithCalls(JSONArray rows){
+        for(int i=0;i<rows.length();i++)if(rows.optJSONObject(i).optString("role").contains("통화"))return true;
+        return false;
+    }
     void refresh(){
         Set<String> connected=new HashSet<>();
         Set<Integer> ids=new HashSet<>();
         devices=new JSONArray();
         connectedDevices=new JSONArray();paired=new JSONArray();
+        int systemRoute=-1,phoneRoute=-1;
+        List<Integer> headsets=new ArrayList<>();
         boolean allowed=checkSelfPermission(BLUETOOTH_CONNECT)==0;
         connectionNote=allowed?"":"주변 기기 권한을 허용하세요.";
         try{
             if(allowed){
                 Map<String,Set<String>> roles=new LinkedHashMap<>();
                 var bluetooth=batteries.connected(roles);
-                var routes=getSystemService(AudioManager.class).getAvailableCommunicationDevices();
+                var audio=getSystemService(AudioManager.class);
+                var routes=audio.getAvailableCommunicationDevices();
+                var current=audio.getCommunicationDevice();
+                if(current!=null)systemRoute=current.getId();
                 int btCount=(int)routes.stream().filter(Listen::bluetooth).count();
                 for(AudioDeviceInfo d:routes){
                     boolean bt=Listen.bluetooth(d);
                     if(!bt&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
                     ids.add(d.getId());
+                    if(bt)headsets.add(d.getId());else phoneRoute=d.getId();
                     JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",bt)
                         .put("name",bt?d.getProductName().toString():"휴대폰 스피커");
                     if(bt){
@@ -222,15 +258,13 @@ public class Main extends Activity {
             }
             batteries.retain(connected);
             if(!ids.contains(backup))backup=-1;
-            if(!ids.contains(device)){
-                device=-1;
-                for(int i=0;i<devices.length();i++){
-                    JSONObject row=devices.getJSONObject(i);
-                    if(row.getBoolean("bluetooth")){device=row.getInt("id");break;}
-                }
-                if(device<0&&devices.length()>0)device=devices.getJSONObject(0).getInt("id");
-                if(device==backup)backup=-1;
+            if(!ids.contains(userRoute))userRoute=-1;
+            if(!Listen.active()||!ids.contains(device)){
+                device=AudioChoice.select(headsets,phoneRoute,userRoute,systemRoute,device);
             }
+            if(device==backup)backup=-1;
+            if(allowed&&headsets.isEmpty()&&rolesWithCalls(connectedDevices))
+                connectionNote="블루투스 설정에서 통화 오디오를 켜고 사용할 기기를 선택하세요.";
         }catch(JSONException|SecurityException e){connectionNote="주변 기기 권한과 블루투스 연결을 확인하세요.";}
         publish();
     }
@@ -259,7 +293,7 @@ public class Main extends Activity {
                 String stage=switching;
                 return new JSONObject(snapshot).put("status",stage.isEmpty()?Listen.state:stage)
                     .put("switching",!stage.isEmpty()).put("streaming",Listen.streaming)
-                    .put("active",Listen.active()).put("auto",stage.isEmpty()?Listen.automatic&&Listen.active():nextAuto)
+                    .put("waitingWake",Listen.waitingWake).put("active",Listen.active()).put("auto",stage.isEmpty()?Listen.automatic&&Listen.active():nextAuto)
                     .put("live",stage.isEmpty()?live:nextLive).toString();
             }
             catch(JSONException e){return snapshot;}
@@ -319,7 +353,9 @@ public class Main extends Activity {
             }
             case "route" -> {
                 if(!Listen.active()){
-                    device=data.getInt("device");backup=data.getInt("backup");refresh();
+                    int requested=data.getInt("device");
+                    if(requested!=device)userRoute=requested;
+                    device=requested;backup=data.getInt("backup");refresh();
                 }
             }
             case "cameraPermission" -> {
@@ -478,7 +514,10 @@ public class Main extends Activity {
         if(testing){status.setText("연결 시험이 끝나면 다시 눌러 주세요.");return;}
         boolean change=action.equals("live");
         boolean target=change?data.getBoolean("on"):live;
-        boolean useLocal=local&&!(change&&target);
+        boolean once=action.equals("once");
+        // Gemini 음성(Live)이 꺼져 있거나 엔진을 로컬로 고르면 무조건 로컬로 동작한다.
+        boolean stream=target&&!local&&!once;
+        boolean useLocal=!stream;
         if(!change&&!missingPermissions(false).isEmpty()){
             Listen.state="권한 필요 · "+missingPermissions(false);
             requestMissing();changed();return;
@@ -486,8 +525,6 @@ public class Main extends Activity {
         if(!useLocal&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
         if(change&&!Listen.active()){saveLive(target);return;}
         boolean auto=action.equals("auto")||(change&&Listen.automatic);
-        boolean once=action.equals("once");
-        boolean stream=target&&!useLocal&&!once;
         boolean camera=stream&&provider==1&&data.optBoolean("camera");
         nextAuto=auto;nextLive=target;
         switching="음성 시작 확인 중";
@@ -496,6 +533,7 @@ public class Main extends Activity {
             (stream?" 실시간 대화 음성을":provider==1?" 질문 음성을":" 인식한 질문을")+" 전송합니다. 요금이 발생할 수 있습니다.";
         if(camera)info+=" 앱이 보이는 동안 시각 질문마다 카메라 사진 한 장을 별도 Gemini 분석 요청으로 전송합니다. 추가 API 비용이 발생할 수 있습니다.";
         if(auto)info+=" 알림에서 중지할 수 있습니다.";
+        if(!once&&provider!=3&&!key.isEmpty())info+=" 호출어로 Live를 시작하면 음성이 서버에 전송됩니다. 라이브 중지 후에는 로컬 호출 대기로 돌아갑니다.";
         if(Listen.active())info="현재 음성을 중지하고 새 모드로 전환합니다. "+info;
         new AlertDialog.Builder(this).setTitle(useLocal?"로컬 호출":Cloud.names[stream?provider+3:provider]).setMessage(info)
             .setPositiveButton(Listen.active()?"전환":"시작",(d,w)->{
@@ -529,13 +567,18 @@ public class Main extends Activity {
                 Build.VERSION.SDK_INT>=33&&checkSelfPermission(POST_NOTIFICATIONS)!=0){
             requestMissing();status.setText(Listen.state="설정에서 마이크, 주변 기기와 알림 권한을 확인하세요.");return;
         }
+        refresh();
         if(device<0){status.setText(Listen.state="기기 탭에서 통화 장치를 선택하세요.");return;}
         boolean streaming=live&&!local&&!once;
         if(!streaming&&backup==device){status.setText(Listen.state="예비 장치를 다르게 선택하세요.");return;}
-        int mode=local?0:streaming?provider+3:provider;
+        // Live가 꺼져 있으면 로컬(0)로 시작한다. 로컬에서 이름만 부르면 Live로 넘어간다.
+        int mode=streaming?provider+3:0;
         Intent i=new Intent(this,Listen.class).putExtra("backup",backup).putExtra("device",device)
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
-            .putExtra("alias",alias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model);
+            .putExtra("alias",alias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
+            // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
+            // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
+            .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);
         if(!Listen.reserve(key))return;
         Listen.automatic=auto;Listen.state="마이크 준비 중";
         try{startForegroundService(i);status.setText("시작 요청 · 알림을 확인하세요.");}

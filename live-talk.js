@@ -13,7 +13,7 @@ const REASONS={
 const PHOTO_TOOL={name:'take_photo',description:'사용자가 지금 보고 있는 장면을 카메라로 한 장 찍어 받는다. 눈앞의 물건, 글자, 가격, 장소처럼 봐야 답할 수 있는 질문일 때 호출한다.',behavior:'BLOCKING'};
 function photoSetup(){return window.Cam?.enabled()?{tools:[{functionDeclarations:[PHOTO_TOOL]}]}:{}}
 function camRule(){
- return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 방금 사진에 대한 이어지는 질문은 다시 찍지 말고, 다시 보라고 하면 새로 찍으세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
+ return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 앞에 있는 건 뭐야, 이게 뭐야처럼 현재 장면을 묻는 질문은 같은 문장을 반복해도 매번 새로 찍으세요. 이전 사진을 명시하거나 그 물건의 용도만 묻는 경우에만 이전 설명을 활용하세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
 }
 async function takePhoto(call,sock){
  const out=[];
