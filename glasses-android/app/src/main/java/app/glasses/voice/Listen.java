@@ -88,9 +88,17 @@ public class Listen extends Service {
     realtime=new Realtime(provider==5,liveModel==null||liveModel.isEmpty()?intent.getStringExtra("model"):liveModel);
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
     decoder.reset();
-    try(Recognizer stop24=rate==16000?null:new Recognizer(model,rate,StopWord.grammar(wakeName))){
-     state=realtime.run(this,audio,id,rec,key,camera,question,stop24==null?decoder:stop24);
+    // 16kHz 라우트에서도 중지 판정기가 돌아야 한다. 예전에는 rate==16000이면 null을 넘겨
+    // Realtime.stopWord()가 아예 호출되지 않아 "스톱"이 한 번도 잡히지 않았다.
+    Recognizer stop24=rate==16000?null:new Recognizer(model,rate,StopWord.grammar(wakeName));
+    Recognizer stopUse=stop24!=null?stop24:decoder;
+    if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
+    try{
+     state=realtime.run(this,audio,id,rec,key,camera,question,stopUse);
     }finally{
+     // 호출어 인식기(decoder)는 계속 쓰므로 새로 만든 것만 닫는다.
+     if(stopUse!=stop24&&stopUse!=decoder)try{stopUse.close();}catch(Exception ignored){}
+     if(stop24!=null)try{stop24.close();}catch(Exception ignored){}
      rec.release();rec=null;realtime=null;decoder.reset();
     }
     if(stopped)return;
@@ -110,7 +118,7 @@ public class Listen extends Service {
     int alternate=intent.getIntExtra("backup",-1),losses=0;long lastLoss=0;
     while(!stopped){try{
     final int requested=id;
-    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&(bluetooth(d)||d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)).findFirst().orElseThrow(Lost::new);
+    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&(bluetooth(d)||d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER)).findFirst().orElseThrow(Lost::new);
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id))throw new Lost();

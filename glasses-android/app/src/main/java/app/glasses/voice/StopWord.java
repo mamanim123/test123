@@ -1,10 +1,28 @@
 package app.glasses.voice;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
-/** Local controls use whole utterances, not substrings of ordinary conversation. */
+/**
+ * 로컬 중지 판정.
+ *
+ * <p>예전에는 문장 전체가 중지어와 똑같아야만 인정해서 "마마야 그만", "이제 스톱"처럼
+ * 앞말이 붙으면 하나도 잡지 못했다(실기에서 중지가 한 번도 안 되던 원인).
+ * 지금은 문장 끝에 중지어가 오면 받아 준다. 문장 중간의 "그만"은 "그만큼" 같은 말과
+ * 구분되지 않으므로 끝일 때만 인정한다.
+ */
 final class StopWord {
     private StopWord(){}
+
+    // 문장 끝에 오면 중지로 보는 말과 뒤에 붙는 어미.
+    private static final Pattern TAIL=Pattern.compile(
+        "(?:라이브|live|대화|음성|호출)?(?:를|을)?(?:좀)?"
+        +"(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|멈처|멈쳐|취소|중단|그만|종료)"
+        +"(?:해|해줘|해줄래|해주세요|해요|줘|주세요|요|좀|라|래|라고|할래)*$");
+
+    // 실측한 한국어 소형 모델의 오인식 형태. 문장 끝에 왔을 때만 받아 준다.
+    private static final String[] MISHEARD={"진지","친지","중즈","주이소","말춰","멈처","멈쳐","그마","젊지","스탑"};
+
     static boolean called(String compact,String name){
         return compact.equals(name)||compact.startsWith(name+"야")||compact.startsWith(name+"아");
     }
@@ -14,7 +32,7 @@ final class StopWord {
         StringBuilder b = new StringBuilder("[");
         // 호출어와 중지어, 자주 쓰는 명령어를 함께 넣어야 오탐이 줄어든다.
         for (String w : new String[]{n, n + " 야", n + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "라이브 스톱", "라이브 스탑",
-                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만",
+                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
                 "몇 시", "몇 시야", "시간", "날짜", "요일", "그만큼", "어때", "뭐야", "있는", "앞에", "건", "안녕", "주세요", "줘"}) {
             if (b.length() > 1) b.append(',');
@@ -29,9 +47,13 @@ final class StopWord {
 
     static boolean match(String text){
         if(text==null)return false;
-        String t=text.toLowerCase(Locale.KOREAN).replaceAll("[\\s,.!?~]","");
-        if(t.matches("(?:라이브|live)?(?:중지|정지|스톱|스탑|stop){2}"))return true;
-        return t.matches("(?:(?:라이브|live|대화|음성)(?:를|을)?)?(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|취소|중단|그만)(?:좀)?(?:해|해줘|해줄래|해주세요|줘|주세요|요)?");
+        // 한글/영문만 남긴다. 띄어쓰기와 문장부호 때문에 판정이 갈리지 않게 한다.
+        String t=text.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
+        if(t.isEmpty())return false;
+        if(TAIL.matcher(t).find())return true;
+        for(String w:MISHEARD)if(t.endsWith(w))return true;
+        return false;
     }
+
     static boolean loose(String text){return match(text);}
 }

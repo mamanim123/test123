@@ -164,12 +164,15 @@ public class Main extends Activity {
     };
     private final AudioManager.OnCommunicationDeviceChangedListener routeChange=device->routesChanged();
     private int userRoute=-1;
+    // 저장해 둔 사용자 장치 선택을 되살린다.
+    private void loadUserRoute(){userRoute=getPreferences(0).getInt("userRoute",-1);}
     @Override public void onResume(){
         super.onResume();
         var audio=getSystemService(AudioManager.class);
         audio.registerAudioDeviceCallback(audioChanges,routeHandler);
         audio.addOnCommunicationDeviceChangedListener(getMainExecutor(),routeChange);
         batteries.start();
+        loadUserRoute();
         refresh();
         Realtime.visible=new java.lang.ref.WeakReference<>(this);
     }
@@ -228,17 +231,20 @@ public class Main extends Activity {
                 int btCount=(int)routes.stream().filter(Listen::bluetooth).count();
                 for(AudioDeviceInfo d:routes){
                     boolean bt=Listen.bluetooth(d);
-                    if(!bt&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
+                    // 등록된 기기면 A2DP·BLE 스피커도 목록에 보여 준다. 예전에는 SCO/BLE_HEADSET만
+                    // 남겨서 A2DP로만 연결된 기기는 선택 자체가 불가능했다.
+                    boolean wireless=bt||d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        ||d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLE_BROADCAST;
+                    if(!wireless&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)continue;
                     ids.add(d.getId());
-                    if(bt)headsets.add(d.getId());else phoneRoute=d.getId();
-                    JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",bt)
-                        .put("name",bt?d.getProductName().toString():"휴대폰 스피커");
+                    if(bt)headsets.add(d.getId());else if(!wireless)phoneRoute=d.getId();
+                    JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",wireless)
+                        .put("name",wireless?d.getProductName().toString():"휴대폰 스피커");
                     if(bt){
                         String address=batteries.address(d.getAddress(),btCount);
                         if(!address.isEmpty())roles.computeIfAbsent(address,k->new LinkedHashSet<>()).add("통화");
                         else connectedDevices.put(new JSONObject().put("name",d.getProductName().toString()).put("role","통화").put("batteryInfo","기기 주소 미제공"));
                     }
-                    devices.put(row);
                 }
                 for(var entry:roles.entrySet()){
                     String address=entry.getKey();
@@ -260,13 +266,17 @@ public class Main extends Activity {
             batteries.retain(connected);
             if(!ids.contains(backup))backup=-1;
             if(!ids.contains(userRoute))userRoute=-1;
-            if(!Listen.active()||!ids.contains(device)){
+            // 사용자가 고른 장치를 먼저 살린다. 예전에는 refresh마다 다시 계산해 선택을 덮어썼다.
+            if(userRoute>=0&&ids.contains(userRoute))device=userRoute;
+            else if(!Listen.active()||!ids.contains(device)){
                 device=AudioChoice.select(headsets,phoneRoute,userRoute,systemRoute,device);
             }
             if(device==backup)backup=-1;
             if(allowed&&headsets.isEmpty()&&rolesWithCalls(connectedDevices))
                 connectionNote="블루투스 설정에서 통화 오디오를 켜고 사용할 기기를 선택하세요.";
         }catch(JSONException|SecurityException e){connectionNote="주변 기기 권한과 블루투스 연결을 확인하세요.";}
+        // 사용자가 고른 장치를 저장해 둔다. 앱을 다시 열어도 선택이 유지된다.
+        if(userRoute>=0)getPreferences(0).edit().putInt("userRoute",userRoute).apply();
         publish();
     }
     private void publish(){

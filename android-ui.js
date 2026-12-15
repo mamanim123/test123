@@ -164,7 +164,9 @@ const Phone = window.MyAI ? (() => {
   }
   const active=state.active;
   $('#listen').textContent=active?'음성 중지':'음성 시작';
-  const mode=state.waitingWake?'로컬 호출 대기':state.streaming?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':names[state.provider]+(state.live&&!active?(state.provider===2?' Realtime':' Live'):'');
+  // streaming 은 늦게 서기 때문에, 켜져 있는데 "꺼짐"으로 보이던 문제를 active 기준으로 바로잡는다.
+  const liveOn=state.streaming||(state.active&&(state.provider>=4||state.live));
+  const mode=state.waitingWake?'로컬 호출 대기':liveOn?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':names[state.provider]+(state.live&&!active?(state.provider===2?' Realtime':' Live'):'');
   const phase=state.status||'대기';
   const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
   const indicator=$('#home-state');
