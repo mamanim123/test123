@@ -105,7 +105,7 @@ async function pollAudio(){
  }
  const changed=JSON.stringify(rows)!==JSON.stringify(audioRows)||audioError!==err;
  audioRows=rows;audioError=err;
- if(changed)audioNotice='';
+ if(changed){audioNotice='';if(!Phone){loadMedia(false);setTimeout(()=>loadMedia(false),4000)}}
  if(changed||!$('#audio-panel')?.dataset.ready){
   paintAudio();
   if($('#audio-panel'))$('#audio-panel').dataset.ready='true';
@@ -318,6 +318,8 @@ async function checkLink(){
  }
 }
 if(!Phone)setInterval(checkLink,4000);
+// PC: 기기를 새로 연결하거나 끊으면 역할 목록(마이크, 스피커, 카메라)을 다시 읽는다.
+if(!Phone)navigator.mediaDevices?.addEventListener('devicechange',()=>{loadMedia(false);setTimeout(()=>loadMedia(false),3000)});
 // 선택한 장치만 일시적으로 열고 음성 데이터는 저장하지 않는다.
 let endAudioTest=()=>{};
 function mountAudioTest(){

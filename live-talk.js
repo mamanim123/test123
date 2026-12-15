@@ -11,7 +11,21 @@ const REASONS={
 };
 // 사진: 필요한지는 모델이 판단해 take_photo를 부른다. 특정 말에 묶지 않는다.
 const PHOTO_TOOL={name:'take_photo',description:'사용자가 지금 보고 있는 장면을 카메라로 한 장 찍어 받는다. 눈앞의 물건, 글자, 가격, 장소처럼 봐야 답할 수 있는 질문일 때 호출한다.',behavior:'BLOCKING'};
-function photoSetup(){return window.Cam?.enabled()?{tools:[{functionDeclarations:[PHOTO_TOOL]}]}:{}}
+// 말로 끝내기: 모델이 end_live를 부르거나, 받아쓴 글자에 종료 말이 보이면 Live를 끝내고 호출 대기로 돌아간다.
+const END_TOOL={name:'end_live',description:'사용자가 대화를 끝내자고 할 때 호출한다. 예: 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만.'};
+const END_MSG='말로 Live를 끝냈습니다';
+const STOP=/(라이브|live)\s*(중지|정지|종료|스톱|스탑|stop)|^\s*(스톱|스탑|stop)[\s.!]*$/i;
+function vocab(){let n='마마';try{n=localStorage.getItem('glasses.name')||n}catch{}return [n+'야',n,'라이브 중지','라이브 정지','라이브 종료']}
+function photoSetup(){
+ const fns=[END_TOOL];
+ if(window.Cam?.enabled())fns.push(PHOTO_TOOL);
+ const tools=[{functionDeclarations:fns}];
+ if(lean<2)tools.push({googleSearch:{}});
+ return {tools};
+}
+function talkRule(){
+ return (lean<2?' 날씨, 뉴스, 가격, 영업시간처럼 최신 정보가 필요한 질문은 Google 검색으로 확인한 뒤 답하세요. 검색하지 않고 모른다고 하지 마세요.':'')+' 사용자가 "라이브 중지", "라이브 정지", "라이브 종료", "스톱"처럼 대화를 끝내자고 하면 아무 말도 하지 말고 바로 end_live를 호출하세요.';
+}
 function camRule(){
  return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 앞에 있는 건 뭐야, 이게 뭐야처럼 현재 장면을 묻는 질문은 같은 문장을 반복해도 매번 새로 찍으세요. 이전 사진을 명시하거나 그 물건의 용도만 묻는 경우에만 이전 설명을 활용하세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
 }
@@ -89,7 +103,7 @@ function begin(pcm){
  },1000);
 }
 // Live 대화를 답변 칸에 글자로 남긴다. 최근 20개 문답을 이 탭 메모리에만 둔다.
-let cur={heard:'',said:'',shot:''},fresh=true,noText=false;
+let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0;
 const past=[];
 function turn(){
  if(!fresh)return;
@@ -162,12 +176,12 @@ function handle(m){
  const c=m.serverContent;
  if(c){
   if(c.interrupted)hush();
-  if(c.inputTranscription?.text){turn();cur.heard+=c.inputTranscription.text;paintTalk()}
+  if(c.inputTranscription?.text){turn();cur.heard+=c.inputTranscription.text;paintTalk();if(STOP.test(cur.heard)){finish(END_MSG);return}}
   if(c.outputTranscription?.text){turn();cur.said+=c.outputTranscription.text;paintTalk()}
   for(const p of c.modelTurn?.parts||[])if(p.inlineData?.data)play(p.inlineData);
   if(c.turnComplete){fresh=true;talking=false;hooks.onState?.('대화 중 · 이어서 말씀하세요')}
  }
- if(m.toolCall)takePhoto(m.toolCall,ws);if(m.goAway)finish('세션 시간이 다 되어 종료');
+ if(m.toolCall){if((m.toolCall.functionCalls||[]).some(f=>f.name==='end_live')){finish(END_MSG);return}takePhoto(m.toolCall,ws)}if(m.goAway)finish('세션 시간이 다 되어 종료');
 }
 function start(options={}){
  stop();hooks=options;
@@ -179,8 +193,8 @@ function start(options={}){
   const guard=setTimeout(()=>{if(!settled)sock.close()},10000);
   sock.onopen=()=>sock.send(JSON.stringify(options.gpt?{type:'session.update',session:{type:'realtime',instructions:SYSTEM,output_modalities:['audio']}}:{setup:{
    model:'models/'+MODEL,
-   generationConfig:{responseModalities:['AUDIO']},...(noText?{}:{inputAudioTranscription:{},outputAudioTranscription:{}}),
-   ...photoSetup(),systemInstruction:{parts:[{text:SYSTEM+camRule()+' 현재 시각은 '+new Date().toLocaleString('ko-KR')+'입니다.'}]}
+   generationConfig:{responseModalities:['AUDIO'],...(lean<1?{speechConfig:{languageCode:'ko-KR'}}:{})},...(noText?{}:{inputAudioTranscription:lean<1?{customVocabulary:vocab()}:{},outputAudioTranscription:{}}),
+   ...photoSetup(),systemInstruction:{parts:[{text:SYSTEM+talkRule()+camRule()+' 현재 시각은 '+new Date().toLocaleString('ko-KR')+'입니다.'}]}
   }}));
   sock.onmessage=e=>{
    if(ws!==sock)return;
@@ -201,7 +215,7 @@ function start(options={}){
    clearTimeout(guard);
    const why=REASONS[e.code]||'';
    if(ws!==sock){if(!settled){settled=true;reject(Error('중지됨'))}return}
-   if(!settled){settled=true;hooks={};cleanup();if(!options.gpt&&!why&&!noText){noText=true;reject(Error('글자 표시를 끄고 다시 시도합니다 · 한 번 더 불러 주세요'));return}reject(Error(why||'연결 종료 '+e.code));return}
+   if(!settled){settled=true;hooks={};cleanup();if(!options.gpt&&!why&&lean<3){lean++;noText=lean>2;reject(Error(['','한국어 설정을','검색을','글자 표시를'][lean]+' 빼고 다시 시도합니다 · 한 번 더 불러 주세요'));return}if(!options.gpt&&!why&&!noText){noText=true;reject(Error('글자 표시를 끄고 다시 시도합니다 · 한 번 더 불러 주세요'));return}reject(Error(why||'연결 종료 '+e.code));return}
    finish(why);
   };
  });
