@@ -157,12 +157,12 @@ final class Commands {
     return "미디어를 제어했습니다.";
    }
   }
-  var timer=java.util.regex.Pattern.compile("(\\d+)(분|초)(?:타이머|알람)").matcher(q);
-  if(timer.find()){
-   int val=Integer.parseInt(timer.group(1));
-   int sec="분".equals(timer.group(2))?val*60:val;
+  Integer sec=LocalTimer.seconds(raw);
+  if(sec!=null){
+   if(sec==0)return "타이머는 1초에서 24시간 사이로 말씀해 주세요.";
    Intent ti=new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH,sec).putExtra(AlarmClock.EXTRA_SKIP_UI,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-   try{service.startActivity(ti);return val+timer.group(2)+" 타이머를 맞췄습니다.";}catch(Exception ignored){}
+   try{service.startActivity(ti);return "시계 앱에 타이머 설정을 요청했어요.";}
+   catch(RuntimeException e){return "시계 앱을 열 수 없어요. 휴대폰의 시계 앱에서 타이머를 설정해 주세요.";}
   }
   if(q.matches(".*(닫아|종료해|홈으로|나가)(줘|주세요)?")){
    service.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
