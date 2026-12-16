@@ -39,6 +39,7 @@ final class Notebook {
             if(raw.isEmpty())continue;
             String w=raw.replaceAll("(에서|으로|한테|에게|은|는|이|가|을|를|의|에|도|로)$","");
             if(w.length()>=2)out.add(w);
+            else if(w.length()==1&&w.matches("[가-힣a-z0-9]"))out.add(w);
             else if(raw.length()>=2)out.add(raw);
         }
         return out;
