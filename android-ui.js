@@ -15,6 +15,11 @@ const Phone = window.MyAI ? (() => {
   const chips=names.slice(1).map((label,i)=>aiChip(i+1,label,saved[i+1]?'키 저장됨':'미연결',saved[i+1]?'saved':'off',id===i+1)).join('');
   $('#ai-overview').innerHTML=chips;
   $('#name-form').onsubmit=e=>{e.preventDefault();action('alias')};
+  const localForm=$('#local-name-form');
+  if(localForm){
+   $('#local-alias').value=state.localAlias||'비서';
+   localForm.onsubmit=e=>{e.preventDefault();action('localAlias')};
+  }
   $('#auth').innerHTML=`
    <small id="phone-permissions"></small>
    <div id="ai-details">${name} · ${state.configured?'키 저장됨':'미연결'}</div>
@@ -282,6 +287,7 @@ const Phone = window.MyAI ? (() => {
   }
   if(name==='appAlias')return send(name,{name:$('#app-alias').value.trim()});
   if(name==='alias')return send(name,{alias:$('#alias').value.trim()});
+  if(name==='localAlias')return send(name,{localAlias:$('#local-alias').value.trim()});
   if(name==='clear'&&!confirm(names[state.provider]+' 키를 삭제하고 음성을 중지할까요?'))return;
   send(name);
  }

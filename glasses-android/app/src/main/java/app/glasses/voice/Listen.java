@@ -153,9 +153,11 @@ public class Listen extends Service {
    try(Model model=needsWake?KoreanModel.open(this):null){
    failure="한국어 인식기 초기화 실패";
    String wakeName=intent.getStringExtra("alias");
+   String localWakeName=intent.getStringExtra("localAlias");
+   if(localWakeName==null||localWakeName.isEmpty())localWakeName="비서";
    // 인식기는 하나만 쓴다. 두 인식기를 따로 돌리면 결과 도착 시점이 어긋나 문장이 깨진다.
-   // 전체 어휘는 실측에서 "마마야"를 "말라 였다"로 오인식해 호출이 안 잡혔다. 문법을 쓴다.
-   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,StopWord.grammar(wakeName)):null){
+   // Live 호출어와 로컬 호출어를 한 문법에 넣되 실제 동작은 서로 분리한다.
+   try(Recognizer decoder=needsWake?new Recognizer(model,16000f,StopWord.grammar(wakeName,localWakeName)):null){
 
    if(stopped)return;
    // 로컬에서 이름만 불렀을 때 넘어갈 Live provider. 0이면 Live로 넘어가지 않는다.
@@ -208,13 +210,13 @@ public class Listen extends Service {
     provider=0;decoder.reset();
     // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
     automatic=true;
-    state=stoppedLive?"라이브 중지됨 · 로컬 호출 대기":"라이브 종료 · 로컬 호출 대기";
+    state=stoppedLive?"라이브 중지됨 · "+localWakeName+"야 로컬 호출 대기":"라이브 종료 · "+localWakeName+"야 로컬 호출 대기";
    }
    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    // Do not block the wake listener on the availability of a Korean TTS voice.
 
 
-    int id=intent.getIntExtra("device",-1);String name=intent.getStringExtra("alias");failure="안경 통화 장치 선택 실패";
+    int id=intent.getIntExtra("device",-1);String name=intent.getStringExtra("alias");String localName=intent.getStringExtra("localAlias");if(localName==null||localName.isEmpty())localName="비서";failure="안경 통화 장치 선택 실패";
     if(stopped)return;audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
     int alternate=intent.getIntExtra("backup",-1),losses=0;long lastLoss=0;
     while(!stopped){try{
@@ -227,7 +229,7 @@ public class Listen extends Service {
     int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
     rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
     applyMic(audio,rec);
-    byte[] frame=new byte[3200];long until=0;
+    byte[] frame=new byte[3200];
     java.io.ByteArrayOutputStream utterance=new java.io.ByteArrayOutputStream();
     long deadline=SystemClock.elapsedRealtime()+30000;
     while(!stopped){
@@ -236,8 +238,8 @@ public class Listen extends Service {
      if(rec==null){rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));applyMic(audio,rec);}
      rec.startRecording();for(int i=0;i<30&&!routed(audio,id,rec);i++)Thread.sleep(100);
      if(!routed(audio,id,rec))throw new Lost();
-     if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":until>0?" · 후속 질문 대기":" · 호출 대기")));
-     while(!stopped){if(until>0&&SystemClock.elapsedRealtime()>=until){until=0;if(automatic)state=name+"야 · 호출 대기";}int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
+     if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":" · "+localName+"야 호출 대기")));
+     while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
       if(!routed(audio,id,rec)){
        decoder.reset();utterance.reset();
        for(int i=0;i<15&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
@@ -258,18 +260,19 @@ public class Listen extends Service {
        if(!new JSONObject(decoder.getPartialResult()).optString("partial").isEmpty())state="음성 인식 중";
        continue;
       }
-      state=automatic?(until>SystemClock.elapsedRealtime()?"후속 질문 대기":name+"야 · 호출 대기"):"질문을 말씀하세요";
+      state=automatic?localName+"야 · 로컬 호출 대기":"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
       String raw=new JSONObject(decoder.getResult()).optString("text").trim();
       if(raw.isEmpty())continue;
-      String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact);
-      // 호출 후 12초가 지났어도 중지어는 반드시 처리한다.
-      if(automatic&&!called&&!localCalled&&SystemClock.elapsedRealtime()>=until&&!StopWord.match(raw))continue;
-      String q=compact.equals(name)||compact.equals("비서")?"":called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):localCalled?raw.replaceFirst("^비 *서 *[야아] *",""):raw;
+      String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact,localName);
+      // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
+      if(automatic&&!called&&!localCalled&&!StopWord.match(raw))continue;
+      String compactLocal=localName.replace(" ","");
+      String q=compact.equals(name)||compact.equals(compactLocal)?"":called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):localCalled?raw.replaceFirst("^"+String.join(" *",localName.split(""))+" *[야아] *",""):raw;
       // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
       if(StopWord.match(q)){
-       cloud.cancel();voice.stop();decoder.reset();utterance.reset();until=0;
-       state="음성 중지 · "+name+"야 · 호출 대기";
+       cloud.cancel();voice.stop();decoder.reset();utterance.reset();
+       state="음성 중지 · "+localName+"야 · 로컬 호출 대기";
        continue;
       }
       // "마마야" 호출어가 감지되면 기존과 동일하게 즉시 Live로 연결한다.
@@ -281,16 +284,20 @@ public class Listen extends Service {
        intent.putExtra("device",id);provider=liveProvider;waitingWake=false;state="라이브 연결 중";
        continue outer;
       }
-      // "비서야"(로컬 전용 호출어) 또는 로컬 전용 모드: "종료"/"그만" 전까지 연속 로컬 비서 세션 유지
-      if(!localCalled&&liveProvider>=4&&!once)continue;
+      // 로컬 호출어가 없으면 로컬 명령으로 진입하지 않는다. 호출 한 번당 질문도 한 번만 처리한다.
+      if(!localCalled)continue;
       try{rec.stop();}catch(Exception ignored){}
       rec.release();rec=null;utterance.reset();decoder.reset();
       if(stopped)break;
-      int emptyCount=0;
-      while(!stopped){
-       state="로컬 비서 · 말씀하세요 (종료: 그만)";
+      waitingWake=false;
+      if(q.trim().isEmpty()){
+       state="로컬 비서 · 질문 1회 대기";
        Cue.ready();
-       waitingWake=false;logEvent("로컬 인식 시작");
+       logEvent("로컬 호출어 감지 → 질문 1회 대기");
+       if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+        voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        say("네",audio,id);
+       }
        String heardText=AndroidSpeech.listen(this);
        if(!stopped&&(heardText==null||heardText.trim().isEmpty())&&model!=null){
         logEvent("음성 인식 무응답 → 오프라인 인식 전환");
@@ -298,40 +305,37 @@ public class Listen extends Service {
        }
        if(!stopped&&!selected(audio,id)){reselect(audio,id);}
        q=heardText==null?"":heardText.trim();
-       logEvent(q.isEmpty()?"로컬 인식 결과 없음":"로컬 인식 성공");
-       if(q.isEmpty()){
-        emptyCount++;
-        if(emptyCount>=2||once){state=name+"야 · 호출 대기";break;}
-        continue;
-       }
-       emptyCount=0;
-       if(StopWord.match(q)){
-        String bye="로컬 비서를 종료합니다.";
-        Main.echo(q,bye);
-        if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
-         voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-         say(bye,audio,id);
-        }
-        state=name+"야 · 호출 대기";
-        break;
-       }
-       state="로컬 명령 처리 중";
-       String reply=Notebook.command(this,q);
-       if(reply==null)reply=Commands.handle(this,q);
-       if(reply==null)reply=LocalAnswer.of(q);
-       if(reply==null)reply=Notebook.recall(this,q);
-       if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 앱 실행·닫기·볼륨·손전등·타이머·배터리·시간·기억을 말해 보세요.";
-       Main.echo(q,reply);
-       if(stopped)return;
-       if(finishCommand){state="전화 대기 · 호출 종료";return;}
-       state="답변 재생 중";
-       if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
-        voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-        say(reply,audio,id);
-       }
-       if(once){state="한 번 질문 완료";return;}
+      }else logEvent("로컬 호출어+명령 감지");
+      if(q.isEmpty()){
+       state=localName+"야 · 로컬 호출 대기";
+       waitingWake=automatic;
+       deadline=SystemClock.elapsedRealtime()+30000;
+       break;
       }
-      deadline=SystemClock.elapsedRealtime()+30000;until=SystemClock.elapsedRealtime()+12000;break;
+      if(StopWord.match(q)){
+       state=localName+"야 · 로컬 호출 대기";
+       waitingWake=automatic;
+       deadline=SystemClock.elapsedRealtime()+30000;
+       break;
+      }
+      state="로컬 명령 처리 중";
+      String reply=Notebook.command(this,q);
+      if(reply==null)reply=Commands.handle(this,q);
+      if(reply==null)reply=LocalAnswer.of(q);
+      if(reply==null)reply=Notebook.recall(this,q);
+      if(reply==null)reply="로컬에서 처리할 수 있는 말이 아니에요. 앱 실행·닫기·볼륨·손전등·타이머·배터리·시간·기억을 말해 보세요.";
+      Main.echo(q,reply);
+      if(stopped)return;
+      if(finishCommand){state="전화 대기 · 호출 종료";return;}
+      state="답변 재생 중";
+      if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+       voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+       say(reply,audio,id);
+      }
+      if(once){state="한 번 질문 완료";return;}
+      // 답변 뒤 후속 허용 시간을 열지 않고 즉시 사용자 지정 호출어 대기로 복귀한다.
+      waitingWake=automatic;state=localName+"야 · 로컬 호출 대기";
+      deadline=SystemClock.elapsedRealtime()+30000;break;
      }
     }
     }catch(Lost lost){

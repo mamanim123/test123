@@ -27,15 +27,17 @@ final class StopWord {
         return compact.equals(name)||compact.startsWith(name+"야")||compact.startsWith(name+"아");
     }
 
-    static boolean calledLocal(String compact){
-        return compact.equals("비서")||compact.startsWith("비서야")||compact.startsWith("비서아");
+    static boolean calledLocal(String compact,String localName){
+        String n=localName==null||localName.isEmpty()?"비서":localName.replace(" ","");
+        return compact.equals(n)||compact.startsWith(n+"야")||compact.startsWith(n+"아");
     }
 
-    static String grammar(String name) {
+    static String grammar(String name,String localName) {
         String n = name == null || name.isEmpty() ? "마마" : name;
+        String l = localName == null || localName.isEmpty() ? "비서" : localName;
         StringBuilder b = new StringBuilder("[");
-        // 호출어와 중지어, 자주 쓰는 명령어를 함께 넣어야 오탐이 줄어든다.
-        for (String w : new String[]{n, n + " 야", n + " 아", "비서", "비서 야", "비서 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "라이브 스톱", "라이브 스탑",
+        // Live 호출어와 사용자 지정 로컬 호출어, 중지어, 자주 쓰는 명령어를 함께 넣는다.
+        for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "라이브 스톱", "라이브 스탑",
                 "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
                 "몇 시", "몇 시야", "시간", "날짜", "요일", "그만큼", "어때", "뭐야", "있는", "앞에", "건", "안녕", "주세요", "줘"}) {
@@ -45,8 +47,12 @@ final class StopWord {
         return b.append(']').toString();
     }
 
+    static String grammar(String name) {
+        return grammar(name,"비서");
+    }
+
     static String grammar() {
-        return grammar("마마");
+        return grammar("마마","비서");
     }
 
     static boolean match(String text){

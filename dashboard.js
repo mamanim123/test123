@@ -44,8 +44,9 @@ function aiChip(id,name,status,kind,current){
 function settingsPage(){
  return `<section id="settings">
  <section id="wake-controls">${voiceControls()}</section>
- <h2>호출 이름 · 야/아 제외</h2>
- <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="호출 이름" value="${escapeText(alias)}"><button>이름 저장</button></form>
+ <h2>Live 호출 이름 · 야/아 제외</h2>
+ <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button>이름 저장</button></form>
+ ${Phone?'<h2>로컬 대기 호출 이름 · 야/아 제외</h2><form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button>이름 저장</button></form><small>Live 종료 뒤에는 이 이름을 부를 때만 로컬 비서가 깨어납니다.</small>':''}
  <div id="ai-overview" aria-label="AI 연결 상태"></div>
  <article id="auth"></article>
  </section>`;

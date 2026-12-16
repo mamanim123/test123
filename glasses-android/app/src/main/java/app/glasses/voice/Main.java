@@ -29,7 +29,7 @@ public class Main extends Activity {
     private boolean acknowledged;
     private String updateStatus="";
     String photoPrompt;
-    String model="",key="",alias;
+    String model="",key="",alias,localAlias;
     private static final String[] MODELS={"","gemini-3.6-flash","gpt-6.1-terra","muse-spark-1.3"};
     private static final String[] LIVE={"","gemini-4-live","gpt-realtime-2.1",""};
     boolean live,local;
@@ -50,6 +50,7 @@ public class Main extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         getFilesDir();
         alias=getPreferences(0).getString("name","마마");
+        localAlias=getPreferences(0).getString("localName","비서");
         ui=new java.lang.ref.WeakReference<>(this);
         select(getPreferences(0).getInt("ai",1));
         status=new TextView(this){
@@ -388,7 +389,7 @@ public class Main extends Activity {
         try{
             JSONObject saved=new JSONObject();
             for(int i=1;i<=3;i++)saved.put(""+i,getPreferences(0).contains("key."+i));
-            snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("provider",provider).put("model",model)
+            snapshot=new JSONObject().put("saved",saved).put("live",live).put("liveModel",LIVE[provider]).put("local",local).put("updateStatus",updateStatus).put("updating",!updateId.isEmpty()).put("alias",alias).put("localAlias",localAlias).put("provider",provider).put("model",model)
                 .put("audioTesting",audioTesting).put("audioInfo",Listen.active()?AudioProbe.actual:audioResult)
                 .put("configured",!key.isEmpty()).put("device",device).put("micDevice",micDevice).put("backup",backup).put("devices",devices).put("mics",mics).put("paired",paired).put("connected",connectedDevices).put("connectionNote",connectionNote)
                 .put("version",BuildConfig.VERSION_NAME).put("versionCode",BuildConfig.VERSION_CODE)
@@ -444,7 +445,7 @@ public class Main extends Activity {
             case "contacts" -> requestPermissions(new String[]{READ_CONTACTS},31);
             case "calling" -> requestPermissions(new String[]{CALL_PHONE},32);
             case "ask" -> ask(data.getString("text"));
-            case "provider","local","alias" -> {
+            case "provider","local","alias","localAlias" -> {
                 if(Listen.active()||testing){status.setText("먼저 음성 또는 시험을 종료하세요.");changed();return;}
                 if(data.has("provider")){
                     int id=data.getInt("provider");if(id<1||id>3)return;
@@ -453,6 +454,10 @@ public class Main extends Activity {
                     String name=data.getString("alias");
                     if(!name.matches("[가-힣]{1,12}")){status.setText("한글 1~12자로 입력하세요.");return;}
                     alias=name;getPreferences(0).edit().putString("name",alias).apply();changed();
+                }else if(data.has("localAlias")){
+                    String name=data.getString("localAlias");
+                    if(!name.matches("[가-힣]{1,12}")){status.setText("한글 1~12자로 입력하세요.");return;}
+                    localAlias=name;getPreferences(0).edit().putString("localName",localAlias).apply();changed();
                 }else{
                     local=data.getBoolean("on");getPreferences(0).edit().putBoolean("local",local).apply();publish();
                 }
@@ -738,7 +743,7 @@ public class Main extends Activity {
         int mode=streaming?provider+3:0;
         Intent i=new Intent(this,Listen.class).putExtra("backup",backup).putExtra("device",device).putExtra("micDevice",micDevice)
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
-            .putExtra("alias",alias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
+            .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
