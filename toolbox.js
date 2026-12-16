@@ -20,9 +20,9 @@ const Toolbox=(()=>{
   ['휴대폰과 PC',3,'전화 · 공유 · 자동화'],
   ['장치 진단',1,'연결 · 배터리 · 실측 정보']
  ];
- function home(){
-  return '<h2>기능 모음</h2><section class="shelf">'+groups.map(([name,i,desc],n)=>
-   '<button data-group="'+n+'">'+icon(i)+'<span>'+name+'<small>'+desc+'</small></span></button>').join('')+'</section>';
+ function home(compact=false){
+  return (compact?'':'<h2>기능 모음</h2>')+'<section class="shelf">'+groups.map(([name,i,desc],n)=>
+   compact&&n===0?'':'<button data-group="'+n+'">'+icon(i)+'<span>'+name+'<small>'+desc+'</small></span></button>').join('')+'</section>';
  }
  function notes(){if(Phone)return JSON.parse(MyAI.notes());return JSON.parse(localStorage.getItem(key)||'[]')}
  function write(rows){localStorage.setItem(key,JSON.stringify(rows))}

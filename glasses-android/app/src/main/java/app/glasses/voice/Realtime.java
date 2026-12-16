@@ -359,11 +359,14 @@ final class Realtime extends WebSocketListener {
             activity=SystemClock.elapsedRealtime();
             byte[] frame=new byte[gpt?4800:3200], playing=null;
             Listen.streaming=true;
-            long heard=0,spoken=0;
+            long heard=0,spoken=0,firstMic=0;
+            boolean voiceActive=false,photoPaused=false,replyActive=false;
+            Listen.logEvent("Live 오디오 준비 · 연결 시작 후 "+(SystemClock.elapsedRealtime()-start)+"ms");
             int offset=0;
             while(!done&&!service.stopped){
                 long now=SystemClock.elapsedRealtime();
                 if(!service.routed(manager,id,mic)){
+                    Listen.logEvent("Live 오디오 경로 변경 · 복구 시도");
                     mic.stop();
                     if(!service.reselect(manager,id)){
                         int fallback=service.backupOut;
@@ -376,7 +379,10 @@ final class Realtime extends WebSocketListener {
                     if(!service.routed(manager,id,mic))return "마이크 불일치 · 기기 탭을 확인하세요";
                     continue;
                 }
-                if(now-start>=300000||now-activity>=(phase.isEmpty()?20000:50000)) return "대화 시간 종료";
+                if(now-start>=300000||now-activity>=(phase.isEmpty()?20000:50000)){
+                    Listen.logEvent("Live 종료 · "+(now-start>=300000?"최대 세션 시간":"무활동 "+(now-activity)+"ms"));
+                    return "대화 시간 종료";
+                }
                 if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();}
                 if(playing==null){playing=output.poll();offset=0;}
                 if(playing!=null){
@@ -387,12 +393,16 @@ final class Realtime extends WebSocketListener {
                     if(offset==playing.length)playing=null;
                 }
                 int size=mic.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
-                if(size<0)return "녹음 오류";
+                if(size<0){Listen.logEvent("Live 녹음 오류 · 코드 "+size);return "녹음 오류";}
+                if(size>0&&firstMic==0){firstMic=now;Listen.logEvent("Live 첫 마이크 프레임 · "+(now-start)+"ms");}
+                boolean paused=pendingPhotos.get()>0;
+                if(paused!=photoPaused){photoPaused=paused;Listen.logEvent(paused?"Live 사진 처리 · 음성 전송 일시 중단":"Live 사진 처리 · 음성 전송 재개");}
                 // Stop locally on a complete command. Earlier audio frames may already have streamed.
                 if(stop!=null&&size>0&&now-start>=1500&&now-spoken>=350&&stopWord(stop,frame,size)){
                     // 재생 버퍼까지 비워야 "중지"라고 말한 뒤에 남은 소리가 이어지지 않는다.
                     output.clear();interrupt=true;playing=null;
                     speaker.pause();speaker.flush();speaker.play();
+                    Listen.logEvent("Live 종료 · 로컬 중지어 감지");
                     Listen.state="라이브 중지";
                     return "라이브 중지";
                 }
@@ -401,8 +411,12 @@ final class Realtime extends WebSocketListener {
                     String data=Base64.encodeToString(frame,0,size,Base64.NO_WRAP);
                     JSONObject packet=gpt?obj("type","input_audio_buffer.append","audio",data)
                         :obj("realtimeInput",obj("audio",obj("mimeType","audio/pcm;rate=16000","data",data)));
-                    if(socket.queueSize()>256000||!socket.send(packet.toString())) return "전송 지연";
+                    if(socket.queueSize()>256000||!socket.send(packet.toString())){Listen.logEvent("Live 음성 전송 지연 · 종료");return "전송 지연";}
                 }
+                boolean voiceNow=heard>0&&now-heard<650;
+                if(voiceNow!=voiceActive){voiceActive=voiceNow;Listen.logEvent(voiceNow?"Live 입력 음량 감지":"Live 입력 음량 낮아짐");}
+                boolean replyNow=spoken>0&&now-spoken<350;
+                if(replyNow!=replyActive){replyActive=replyNow;Listen.logEvent(replyNow?"Live 답변 오디오 출력 시작":"Live 답변 오디오 출력 종료");}
                 Listen.state=!phase.isEmpty()?phase:now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
                 Thread.sleep(20);
             }

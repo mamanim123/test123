@@ -3,6 +3,7 @@ const paths=['M3 10 12 3l9 7v11h-6v-7H9v7H3Z','M2 14l2-9h3m15 9-2-9h-3M2 13h8v3a
 const icon=i=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[i]}"/></svg>`;
 const modes=['그냥 물어보기','사진 설명','대화 통역','영상 번역','회의 기록'];
 const answers=['안경 배터리는 36% 남았어요. 충전 케이블을 챙겨 주세요.','창가 쪽 탁자 위에 노트북과 커피 한 잔이 있어요.','“역은 어디에 있나요?”는 일본어로 “駅はどこですか？”예요.','00:12  “다음 정류장은 중앙역입니다.”','회의 요약 · 금요일까지 안경 연결 테스트를 마치고 결과를 공유하기로 했어요.'];
+const tabOrder=[0,2,1,4,3];
 const tabs=['홈','기기','대화','설정','기록'];
 let page=location.hash==='#ai'?3:0,device=0,current=0,logs=[];let scanList=[],scanState='idle',scanMsg='';
 const picker=document.createElement('select');picker.ariaLabel='AI 선택';
@@ -71,13 +72,15 @@ function earbuds(){return `<details id="earbuds">
 </details>`}
 function home(){
  const cam=!!window.Cam?.enabled();
- return `<button class="wide status" data-page="1"><span>${icon(1)}　안경과 이어폰<br><small>호출어 · ${alias}야</small><br><small id="home-batt"></small></span><em>기기 관리</em></button>
-<button class="hero wide" data-page="2" data-voice="1">${icon(4)}<span>말로 대화하기<small>“${alias}야” 하고 부르거나 눌러서 시작</small></span></button>
+ const deviceCard=`<button class="wide status" data-page="1"><span>${icon(1)}　안경과 이어폰<br><small id="home-batt"></small></span><em>기기 관리</em></button>`;
+ return `<div class="home-quick">${Phone?'':deviceCard}
+<button class="hero wide" data-page="2" data-voice="1">${icon(4)}<span>말로 대화하기<small>“${escapeText(alias)}야” 하고 부르거나 눌러서 시작</small></span></button>
 <small id="home-state" role="status"></small>
 <div class="grid">
 <button style="--c:#79e0c1" data-page="2" data-type="1">${icon(6)}글로 물어보기<small>대화 화면에서 입력</small></button>
 <button style="--c:#afaaff" ${Phone?'data-native="photo"':''} data-page="${cam?2:3}">${icon(5)}사진 보고 답하기<small>${Phone?'촬영 또는 사진 선택':cam?'켜짐 · Live 대화에서 “이게 뭐야?”':'꺼짐 · 설정에서 카메라 사용 켜기'}</small></button>
-</div>${Toolbox.home()}`}
+</div>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
+</div>${Phone?deviceCard+'<details class="home-more"><summary>더 많은 기능</summary>'+Toolbox.home(true)+'</details>':Toolbox.home()}`}
 let bleAddress='',linkMessage='',checking=false,linking=false;
 const escapeText=value=>String(value??'').replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';');
 let audioRows=[],audioBusy=false,audioNotice='',audioError='',pollId=0;
@@ -512,7 +515,7 @@ function render(){
  // PC 브라우저에서는 빌드 정보가 없다. 파일 수정 시각을 대신 보여 준다.
  const ver=$('#app-version');
  if(ver&&(!Phone||ver.textContent==='v?'))ver.textContent='PC'+(Phone?'':' 미리보기');
- $('nav').innerHTML=[0,2,1,4,3].map(i=>`<button class="${page===i?'on':''}" data-page="${i}">${icon(i===2?6:i===4?2:i)}${tabs[i]}</button>`).join('');
+ $('nav').innerHTML=tabOrder.map(i=>`<button class="${page===i?'on':''}" data-page="${i}">${icon(i===2?6:i===4?2:i)}${tabs[i]}</button>`).join('');
  const screens=[home(),page===1?deviceScreen():'','',page===3?settingsPage():'',
  '<h2>기기 사용 상태</h2><small>이 화면을 연 뒤부터 잰 값입니다. 배터리는 4분마다 읽습니다.</small><article id="usage-body" style="margin-top:10px"></article><button data-reset="usage" style="padding:9px 14px;margin-bottom:18px">측정 다시 시작</button><h2>최근 상태 기록</h2><small>음성 상태가 바뀐 순서입니다. 최근 것이 위에 있고, 초기화를 누르거나 새로고침하면 지워집니다.</small><button data-reset="log" style="margin-top:10px;padding:9px 14px">기록 초기화</button><article style="margin-top:10px"><small id="wake-log-body" style="display:block;white-space:pre-wrap;line-height:1.7"></small></article>'];
  if(!Phone&&page===3)screens[3]+='<article id="pc-update"><h2>휴대폰 업데이트</h2><small>USB 또는 무선 디버깅으로 연결한 휴대폰 한 대에서 업데이트 요청을 받습니다. 기존 앱과 같은 서명을 사용합니다.</small><p role="status">연결 상태 확인 중…</p><button type="button" disabled>업데이트 대기 시작</button></article>';
@@ -546,4 +549,32 @@ document.onclick=e=>{
  if(mode!==undefined && p===undefined && page===0 && +mode===1){window.photoDemo();return;}
  if(mode!==undefined){page=0;current=+mode;}
  render();if(b.dataset.voice){if(Phone)Phone.voice();else window.startVoice?.()}if(b.dataset.type)$('#ask input')?.focus();if(mode!==undefined){$('#answer').scrollIntoView({block:'nearest'});$('#answer').animate([{background:'#59422a'},{background:'#1d1e2b'}],600)}
-};render();
+};
+if(Phone){
+ let swipe=null;
+ const excluded='input,textarea,select,button,summary,a,img,video,canvas,pre,dialog,[contenteditable],[data-no-swipe]';
+ document.addEventListener('touchstart',e=>{
+  swipe=null;
+  if(e.touches.length!==1||!e.target.closest('main,#talk-screen')||e.target.closest(excluded))return;
+  const t=e.touches[0];
+  if(t.clientX<24||t.clientX>innerWidth-24)return;
+  swipe={id:t.identifier,x:t.clientX,y:t.clientY,page};
+ },{passive:true});
+ document.addEventListener('touchmove',e=>{
+  if(!swipe)return;
+  const t=e.touches[0];
+  if(e.touches.length!==1||Math.abs(t.clientY-swipe.y)>48)swipe=null;
+ },{passive:true});
+ document.addEventListener('touchcancel',()=>{swipe=null},{passive:true});
+ document.addEventListener('touchend',e=>{
+  const start=swipe;swipe=null;
+  if(!start||start.page!==page||e.touches.length||window.getSelection()?.toString())return;
+  const t=Array.from(e.changedTouches).find(t=>t.identifier===start.id);
+  if(!t)return;
+  const dx=t.clientX-start.x,dy=t.clientY-start.y;
+  if(Math.abs(dx)<72||Math.abs(dy)>48||Math.abs(dx)<Math.abs(dy)*1.7)return;
+  const next=tabOrder[tabOrder.indexOf(page)+(dx<0?1:-1)];
+  if(next!==undefined)$(`nav [data-page="${next}"]`)?.click();
+ },{passive:true});
+}
+render();

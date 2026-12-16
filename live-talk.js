@@ -105,15 +105,16 @@ function begin(pcm){
 // Live 대화를 답변 칸에 글자로 남긴다. 텍스트는 localStorage에 자동 저장하고 지우기 버튼으로 초기화한다.
 const TALK_KEY='glasses.talk.v1';
 let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0;
+const savedTurn=t=>({id:t.id||'',heard:t.heard||'',said:t.said||'',heardAt:t.heardAt||0,saidAt:t.saidAt||0});
 const past=[];
 try{
  const saved=JSON.parse(localStorage.getItem(TALK_KEY)||'[]');
- if(Array.isArray(saved))for(const r of saved)if(r&&(r.heard||r.said))past.push({id:r.id||'',heard:String(r.heard||''),said:String(r.said||''),shot:''});
+ if(Array.isArray(saved))for(const r of saved)if(r&&(r.heard||r.said))past.push({...savedTurn(r),shot:''});
 }catch{}
 function saveTalk(){
  try{
-  const list=past.map(t=>({id:t.id||'',heard:t.heard||'',said:t.said||''}));
-  if(cur.heard.trim()||cur.said.trim())list.push({id:cur.id||'',heard:cur.heard||'',said:cur.said||''});
+  const list=past.map(savedTurn);
+  if(cur.heard.trim()||cur.said.trim())list.push(savedTurn(cur));
   localStorage.setItem(TALK_KEY,JSON.stringify(list.slice(-100)));
  }catch{}
 }
@@ -126,11 +127,20 @@ function turn(){
  cur={heard:'',said:'',shot:''};
  saveTalk();
 }
+function mark(t,key){if(t[key].trim()&&!t[key+'At'])t[key+'At']=Date.now()}
+function timeLabel(el,at,since=0){
+ if(!Number.isFinite(at)||at<=0)return;
+ const time=document.createElement('time'),d=new Date(at);
+ time.className='bubble-time';time.dateTime=d.toISOString();
+ const label=d.toLocaleString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+ time.textContent=label+(since>0&&at>=since?' · 첫 답변 표시까지 '+((at-since)/1000).toFixed(1)+'초':'');
+ el.append(time);
+}
 function row(t,done){
  const out=[];
  if(t.shot){const img=document.createElement('img');img.src=t.shot;img.alt='보낸 사진';img.style.cssText='display:block;width:100%;border-radius:14px;margin:8px 0';out.push(img)}
- if(t.heard.trim()){const d=document.createElement('div');d.textContent=t.heard.trim();d.className='me';out.push(d)}
- if(done&&t.said.trim()){const d=document.createElement('div');d.textContent=t.said.trim();d.className='ai';out.push(d)}
+ if(t.heard.trim()){const d=document.createElement('div');d.textContent=t.heard.trim();d.className='me';timeLabel(d,t.heardAt);out.push(d)}
+ if(done&&t.said.trim()){const d=document.createElement('div');d.textContent=t.said.trim();d.className='ai';timeLabel(d,t.saidAt,t.heardAt);out.push(d)}
  return out;
 }
 function paintTalk(){
@@ -148,18 +158,19 @@ function paintTalk(){
  if(!log){log=document.createElement('div');log.id='talk-log';p.before(log)}
  log.replaceChildren(...past.flatMap(t=>row(t,true)),...row(cur,false));
  p.textContent=cur.said.trim();
+ if(cur.said.trim())timeLabel(p,cur.saidAt,cur.heardAt);
  if(follow)box.scrollTop=box.scrollHeight;
  saveTalk();
 }
 // 글 질문과 발화별 음성 답변도 같은 대화 기록에 남긴다.
-function next(heard){fresh=true;turn();cur.heard=heard||'';paintTalk()}
+function next(heard){fresh=true;turn();cur.heard=heard||'';mark(cur,'heard');paintTalk()}
 // 네이티브는 같은 턴의 전사문을 점점 길게 보낸다. 앞부분이 같으면 같은 말풍선에 이어 붙이고,
 // 달라지면 새 턴으로 넘긴다. 매번 turn()을 부르면 "지금", "지금 몇", "지금 몇시"가 따로 쌓인다.
 function reply(heard,said){
  const h=heard||'',s=said||'';
  if((h&&!h.startsWith(cur.heard))||(s&&!s.startsWith(cur.said))){fresh=true;turn()}
- if(h)cur.heard=h;
- cur.said=s;
+ if(h){cur.heard=h;mark(cur,'heard')}
+ cur.said=s;mark(cur,'said');
  fresh=true;paintTalk()
 }
 // 네이티브가 찍은 사진을 대화 기록에 남긴다. 화면이 그려졌으면 true를 돌려준다.
@@ -169,8 +180,8 @@ function nativeTurn(id,h,s,end=false,shot=''){
   if(!h&&!s&&!shot)return;
   fresh=true;turn();cur.id=id;t=cur;
  }
- if(h)t.heard=h;
- if(s)t.said=s;
+ if(h){t.heard=h;mark(t,'heard')}
+ if(s){t.said=s;mark(t,'said')}
  if(shot)t.shot=shot;
  if(end&&t===cur)fresh=true;
  paintTalk();
@@ -191,8 +202,8 @@ function handle(m){
  const c=m.serverContent;
  if(c){
   if(c.interrupted)hush();
-  if(c.inputTranscription?.text){turn();cur.heard+=c.inputTranscription.text;paintTalk();if(STOP.test(cur.heard)){finish(END_MSG);return}}
-  if(c.outputTranscription?.text){turn();cur.said+=c.outputTranscription.text;paintTalk()}
+  if(c.inputTranscription?.text){turn();cur.heard+=c.inputTranscription.text;mark(cur,'heard');paintTalk();if(STOP.test(cur.heard)){finish(END_MSG);return}}
+  if(c.outputTranscription?.text){turn();cur.said+=c.outputTranscription.text;mark(cur,'said');paintTalk()}
   for(const p of c.modelTurn?.parts||[])if(p.inlineData?.data)play(p.inlineData);
   if(c.turnComplete){fresh=true;talking=false;hooks.onState?.('대화 중 · 이어서 말씀하세요')}
  }
@@ -217,7 +228,7 @@ function start(options={}){
    if(options.gpt){
     if(m.type==='session.updated'&&!settled){settled=true;clearTimeout(guard);begin();resolve()}
     if(m.type==='response.output_audio.delta')play({data:m.delta});
-    if(m.type==='response.output_audio_transcript.delta'){turn();cur.said+=m.delta;paintTalk()}
+    if(m.type==='response.output_audio_transcript.delta'){turn();cur.said+=m.delta;mark(cur,'said');paintTalk()}
     if(m.type==='input_audio_buffer.speech_started')hush();
     if(m.type==='response.done'){fresh=true;hooks.onState?.('GPT 대화 중 · 이어서 말씀하세요')}
     if(m.type==='error'){if(settled)finish('GPT 요청 실패');else sock.close()}
