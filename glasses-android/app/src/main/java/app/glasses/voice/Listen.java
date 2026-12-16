@@ -158,6 +158,7 @@ public class Listen extends Service {
    // 인식기는 하나만 쓴다. 두 인식기를 따로 돌리면 결과 도착 시점이 어긋나 문장이 깨진다.
    // Live 호출어와 로컬 호출어를 한 문법에 넣되 실제 동작은 서로 분리한다.
    try(Recognizer decoder=needsWake?new Recognizer(model,16000f,StopWord.grammar(wakeName,localWakeName)):null){
+   if(decoder!=null)decoder.setWords(true);
 
    if(stopped)return;
    // 로컬에서 이름만 불렀을 때 넘어갈 Live provider. 0이면 Live로 넘어가지 않는다.
@@ -262,9 +263,26 @@ public class Listen extends Service {
       }
       state=automatic?localName+"야 · 로컬 호출 대기":"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
-      String raw=new JSONObject(decoder.getResult()).optString("text").trim();
+      JSONObject decoded=new JSONObject(decoder.getResult());
+      String raw=decoded.optString("text").trim();
       if(raw.isEmpty())continue;
       String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact,localName);
+      // 제한 문법 인식기는 주변 대화를 가장 가까운 호출어로 오인할 수 있다.
+      // 자동 대기에서는 호출어 후보의 단어 신뢰도를 확인해 낮은 신뢰도의 가짜 호출을 버린다.
+      double wakeConfidence=1.0;
+      org.json.JSONArray words=decoded.optJSONArray("result");
+      if(words!=null&&words.length()>0){
+       double sum=0;int count=0;
+       for(int wi=0;wi<words.length();wi++){
+        JSONObject word=words.optJSONObject(wi);
+        if(word!=null){sum+=word.optDouble("conf",0);count++;}
+       }
+       if(count>0)wakeConfidence=sum/count;
+      }
+      if(automatic&&(called||localCalled)&&wakeConfidence<0.78){
+       logEvent("호출어 후보 무시 · 신뢰도 "+String.format(Locale.US,"%.2f",wakeConfidence)+" · "+raw);
+       continue;
+      }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       if(automatic&&!called&&!localCalled&&!StopWord.match(raw))continue;
       String compactLocal=localName.replace(" ","");
