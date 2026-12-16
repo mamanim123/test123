@@ -61,9 +61,59 @@ async function list(ask){
   if(ask)note(cams.length?'카메라 '+cams.length+'개 · 쓸 카메라를 고르세요.':'카메라를 찾지 못했습니다.'+(window.MyAI?' (권한 승인 확인)':''));
  }catch(e){if(ask)note(e.name==='NotAllowedError'?'이 앱의 카메라 권한과 휴대폰 카메라 접근 설정을 확인하세요.':'카메라 실패 · '+e.name);console.error('camera',e.name)}
 }
+// ── 영상 녹화(MediaRecorder). 카메라 고르기(id)와 같은 카메라를 쓰고, 촬영(capture)과 달리 스트림을 유지한다.
+let rec=null,recStream=null,recChunks=[],recStart=0,recTick=null;
+function recNote(t){const el=q('#rec-note');if(el)el.textContent=t}
+function isRecording(){return !!rec&&rec.state==='recording'}
+function recTime(){return isRecording()?Date.now()-recStart:0}
+function pickMime(){
+ if(!window.MediaRecorder)return '';
+ const list=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
+ for(const m of list)if(MediaRecorder.isTypeSupported(m))return m;
+ return '';
+}
+async function startRecord(){
+ if(rec)throw Error('이미 녹화 중입니다');
+ if(!window.MediaRecorder)throw Error('이 브라우저에서 녹화를 쓸 수 없습니다');
+ if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
+ const video={width:{ideal:1280},height:{ideal:720}};
+ if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
+ recStream=await navigator.mediaDevices.getUserMedia({video,audio:true});
+ const mimeType=pickMime();
+ rec=mimeType?new MediaRecorder(recStream,{mimeType}):new MediaRecorder(recStream);
+ recChunks=[];
+ rec.ondataavailable=e=>{if(e.data&&e.data.size>0)recChunks.push(e.data)};
+ recStart=Date.now();
+ rec.start(1000);
+ return {mimeType:rec.mimeType||mimeType||'video/webm'};
+}
+function stopRecord(){
+ return new Promise(resolve=>{
+  if(!rec||rec.state==='inactive'){resolve(null);return}
+  rec.onstop=()=>{
+   const type=rec.mimeType||'video/webm';
+   const blob=new Blob(recChunks,{type});
+   const ext=type.includes('mp4')?'mp4':'webm';
+   const name='mama-rec-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.'+ext;
+   const ms=Date.now()-recStart;
+   recStream?.getTracks().forEach(t=>t.stop());
+   rec=null;recStream=null;recChunks=[];
+   resolve({blob,name,durationMs:ms});
+  };
+  rec.stop();
+ });
+}
+function saveRecording(result){
+ if(!result||!result.blob)return false;
+ const url=URL.createObjectURL(result.blob);
+ const a=document.createElement('a');a.href=url;a.download=result.name;
+ document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),5000);
+ return true;
+}
 function mount(host){
  if(!host||q('#cam-row'))return;
- host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>카메라<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">카메라 목록</button><button type="button" id="cam-test">시험 촬영</button><small id="cam-note"></small>');
+ host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>카메라<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">카메라 목록</button><button type="button" id="cam-test">시험 촬영</button><label>영상 녹화 · 위에서 고른 카메라로 소리와 함께 저장</label><button type="button" id="cam-rec">● 녹화 시작</button><small id="cam-note"></small><small id="rec-note"></small>');
  const toggle=q('#cam-on'),box=q('#cam-input');
  toggle.checked=on;
  toggle.onchange=async()=>{
@@ -74,7 +124,25 @@ function mount(host){
  box.onchange=()=>{id=box.value;label=id?box.selectedOptions[0]?.textContent||'':'';save()};
  q('#cam-list').onclick=()=>list(true);
  q('#cam-test').onclick=async()=>{note('촬영 중…');try{await capture(true)}catch(e){note(e.message)}};
+ q('#cam-rec').onclick=async()=>{
+  const btn=q('#cam-rec');
+  if(isRecording()){
+   clearInterval(recTick);recTick=null;btn.textContent='● 녹화 시작';
+   const r=await stopRecord();
+   if(!r){recNote('녹화 결과를 받지 못했습니다');return}
+   saveRecording(r);
+   const s=Math.round(r.durationMs/1000);
+   recNote('녹화 저장 · '+Math.floor(s/60)+'분 '+(s%60)+'초 · '+r.name);
+   return;
+  }
+  try{
+   recNote('녹화 준비 중…');
+   await startRecord();
+   btn.textContent='⏹ 녹화 중지';
+   recTick=setInterval(()=>{const s=Math.floor(recTime()/1000);recNote('녹화 중 '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'))},500);
+  }catch(e){recNote('녹화 실패 · '+e.message)}
+ };
  list(false);
 }
-window.Cam={enabled:()=>on,capture,mount,show,current:()=>({id,label}),pick(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}};
+window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,current:()=>({id,label}),pick(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}};
 })();
