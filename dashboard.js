@@ -220,7 +220,7 @@ function myDevices(){
 }
 function deviceScreen(){
  return `<h2>안경과 이어폰</h2>
- ${Phone?'<article id="connected-list"><div class="line"><b>연결된 기기</b><button data-native="refresh">새로고침</button></div><small id="connected-batt"></small><small id="connection-note"></small></article>':'<small id="connected-batt"></small>'}
+ ${Phone?'<article id="connected-list"><div class="line"><b>블루투스 기기 관리</b><button data-native="refresh">새로고침</button></div><div id="connected-batt"></div><small id="connection-note"></small></article>':'<small id="connected-batt"></small>'}
  <div id="roles">${rolePanel()}</div>
  ${Phone?Phone.deviceActions():'<article id="audio-panel">오디오 연결 확인 중…</article><div id="scan-panel">'+scanPanel()+'</div>'+earbuds()}`;
 }
@@ -551,20 +551,26 @@ document.onclick=e=>{
  render();if(b.dataset.voice){if(Phone)Phone.voice();else window.startVoice?.()}if(b.dataset.type)$('#ask input')?.focus();if(mode!==undefined){$('#answer').scrollIntoView({block:'nearest'});$('#answer').animate([{background:'#59422a'},{background:'#1d1e2b'}],600)}
 };
 if(Phone){
+ document.documentElement.classList.add('phone-swipe');
  let swipe=null;
- const excluded='input,textarea,select,button,summary,a,img,video,canvas,pre,dialog,[contenteditable],[data-no-swipe]';
+ const excluded='input,textarea,select,img,video,canvas,pre,dialog,[contenteditable],[data-no-swipe]';
  document.addEventListener('touchstart',e=>{
   swipe=null;
   if(e.touches.length!==1||!e.target.closest('main,#talk-screen')||e.target.closest(excluded))return;
   const t=e.touches[0];
-  if(t.clientX<24||t.clientX>innerWidth-24)return;
-  swipe={id:t.identifier,x:t.clientX,y:t.clientY,page};
+  if(t.clientX<16||t.clientX>innerWidth-16)return;
+  swipe={id:t.identifier,x:t.clientX,y:t.clientY,page,horizontal:false};
  },{passive:true});
  document.addEventListener('touchmove',e=>{
   if(!swipe)return;
-  const t=e.touches[0];
-  if(e.touches.length!==1||Math.abs(t.clientY-swipe.y)>48)swipe=null;
- },{passive:true});
+  if(e.touches.length!==1){swipe=null;return}
+  const t=e.touches[0],dx=Math.abs(t.clientX-swipe.x),dy=Math.abs(t.clientY-swipe.y);
+  if(!swipe.horizontal){
+   if(dy>=12&&dy>=dx){swipe=null;return}
+   if(dx>=12&&dx>dy*1.3)swipe.horizontal=true;
+  }
+  if(swipe.horizontal&&e.cancelable)e.preventDefault();
+ },{passive:false});
  document.addEventListener('touchcancel',()=>{swipe=null},{passive:true});
  document.addEventListener('touchend',e=>{
   const start=swipe;swipe=null;
@@ -572,9 +578,10 @@ if(Phone){
   const t=Array.from(e.changedTouches).find(t=>t.identifier===start.id);
   if(!t)return;
   const dx=t.clientX-start.x,dy=t.clientY-start.y;
-  if(Math.abs(dx)<72||Math.abs(dy)>48||Math.abs(dx)<Math.abs(dy)*1.7)return;
+  if(Math.abs(dx)<44||Math.abs(dx)<Math.abs(dy)*1.3)return;
+  if(e.cancelable)e.preventDefault();
   const next=tabOrder[tabOrder.indexOf(page)+(dx<0?1:-1)];
   if(next!==undefined)$(`nav [data-page="${next}"]`)?.click();
- },{passive:true});
+ },{passive:false});
 }
 render();

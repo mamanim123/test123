@@ -132,8 +132,16 @@ const Phone = window.MyAI ? (() => {
    if(cards.dataset.signature===signature)return;
    cards.dataset.signature=signature;
    const selected=state.devices.find(d=>d.id===state.device)?.name;
-   const html=battRows.map(d=>`<div class="phone-device"><b>${escapeText(d.name)}</b>${d.role?' · '+escapeText(d.role):''}<br>연결됨${d.name===selected?' · 통화 장치 선택됨':''}<br>${Number.isInteger(d.battery)&&d.battery>=0&&d.battery<=100?'배터리 '+d.battery+'%':escapeText(d.batteryInfo||'잔량 미확인')}</div>`).join('')||'연결된 기기 없음';
-   cards.innerHTML=html+(state.paired?.length?'<div class="phone-device">등록된 기기 · 연결 미확인<br>'+state.paired.map(escapeText).join(' · ')+'</div>':'');
+   const open=new Set(Array.from(cards.querySelectorAll('details[open]'),d=>d.dataset.deviceKey));
+   function card(name,key,detail){
+    return `<details class="phone-device" data-device-key="${escapeText(key)}" ${open.has(key)?'open':''}><summary>${escapeText(name)}</summary>${detail}<button type="button" data-native="bluetooth" aria-label="${escapeText(name)} 관리용 Android 블루투스 설정 열기">Android 블루투스 설정 열기</button></details>`;
+   }
+   const connected=battRows.map((d,i)=>card(d.name,'connected-'+i+'-'+d.name,
+    `<div>연결됨${d.role?' · '+escapeText(d.role):''}${d.name===selected?' · 앱 통화 장치 선택됨':''}<br>${Number.isInteger(d.battery)&&d.battery>=0&&d.battery<=100?'배터리 '+d.battery+'%':escapeText(d.batteryInfo||'잔량 미확인')}</div>`)).join('');
+   const paired=(state.paired||[]).map((name,i)=>card(name,'paired-'+i+'-'+name,'<div>등록됨 · 앱에서 연결 확인 안 됨</div>')).join('');
+   cards.innerHTML='<h3>연결된 기기</h3>'+(connected||'<small>앱에서 확인된 연결 기기 없음</small>')+
+    '<h3>이전에 등록한 기기</h3>'+(paired||'<small>별도로 표시할 등록 기기 없음</small>')+
+    '<small>연결·해제·등록 삭제는 Android 블루투스 설정에서 해당 기기 이름 또는 옆 톱니바퀴를 누르세요. 앱의 마이크·출력 선택은 아래 역할 설정에서 변경합니다.</small>';
   }
  }
  let lastSnapshot='';

@@ -174,3 +174,8 @@ body.android{display:block;background:#171824}
 #connected-list button{padding:7px 12px;font-size:13px}
 
 .phone-device{border-left:3px solid #72e6bf;padding:8px 12px;margin:10px 0;line-height:1.6;overflow-wrap:anywhere}.phone-device b{color:#ffcb67;font-size:1rem}
+
+/* Allow vertical scrolling while the mobile dashboard handles horizontal swipes. */
+.phone-swipe main,.phone-swipe #talk-screen{touch-action:pan-y pinch-zoom}
+#connected-batt .phone-device summary{cursor:pointer;color:#ffcb67;font-weight:700}
+#connected-batt .phone-device button{margin-top:8px;padding:8px 12px}
