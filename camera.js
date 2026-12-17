@@ -56,6 +56,28 @@ async function shoot(frame,w,h,labelText){
  note('촬영 '+new Date().toLocaleTimeString('ko-KR')+' · '+canvas.width+'×'+canvas.height+' · '+(labelText||'카메라'));
  return {mimeType:'image/jpeg',data:last.slice(last.indexOf(',')+1)};
 }
+// 카메라 이름을 한글로 바꾼다. "camera 2, facing back" → "후면 카메라 (2)"
+function koLabel(raw,i){
+ const s=String(raw||'').trim();
+ const m=s.match(/facing\s*(front|back|external)/i),num=s.match(/(\d+)/);
+ if(m){const side=m[1].toLowerCase()==='front'?'전면':m[1].toLowerCase()==='back'?'후면':'외부';return side+' 카메라'+(num?' ('+num[1]+')':'')}
+ if(s&&!/^camera/i.test(s))return s;
+ if(s&&num)return '카메라 '+num[1];
+ return '카메라 '+(i+1);
+}
+// 카메라가 전면인지 후면인지(알 수 없으면 빈 값)
+function faceOf(text){const s=String(text||'').toLowerCase();if(/facing\s*front|전면/.test(s))return 'front';if(/facing\s*back|후면/.test(s))return 'back';return ''}
+// 고른 카메라를 저장한다(고르기 칸도 함께 맞춘다).
+function pickCam(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}
+// 전면↔후면을 번갈아 고른다.
+async function toggleFace(){
+ const cams=await cameras(false);
+ const want=faceOf(label)==='front'?'back':'front';
+ const hit=cams.find(c=>faceOf(c.raw||c.label)===want);
+ if(!hit)throw Error((want==='front'?'전면':'후면')+' 카메라를 찾지 못했습니다');
+ pickCam(hit.id,hit.label);
+ return hit;
+}
 // 지금 이 기기에 붙어 있는 카메라 목록. ask=true 면 권한을 한 번 물어 이름까지 받아 온다.
 let permProbed=false;
 async function cameras(ask){
@@ -66,7 +88,7 @@ async function cameras(ask){
   try{const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop());permProbed=true}
   catch(e){if(e.name==='NotAllowedError')throw Error('카메라 권한을 허용하세요')}
  }
- return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId).map((d,i)=>({id:d.deviceId,label:d.label||('카메라 '+(i+1))}));
+ return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId).map((d,i)=>({id:d.deviceId,label:koLabel(d.label,i),raw:d.label||''}));
 }
 async function list(ask){
  const box=q('#cam-input');if(!box)return;
@@ -145,7 +167,7 @@ async function startPreview(){
  try{pvStream=await navigator.mediaDevices.getUserMedia({video})}
  catch(e){throw Error(e.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다')}
  attachLive();paintLive();
- const lb=pvStream.getVideoTracks()[0]?.label||'카메라';
+ const lb=label||koLabel(pvStream.getVideoTracks()[0]?.label||'',0);
  if(!isRecording())recNote('스트리밍 중 · '+lb);
  return {label:lb};
 }
@@ -251,5 +273,5 @@ function mount(host){
  q('#cam-rec').onclick=toggleRecord;
  list(false);
 }
-window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}};
+window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick:pickCam,facing:()=>faceOf(label),toggleFace,koLabel};
 })();

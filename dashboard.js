@@ -82,7 +82,7 @@ function home(){
 <button style="--c:#ff9c8a" data-cam="rec" data-cam-rec="1">${icon(7)}영상 녹화<small class="rec-label">● 녹화 시작</small></button>
 <button style="--c:#9ad0ff" data-cam-live="1">${icon(2)}실시간 스트리밍<small class="live-label">● 스트리밍 시작</small></button>
 </div>
-<label id="home-cam-row"><span>카메라</span><select id="home-cam"><option value="">카메라 찾는 중…</option></select></label>
+<label id="home-cam-row"><span>카메라</span><select id="home-cam"><option value="">카메라 찾는 중…</option></select><button type="button" id="home-cam-flip" data-cam-flip="1" title="전면과 후면 카메라를 바꿉니다">전면↔후면</button></label>
 <div id="home-live"></div>
 <small id="home-rec-note" role="status" style="grid-column:1/-1"></small>
 <button class="wide" data-page="3" style="background:#202b36">${icon(2)}　안경 연결 · 파일 받기<small>안경 검색 · Wi-Fi · 저장</small></button>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
@@ -547,8 +547,8 @@ async function homeCamList(ask){
   if(!box.isConnected)return;
   box.replaceChildren(new Option(cams.length?'기본 카메라':'카메라 없음',''));
   for(const c of cams)box.add(new Option(c.label,c.id));
-  if(cur.id&&!cams.some(c=>c.id===cur.id))box.add(new Option((cur.label||'선택한 카메라')+' · 연결 안 됨',cur.id));
-  box.value=cur.id||'';
+  if(cur.id&&!cams.some(c=>c.id===cur.id)){box.add(new Option((window.Cam.koLabel(cur.label,0)||'선택한 카메라')+' · 지금 없음',cur.id));box.value=cur.id;}
+  else box.value=cur.id||'';
   if(!cams.length)say('카메라를 찾지 못했습니다.'+(window.MyAI?' 카메라 권한을 확인하세요.':''));
  }catch(e){say('카메라 목록 실패 · '+e.message)}
 }
@@ -561,12 +561,26 @@ document.addEventListener('change',e=>{
  else say(id?'카메라 선택 · '+label:'기본 카메라 사용');
 });
 navigator.mediaDevices?.addEventListener?.('devicechange',()=>{if($('#home-cam'))homeCamList(true)});
+// 전면↔후면 토글: 고른 카메라를 바꾸고, 스트리밍 중이면 그 카메라로 바로 전환한다.
+async function homeCamFlip(){
+ const say=t=>{const hn=$('#home-rec-note');if(hn)hn.textContent=t};
+ try{
+  const hit=await window.Cam.toggleFace();
+  if($('#home-cam'))await homeCamList(false);
+  if(window.Cam.isPreviewing?.()){
+   window.Cam.stopPreview();
+   const r=await window.Cam.startPreview();
+   say('스트리밍 중 · '+(r?.label||hit.label));
+  }else say('카메라 선택 · '+hit.label);
+ }catch(e){say('전환 실패 · '+e.message)}
+}
 let slideDir=0;
 picker.onchange=()=>{window.cancelAIRequest?.();window.chooseAIEngine?.();try{localStorage.setItem('glasses.ai',picker.value)}catch{}render()};
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b||b.closest("form,#earbuds,#auth,#wake-controls,#ai-overview,#pc-update"))return;
  const {page:p,mode,tool,device:d,scan,pick}=b.dataset; window.speechSynthesis?.cancel();
  if(b.dataset.cam==='rec'){window.Cam?.toggle?.();return}
+ if(b.dataset.camFlip){homeCamFlip();return}
  if(b.dataset.camLive){window.Cam?.togglePreview?.();return}
  if(Phone&&b.dataset.native){Phone.action(b.dataset.native);return}
  if(b.dataset.group!==undefined){Toolbox.open(+b.dataset.group);return}
