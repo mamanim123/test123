@@ -555,6 +555,7 @@ public class Main extends Activity {
             case "login" -> Commands.open(this,new Intent(Intent.ACTION_VIEW,Uri.parse("https://muse.ai/")));
             case "guide" -> Commands.open(this,new Intent(Intent.ACTION_VIEW,Uri.parse(provider==1?"https://aistudio.google.com/apikey":provider==2?"https://platform.openai.com/api-keys":"https://dev.meta.ai/")));
             case "frame" -> Realtime.frame(data.getString("token"),data.getString("data"));
+            case "log" -> Listen.logEvent(data.optString("text"));
             case "live","auto","once","voice" -> requestVoice(data);
             case "stop","clear" -> {
                 switchId++;switching="";

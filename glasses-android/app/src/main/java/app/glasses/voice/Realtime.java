@@ -34,6 +34,7 @@ final class Realtime extends WebSocketListener {
     // 스트리밍 화면에서 뽑은 프레임 한 장을 Live로 계속 보낸다(초당 1장).
     private static final java.util.concurrent.atomic.AtomicReference<String> liveFrame=new java.util.concurrent.atomic.AtomicReference<>("");
     static void pushFrame(String data){if(data!=null&&!data.isEmpty())liveFrame.set(data);}
+    private static final java.util.concurrent.atomic.AtomicInteger frames=new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.Set<String> canceled=ConcurrentHashMap.newKeySet();
     private final Cloud vision=new Cloud();
     volatile String visionModel="gemini-2.5-flash";
@@ -209,7 +210,7 @@ final class Realtime extends WebSocketListener {
 
     @Override public void onOpen(WebSocket ws, Response response) {
         try {
-            String prompt = "한국어로 간결하게 답하세요. 눈앞에 있는 것을 물으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진이 없으면 없다고 말하세요.";
+            String prompt = "한국어로 간결하게 답하세요. 스트리밍 화면이 켜져 있으면 카메라 화면이 1초에 한 장씩 계속 전달되므로 그 흐름을 이어서 보고 답하세요. 그때는 take_photo를 부를 필요가 없습니다. 스트리밍이 꺼져 있고 눈앞의 것을 물으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진이 없으면 없다고 말하세요.";
             JSONObject setup = gpt
                 ? obj("type","session.update","session",obj("type","realtime","instructions",prompt,
                     "output_modalities",new JSONArray().put("audio")))
@@ -453,7 +454,10 @@ final class Realtime extends WebSocketListener {
                 if(!gpt&&pendingPhotos.get()==0){
                     String jf=liveFrame.getAndSet("");
                     if(jf!=null&&!jf.isEmpty()){
-                        try{socket.send(obj("realtimeInput",obj("video",obj("mimeType","image/jpeg","data",jf))).toString());}catch(Exception ignored){}
+                        try{
+                            socket.send(obj("realtimeInput",obj("video",obj("mimeType","image/jpeg","data",jf))).toString());
+                            if(frames.incrementAndGet()%10==0)Listen.logEvent("Live 영상 프레임 전송 "+frames.get()+"장");
+                        }catch(Exception e){Listen.logEvent("Live 영상 프레임 전송 실패 · "+e.getMessage());}
                     }
                 }
                 boolean voiceNow=heard>0&&now-heard<650;

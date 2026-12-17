@@ -319,13 +319,22 @@ const Phone = window.MyAI ? (() => {
  }
  // 스트리밍 화면이 켜져 있으면 1초에 한 장씩 Live로 넘겨 상황 변화를 모델이 따라가게 한다.
  // 스트리밍 중에는 카메라를 새로 열지 않고 그 화면에서 프레임을 뜯는다.
- let feedTimer=0;
+ let feedTimer=0,feedNote='';
+ function feedSend(data){
+  // 브리지 직접 호출이 막힌 기기에서는 post 채널로 보낸다(둘 다 같은 Realtime.pushFrame 으로 들어간다).
+  if(typeof window.MyAI?.liveFrame==='function'){window.MyAI.liveFrame(data);return 'bridge'}
+  send('frame',{token:'live',data});return 'post';
+ }
  function feed(){
   const on=!!(window.Cam?.isPreviewing?.()&&window.Cam?.frame);
-  if(!on&&feedTimer){clearInterval(feedTimer);feedTimer=0;return}
+  if(!on&&feedTimer){clearInterval(feedTimer);feedTimer=0;feedNote='';return}
   if(on&&!feedTimer)feedTimer=setInterval(()=>{
    if(!state.active||document.hidden)return;
-   try{const f=Cam.frame();if(f&&f.data)window.MyAI.liveFrame(f.data)}catch{}
+   try{
+    const f=Cam.frame();
+    if(f&&f.data){const via=feedSend(f.data);if(feedNote!==via){feedNote=via;send('log',{text:'Live 영상 프레임 전송 시작 · '+via})}}
+    else if(feedNote!=='empty'){feedNote='empty';send('log',{text:'Live 영상 프레임 없음 · 스트리밍 화면 확인'})}
+   }catch(e){if(feedNote!=='err'){feedNote='err';send('log',{text:'Live 영상 프레임 실패 · '+(e&&e.message||e)})}}
   },1000);
  }
  function back(){if(page===0&&!$('#tools'))return send('exit');page=0;render()}
