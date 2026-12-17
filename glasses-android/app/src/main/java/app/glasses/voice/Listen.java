@@ -73,6 +73,13 @@ public class Listen extends Service {
  boolean finishCommand;
  boolean selected(AudioManager a,int id){var d=a.getCommunicationDevice();return d!=null&&d.getId()==id;}
  static class Lost extends Exception {}
+ // 호출어 신뢰도 문턱. 평균이 낮아도(실기 0.52) 단어 하나라도 확실하거나 3초 안에 같은 후보가
+ // 다시 나오면 받아 준다. 예전에는 평균 0.78 하나로 판정해서 진짜 호출이 전부 버려졌다.
+ static final double WAKE_CONFIDENCE=0.55;
+ static final double WAKE_WORD_CONFIDENCE=0.70;
+ static final long WAKE_REPEAT_MS=3000;
+ // 블루투스 경로가 끊겨도 서비스가 내려가지 않도록 재시도 여유를 둔다.
+ static final int MAX_LOSSES=6;
  boolean routed(AudioManager a,int id,AudioRecord rec){
   var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
   boolean valid=preferredMicId<0?in!=null:AudioProbe.matches(chosenInput,in);
@@ -220,6 +227,7 @@ public class Listen extends Service {
     int id=intent.getIntExtra("device",-1);String name=intent.getStringExtra("alias");String localName=intent.getStringExtra("localAlias");if(localName==null||localName.isEmpty())localName="비서";failure="안경 통화 장치 선택 실패";
     if(stopped)return;audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
     int alternate=intent.getIntExtra("backup",-1),losses=0;long lastLoss=0;
+    long lastWakeTry=0;String lastWakeRaw="";
     while(!stopped){try{
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElseThrow(Lost::new);
@@ -269,19 +277,38 @@ public class Listen extends Service {
       String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact,localName);
       // 제한 문법 인식기는 주변 대화를 가장 가까운 호출어로 오인할 수 있다.
       // 자동 대기에서는 호출어 후보의 단어 신뢰도를 확인해 낮은 신뢰도의 가짜 호출을 버린다.
-      double wakeConfidence=1.0;
+      // 평균만 보면 "마마" 같은 짧은 진짜 호출어가 버려지므로 단어별 최대값과 반복도 함께 본다.
+      double wakeConfidence=1.0,maxWakeConfidence=1.0;String wordLog="";
       org.json.JSONArray words=decoded.optJSONArray("result");
       if(words!=null&&words.length()>0){
-       double sum=0;int count=0;
+       double sum=0;int count=0;maxWakeConfidence=0;
+       StringBuilder wl=new StringBuilder();
        for(int wi=0;wi<words.length();wi++){
         JSONObject word=words.optJSONObject(wi);
-        if(word!=null){sum+=word.optDouble("conf",0);count++;}
+        if(word==null)continue;
+        double c=word.optDouble("conf",0);
+        sum+=c;count++;
+        if(c>maxWakeConfidence)maxWakeConfidence=c;
+        if(wl.length()>0)wl.append(' ');
+        wl.append(word.optString("word","").trim()).append('(').append(String.format(Locale.US,"%.2f",c)).append(')');
        }
        if(count>0)wakeConfidence=sum/count;
+       wordLog=wl.toString();
       }
-      if(automatic&&(called||localCalled)&&wakeConfidence<0.78){
-       logEvent("호출어 후보 무시 · 신뢰도 "+String.format(Locale.US,"%.2f",wakeConfidence)+" · "+raw);
-       continue;
+      if(automatic&&(called||localCalled)){
+       boolean confident=wakeConfidence>=WAKE_CONFIDENCE||maxWakeConfidence>=WAKE_WORD_CONFIDENCE;
+       long wakeNow=SystemClock.elapsedRealtime();
+       boolean repeat=(wakeNow-lastWakeTry<WAKE_REPEAT_MS)&&raw.equals(lastWakeRaw);
+       if(!confident&&!repeat){
+        logEvent("호출어 후보 무시 · 평균 "+String.format(Locale.US,"%.2f",wakeConfidence)
+         +" · 최대 "+String.format(Locale.US,"%.2f",maxWakeConfidence)+" · "+raw
+         +(wordLog.isEmpty()?"":" · 단어 "+wordLog));
+        lastWakeTry=wakeNow;lastWakeRaw=raw;
+        continue;
+       }
+       if(!confident)logEvent("호출어 반복 인정 · 평균 "+String.format(Locale.US,"%.2f",wakeConfidence)
+        +" · 최대 "+String.format(Locale.US,"%.2f",maxWakeConfidence)+" · "+raw
+        +(wordLog.isEmpty()?"":" · 단어 "+wordLog));
       }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       if(automatic&&!called&&!localCalled&&!StopWord.match(raw))continue;
@@ -359,8 +386,8 @@ public class Listen extends Service {
     }catch(Lost lost){
      long now=SystemClock.elapsedRealtime();if(now-lastLoss>20000)losses=0;lastLoss=now;
      failure="장치 전환 실패 · 새로고침 후 다시 시작하세요";
-     logEvent("오디오 연결 끊김 · 복구 시도("+ (losses+1) +"/3)");
-     if(stopped||++losses>3){Cue.error();throw lost;}
+     logEvent("오디오 연결 끊김 · 복구 시도("+ (losses+1) +"/"+MAX_LOSSES+")");
+     if(stopped||++losses>MAX_LOSSES){Cue.error();throw lost;}
      Cue.reconnect();
      if(rec!=null){rec.release();rec=null;}voice.stop();decoder.reset();
      if(alternate>=0){
