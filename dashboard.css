@@ -185,5 +185,16 @@ body.android{display:block;background:#171824}
 
 /* Allow vertical scrolling while the mobile dashboard handles horizontal swipes. */
 .phone-swipe main,.phone-swipe #talk-screen{touch-action:pan-y pinch-zoom}
+
+/* 탭을 넘길 때 화면이 옆에서 부드럽게 들어온다(스와이프 방향을 따른다). */
+@keyframes pageIn{from{opacity:.35;transform:translateX(var(--slide,22px))}to{opacity:1;transform:none}}
+.page-slide{animation:pageIn .24s cubic-bezier(.22,.61,.36,1);will-change:transform,opacity}
+#home-cam-row{display:flex;align-items:center;gap:10px;grid-column:1/-1;margin:0 0 10px;font-size:13px;color:#cfd3e6}
+#home-cam-row span{flex:none;font-weight:700}
+#home-cam-row select{flex:1;min-width:0;padding:10px 36px 10px 12px;font-size:13px;background-position:right 11px center}
+#home-rec-note:not(:empty){padding:10px 12px;border-radius:12px;background:#292b39;line-height:1.5;grid-column:1/-1}
+#home-live video{display:block;width:100%;border-radius:14px;margin:10px 0;background:#000;max-height:52vh;object-fit:contain}
+#home-live:empty{display:none}
+@media (prefers-reduced-motion:reduce){.page-slide{animation:none}}
 #connected-batt .phone-device summary{cursor:pointer;color:#ffcb67;font-weight:700}
 #connected-batt .phone-device button{margin-top:8px;padding:8px 12px}

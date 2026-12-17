@@ -79,7 +79,13 @@ function home(){
 <div class="grid">
 <button style="--c:#79e0c1" data-page="2" data-type="1">${icon(6)}글로 물어보기<small>대화 화면에서 입력</small></button>
 <button style="--c:#afaaff" ${Phone?'data-native="photo"':''} data-page="${cam?2:3}">${icon(5)}사진 보고 답하기<small>${Phone?'촬영 또는 사진 선택':cam?'켜짐 · Live 대화에서 “이게 뭐야?”':'꺼짐 · 설정에서 카메라 사용 켜기'}</small></button>
-</div>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
+<button style="--c:#ff9c8a" data-cam="rec" data-cam-rec="1">${icon(7)}영상 녹화<small class="rec-label">● 녹화 시작</small></button>
+<button style="--c:#9ad0ff" data-cam-live="1">${icon(2)}실시간 스트리밍<small class="live-label">● 스트리밍 시작</small></button>
+</div>
+<label id="home-cam-row"><span>카메라</span><select id="home-cam"><option value="">카메라 찾는 중…</option></select></label>
+<div id="home-live"></div>
+<small id="home-rec-note" role="status" style="grid-column:1/-1"></small>
+<button class="wide" data-page="3" style="background:#202b36">${icon(2)}　안경 연결 · 파일 받기<small>안경 검색 · Wi-Fi · 저장</small></button>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
 </div>${Phone?deviceCard+'<details class="home-more"><summary>더 많은 기능</summary>'+Toolbox.home(true)+'</details>':Toolbox.home()}`}
 let bleAddress='',linkMessage='',checking=false,linking=false;
 const escapeText=value=>String(value??'').replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';');
@@ -520,16 +526,48 @@ function render(){
  '<h2>기기 사용 상태</h2><small>이 화면을 연 뒤부터 잰 값입니다. 배터리는 4분마다 읽습니다.</small><article id="usage-body" style="margin-top:10px"></article><button data-reset="usage" style="padding:9px 14px;margin-bottom:18px">측정 다시 시작</button><h2>최근 상태 기록</h2><small>음성 상태가 바뀐 순서입니다. 최근 것이 위에 있고, 초기화를 누르거나 새로고침하면 지워집니다.</small><button data-reset="log" style="margin-top:10px;padding:9px 14px">기록 초기화</button><article style="margin-top:10px"><small id="wake-log-body" style="display:block;white-space:pre-wrap;line-height:1.7"></small></article>'];
  if(!Phone&&page===3)screens[3]+='<article id="pc-update"><h2>휴대폰 업데이트</h2><small>USB 또는 무선 디버깅으로 연결한 휴대폰 한 대에서 업데이트 요청을 받습니다. 기존 앱과 같은 서명을 사용합니다.</small><p role="status">연결 상태 확인 중…</p><button type="button" disabled>업데이트 대기 시작</button></article>';
  talk.hidden=page!==2;$('main').hidden=page===2;$('main').innerHTML=screens[page];if(page===2){window.LiveTalk?.paint?.();$('#answer').scrollTop=1e9}
+ if(page===0){window.Cam?.paint?.();window.Cam?.attachLive?.();const hn=$('#home-rec-note');if(hn&&window.Cam?.lastNote?.())hn.textContent=window.Cam.lastNote();homeCamList(true)}
+ // 탭 전환을 부드럽게 보여 준다(방향은 탭 클릭·스와이프에서 정한다).
+ const slideTarget=page===2?$('#talk-screen'):$('main');
+ if(slideDir&&slideTarget){slideTarget.style.setProperty('--slide',(slideDir>0?26:-26)+'px');slideTarget.classList.remove('page-slide');void slideTarget.offsetWidth;slideTarget.classList.add('page-slide')}
+ slideDir=0;
  if(page===1||page===0)paintBatt();
  if(page===4)paintUsage();
  if(Phone){$('main').scrollTop=0;Phone.mount();return}
  if(page===3)mountUpdater();
  $('main').scrollTop=0;mountAudioTest();window.mountWake?.();window.mountAI?.();if(page===1){pollAudio();pollBatt();loadMedia(false)}if(page===0){paintBatt();pollBatt()}
 }
+// 홈 화면 카메라 목록: 지금 붙어 있는 카메라를 자동으로 보여 주고, 고르면 그 카메라로 바로 스트리밍·녹화한다.
+async function homeCamList(ask){
+ const box=$('#home-cam');if(!box||!window.Cam?.cameras)return;
+ const say=t=>{const hn=$('#home-rec-note');if(hn)hn.textContent=t};
+ try{
+  const cams=await Cam.cameras(ask);
+  const cur=Cam.current?.()||{};
+  if(!box.isConnected)return;
+  box.replaceChildren(new Option(cams.length?'기본 카메라':'카메라 없음',''));
+  for(const c of cams)box.add(new Option(c.label,c.id));
+  if(cur.id&&!cams.some(c=>c.id===cur.id))box.add(new Option((cur.label||'선택한 카메라')+' · 연결 안 됨',cur.id));
+  box.value=cur.id||'';
+  if(!cams.length)say('카메라를 찾지 못했습니다.'+(window.MyAI?' 카메라 권한을 확인하세요.':''));
+ }catch(e){say('카메라 목록 실패 · '+e.message)}
+}
+document.addEventListener('change',e=>{
+ const box=e.target.closest?.('#home-cam');if(!box)return;
+ const id=box.value,label=id?box.selectedOptions[0]?.textContent||'':'';
+ window.Cam?.pick?.(id,label);
+ const say=t=>{const hn=$('#home-rec-note');if(hn)hn.textContent=t};
+ if(window.Cam?.isPreviewing?.()){window.Cam.stopPreview();window.Cam.startPreview().then(r=>say('스트리밍 중 · '+(r?.label||label))).catch(err=>say('카메라 전환 실패 · '+err.message))}
+ else say(id?'카메라 선택 · '+label:'기본 카메라 사용');
+});
+navigator.mediaDevices?.addEventListener?.('devicechange',()=>{if($('#home-cam'))homeCamList(true)});
+let slideDir=0;
 picker.onchange=()=>{window.cancelAIRequest?.();window.chooseAIEngine?.();try{localStorage.setItem('glasses.ai',picker.value)}catch{}render()};
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b||b.closest("form,#earbuds,#auth,#wake-controls,#ai-overview,#pc-update"))return;
  const {page:p,mode,tool,device:d,scan,pick}=b.dataset; window.speechSynthesis?.cancel();
+ if(b.dataset.cam==='rec'){window.Cam?.toggle?.();return}
+ if(b.dataset.camLive){window.Cam?.togglePreview?.();return}
  if(Phone&&b.dataset.native){Phone.action(b.dataset.native);return}
  if(b.dataset.group!==undefined){Toolbox.open(+b.dataset.group);return}
  if(b.dataset.profile){Toolbox.saveDevice();return}
@@ -542,7 +580,7 @@ document.onclick=e=>{
  if(tool==='1'){logs=[current,...logs.filter(i=>i!==current)];msg('기록에 저장했어요.');}
  else if(tool==='2')msg('재생을 멈췄어요.');
  else if(window.speechSynthesis){const a=new SpeechSynthesisUtterance($('#answer p').textContent);a.lang='ko-KR';a.onerror=()=>{if($('#msg'))msg('음성을 재생할 수 없어요.')};speechSynthesis.speak(a)}else msg('음성 재생을 지원하지 않는 브라우저입니다.');return;}
- if(p!==undefined){page=+p;if(page===1)checkLink()}
+ if(p!==undefined){const from=tabOrder.indexOf(page),to=tabOrder.indexOf(+p);if(from>=0&&to>=0&&from!==to)slideDir=to>from?1:-1;page=+p;if(page===1)checkLink()}
  if(d!==undefined)device=+d;
  if(b.id==='clear')logs=[];
  if(+mode===0&&page===0){$('main form input')?.focus();$('#msg').textContent='호출 이름 뒤에 질문을 입력하세요.';return;}
@@ -580,6 +618,7 @@ if(Phone){
   const dx=t.clientX-start.x,dy=t.clientY-start.y;
   if(Math.abs(dx)<44||Math.abs(dx)<Math.abs(dy)*1.3)return;
   if(e.cancelable)e.preventDefault();
+  slideDir=dx<0?1:-1;
   const next=tabOrder[tabOrder.indexOf(page)+(dx<0?1:-1)];
   if(next!==undefined)$(`nav [data-page="${next}"]`)?.click();
  },{passive:false});

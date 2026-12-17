@@ -25,7 +25,7 @@ async function capture(force=false){
  if(!cameraReady(force))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
  if(isRecording()&&recStream){
-  const pv=q('#cam-preview');
+  const pv=q('#cam-preview')||q('#cam-live');
   await new Promise(done=>setTimeout(done,300));
   return shoot(pv,pv?.videoWidth||0,pv?.videoHeight||0,recStream.getVideoTracks()[0]?.label);
  }
@@ -56,25 +56,58 @@ async function shoot(frame,w,h,labelText){
  note('촬영 '+new Date().toLocaleTimeString('ko-KR')+' · '+canvas.width+'×'+canvas.height+' · '+(labelText||'카메라'));
  return {mimeType:'image/jpeg',data:last.slice(last.indexOf(',')+1)};
 }
+// 지금 이 기기에 붙어 있는 카메라 목록. ask=true 면 권한을 한 번 물어 이름까지 받아 온다.
+let permProbed=false;
+async function cameras(ask){
+ if(!navigator.mediaDevices?.enumerateDevices)return [];
+ if(!cameraReady(ask))return [];
+ // 안드로이드 WebView는 권한을 받기 전에는 deviceId·이름이 비어 있다. 한 번 열어 주면 채워진다.
+ if(ask&&!permProbed){
+  try{const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop());permProbed=true}
+  catch(e){if(e.name==='NotAllowedError')throw Error('카메라 권한을 허용하세요')}
+ }
+ return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId).map((d,i)=>({id:d.deviceId,label:d.label||('카메라 '+(i+1))}));
+}
 async function list(ask){
  const box=q('#cam-input');if(!box)return;
  try{
   if(!cameraReady(ask))return;
-  if(ask){const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop())}
-  const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId);
+  const cams=await cameras(ask);
   if(!box.isConnected)return;
   box.replaceChildren(new Option('기본 카메라',''));
-  for(const d of cams)box.add(new Option(d.label||'카메라 '+box.length,d.deviceId));
-  if(id&&!cams.some(d=>d.deviceId===id))box.add(new Option((label||'선택한 카메라')+' · 연결 안 됨',id));
+  for(const d of cams)box.add(new Option(d.label,d.id));
+  if(id&&!cams.some(d=>d.id===id))box.add(new Option((label||'선택한 카메라')+' · 연결 안 됨',id));
   box.value=id;
   if(ask)note(cams.length?'카메라 '+cams.length+'개 · 쓸 카메라를 고르세요.':'카메라를 찾지 못했습니다.'+(window.MyAI?' (권한 승인 확인)':''));
  }catch(e){if(ask)note(e.name==='NotAllowedError'?'이 앱의 카메라 권한과 휴대폰 카메라 접근 설정을 확인하세요.':'카메라 실패 · '+e.name);console.error('camera',e.name)}
 }
 // ── 영상 녹화(MediaRecorder). 카메라 고르기(id)와 같은 카메라를 쓰고, 촬영(capture)과 달리 스트림을 유지한다.
 let rec=null,recStream=null,recChunks=[],recStart=0,recTick=null;
-function recNote(t){const el=q('#rec-note');if(el)el.textContent=t}
+let recLast='';
+function recNote(t){recLast=t||'';for(const sel of ['#rec-note','#home-rec-note']){const el=q(sel);if(el)el.textContent=recLast}}
+// 홈 화면과 설정 화면의 녹화 버튼 글자를 한곳에서 맞춘다.
+function paintRec(){for(const b of document.querySelectorAll('[data-cam-rec]')){const l=b.querySelector('.rec-label')||b;l.textContent=isRecording()?'⏹ 녹화 중지':'● 녹화 시작'}}
 function isRecording(){return !!rec&&rec.state==='recording'}
 function recTime(){return isRecording()?Date.now()-recStart:0}
+async function toggleRecord(){
+ if(isRecording()){
+  clearInterval(recTick);recTick=null;
+  const r=await stopRecord();paintRec();
+  if(!r){recNote('녹화 결과를 받지 못했습니다');return}
+  recNote('녹화 저장 중…');
+  saveRecording(r).then(where=>{
+   const s=Math.round(r.durationMs/1000);
+   recNote((where?'녹화 저장 · ':'녹화 저장 위치를 확인하지 못했습니다 · ')+Math.floor(s/60)+'분 '+(s%60)+'초 · '+where);
+  }).catch(e=>recNote('녹화 저장 실패 · '+e.message));
+  return;
+ }
+ try{
+  recNote('녹화 준비 중…');
+  await startRecord();
+  paintRec();
+  recTick=setInterval(()=>{const s=Math.floor(recTime()/1000);recNote('녹화 중 '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'))},500);
+ }catch(e){recNote('녹화 실패 · '+e.message)}
+}
 function pickMime(){
  if(!window.MediaRecorder)return '';
  // 휴대폰 갤러리에서 바로 재생되도록 앱(WebView)에서는 mp4를 먼저 찾는다.
@@ -83,14 +116,51 @@ function pickMime(){
  for(const m of list)if(MediaRecorder.isTypeSupported(m))return m;
  return '';
 }
-function previewVideo(){
- let v=q('#cam-preview');
+function liveVideo(){
+ let v=q('#cam-live')||q('#cam-preview');
  if(!v){
-  v=document.createElement('video');v.id='cam-preview';v.muted=true;v.playsInline=true;v.autoplay=true;
+  v=document.createElement('video');v.id='cam-live';v.muted=true;v.playsInline=true;v.autoplay=true;
   v.style.cssText='display:none;width:100%;border-radius:14px;margin:8px 0;background:#000';
-  (q('#rec-note')||q('#cam-note'))?.before(v);
+  const home=q('#home-live');
+  if(home)home.appendChild(v);else (q('#rec-note')||q('#cam-note'))?.before(v);
  }
  return v;
+}
+// 휴대폰 카메라를 바로 열어 스트리밍(미리보기)한다. 안경이 없어도 폰 카메라로 동작한다.
+let pvStream=null,pvAudio=null;
+function isPreviewing(){return !!pvStream}
+function paintLive(){for(const b of document.querySelectorAll('[data-cam-live]')){const l=b.querySelector('.live-label')||b;l.textContent=isPreviewing()?'⏹ 스트리밍 중지':'● 스트리밍 시작'}}
+function attachLive(){
+ if(!pvStream)return;
+ const v=liveVideo();
+ if(v.srcObject!==pvStream){v.srcObject=pvStream;v.play?.().catch(()=>{})}
+ v.style.display='block';
+}
+async function startPreview(){
+ if(pvStream)return {label:pvStream.getVideoTracks()[0]?.label||'카메라'};
+ if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
+ if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
+ const video={width:{ideal:1280},height:{ideal:720}};
+ if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
+ try{pvStream=await navigator.mediaDevices.getUserMedia({video})}
+ catch(e){throw Error(e.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다')}
+ attachLive();paintLive();
+ const lb=pvStream.getVideoTracks()[0]?.label||'카메라';
+ if(!isRecording())recNote('스트리밍 중 · '+lb);
+ return {label:lb};
+}
+function stopPreview(){
+ if(pvStream){pvStream.getTracks().forEach(t=>t.stop());pvStream=null}
+ const v=q('#cam-live');if(v){v.srcObject=null;v.style.display='none'}
+ paintLive();
+ if(!isRecording())recNote('스트리밍 중지');
+}
+async function togglePreview(){
+ try{
+  if(isPreviewing()){stopPreview();return}
+  recNote('카메라 연결 중…');
+  await startPreview();
+ }catch(e){recNote('스트리밍 실패 · '+e.message)}
 }
 async function startRecord(){
  if(rec)throw Error('이미 녹화 중입니다');
@@ -98,13 +168,20 @@ async function startRecord(){
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
  const video={width:{ideal:1280},height:{ideal:720}};
  if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
- try{recStream=await navigator.mediaDevices.getUserMedia({video,audio:true})}
- catch(e){
-  if(e.name==='NotAllowedError')throw Error('카메라·마이크 권한을 허용하세요');
-  recStream=await navigator.mediaDevices.getUserMedia({video,audio:false});
-  recNote('마이크를 쓰지 못해 영상만 녹화합니다');
+ if(pvStream){
+  // 스트리밍 중이면 그 카메라를 그대로 쓴다. 휴대폰은 카메라를 두 번 열 수 없다.
+  recStream=new MediaStream(pvStream.getVideoTracks());
+  try{pvAudio=await navigator.mediaDevices.getUserMedia({audio:true});pvAudio.getAudioTracks().forEach(t=>recStream.addTrack(t))}
+  catch(e){recNote('마이크를 쓰지 못해 영상만 녹화합니다')}
+ }else{
+  try{recStream=await navigator.mediaDevices.getUserMedia({video,audio:true})}
+  catch(e){
+   if(e.name==='NotAllowedError')throw Error('카메라·마이크 권한을 허용하세요');
+   recStream=await navigator.mediaDevices.getUserMedia({video,audio:false});
+   recNote('마이크를 쓰지 못해 영상만 녹화합니다');
+  }
  }
- const pv=previewVideo();pv.srcObject=recStream;pv.style.display='block';pv.play?.().catch(()=>{});
+ const pv=liveVideo();pv.srcObject=recStream;pv.style.display='block';pv.play?.().catch(()=>{});
  const mimeType=pickMime();
  rec=mimeType?new MediaRecorder(recStream,{mimeType}):new MediaRecorder(recStream);
  recChunks=[];
@@ -122,8 +199,9 @@ function stopRecord(){
    const ext=type.includes('mp4')?'mp4':'webm';
    const name='mama-rec-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.'+ext;
    const ms=Date.now()-recStart;
-   recStream?.getTracks().forEach(t=>t.stop());
-   const pv=q('#cam-preview');if(pv){pv.srcObject=null;pv.style.display='none'}
+   pvAudio?.getTracks().forEach(t=>t.stop());pvAudio=null;
+   if(pvStream){const lv=liveVideo();lv.srcObject=pvStream;lv.play?.().catch(()=>{})}
+   else{recStream?.getTracks().forEach(t=>t.stop());const pv=liveVideo();if(pv){pv.srcObject=null;pv.style.display='none'}}
    rec=null;recStream=null;recChunks=[];
    resolve({blob,name,durationMs:ms});
   };
@@ -159,7 +237,7 @@ async function saveRecording(result){
 }
 function mount(host){
  if(!host||q('#cam-row'))return;
- host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>카메라<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">카메라 목록</button><button type="button" id="cam-test">시험 촬영</button><label>영상 녹화 · 위에서 고른 카메라로 소리와 함께 저장</label><button type="button" id="cam-rec">● 녹화 시작</button><small id="cam-note"></small><small id="rec-note"></small>');
+ host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>카메라<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">카메라 목록</button><button type="button" id="cam-test">시험 촬영</button><label>영상 녹화 · 위에서 고른 카메라로 소리와 함께 저장</label><button type="button" id="cam-rec" data-cam-rec="1">● 녹화 시작</button><small id="cam-note"></small><small id="rec-note"></small>');
  const toggle=q('#cam-on'),box=q('#cam-input');
  toggle.checked=on;
  toggle.onchange=async()=>{
@@ -170,26 +248,8 @@ function mount(host){
  box.onchange=()=>{id=box.value;label=id?box.selectedOptions[0]?.textContent||'':'';save()};
  q('#cam-list').onclick=()=>list(true);
  q('#cam-test').onclick=async()=>{note('촬영 중…');try{await capture(true)}catch(e){note(e.message)}};
- q('#cam-rec').onclick=async()=>{
-  const btn=q('#cam-rec');
-  if(isRecording()){
-   clearInterval(recTick);recTick=null;btn.textContent='● 녹화 시작';
-   const r=await stopRecord();
-   if(!r){recNote('녹화 결과를 받지 못했습니다');return}
-   saveRecording(r).then(where=>{
-    const s=Math.round(r.durationMs/1000);
-    recNote((where?'녹화 저장 · ':'녹화 저장 위치를 확인하지 못했습니다 · ')+Math.floor(s/60)+'분 '+(s%60)+'초 · '+where);
-   }).catch(e=>recNote('녹화 저장 실패 · '+e.message));
-   return;
-  }
-  try{
-   recNote('녹화 준비 중…');
-   await startRecord();
-   btn.textContent='⏹ 녹화 중지';
-   recTick=setInterval(()=>{const s=Math.floor(recTime()/1000);recNote('녹화 중 '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'))},500);
-  }catch(e){recNote('녹화 실패 · '+e.message)}
- };
+ q('#cam-rec').onclick=toggleRecord;
  list(false);
 }
-window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,current:()=>({id,label}),pick(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}};
+window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}};
 })();
