@@ -79,6 +79,7 @@ function home(){
 <div class="grid">
 <button style="--c:#79e0c1" data-page="2" data-type="1">${icon(6)}글로 물어보기<small>대화 화면에서 입력</small></button>
 <button style="--c:#afaaff" ${Phone?'data-native="photo"':''} data-page="${cam?2:3}">${icon(5)}사진 보고 답하기<small>${Phone?'촬영 또는 사진 선택':cam?'켜짐 · Live 대화에서 “이게 뭐야?”':'꺼짐 · 설정에서 카메라 사용 켜기'}</small></button>
+<button type="button" style="--c:#65e2dc;grid-column:1/-1" data-group="3">${icon(6)}번역<small>사진 번역 · 문장 번역</small></button>
 <button style="--c:#ff9c8a" data-cam="rec" data-cam-rec="1">${icon(7)}영상 녹화<small class="rec-label">● 녹화 시작</small></button>
 <button style="--c:#9ad0ff" data-cam-live="1">${icon(2)}실시간 스트리밍<small class="live-label">● 스트리밍 시작</small></button>
 </div>
