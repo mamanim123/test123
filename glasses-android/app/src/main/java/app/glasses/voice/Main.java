@@ -441,10 +441,17 @@ public class Main extends Activity {
             }
             return glasses;
         }
+        /** 안경 후보를 10초 검색한다. 결과는 window.MamaGlasses.devices(JSON) 로 돌려준다. */
+        @JavascriptInterface public void glassesScan(){
+            if(checkSelfPermission(BLUETOOTH_SCAN)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
+            link().scan(()->js("window.MamaGlasses&&window.MamaGlasses.devices("+JSONObject.quote(glasses==null?"[]":glasses.devices())+")"));
+        }
         @JavascriptInterface public void glassesConnect(String address,String serviceUuid){
             if(checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
             link().connect(address,serviceUuid);
         }
+        /** 안경이 연 Wi-Fi 에 붙는다(핫스팟이면 비밀번호도 넘긴다). */
+        @JavascriptInterface public void glassesWifi(String ssid,String password){link().joinWifi(ssid,password);}
         @JavascriptInterface public void glassesTransfer(){link().transferMode();}
         @JavascriptInterface public void glassesList(){link().listMedia();}
         @JavascriptInterface public void glassesDownload(String name){link().download(name);}
@@ -869,7 +876,7 @@ public class Main extends Activity {
     @Override protected void onDestroy(){
         updates.removeCallbacksAndMessages(null);
         if(liveTest!=null)liveTest.stop();
-        batteries.close();probe.close();new Thread(()->{photoClient.cancel();textClient.cancel();testClient.cancel();}).start();
+        batteries.close();probe.close();if(glasses!=null)glasses.close();new Thread(()->{photoClient.cancel();textClient.cancel();testClient.cancel();}).start();
         web.removeJavascriptInterface("MyAI");web.destroy();web=null;key="";
         super.onDestroy();
     }

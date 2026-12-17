@@ -100,6 +100,7 @@ const Phone = window.MyAI ? (() => {
    send(on?'auto':'stop',{camera:!!window.Cam?.enabled()});
   };
   Cam.mount($('#wake-controls .more-body'));
+  window.MamaGlasses?.mount($('#wake-controls .more-body'));
   route();
  }
  function audioRoles(){

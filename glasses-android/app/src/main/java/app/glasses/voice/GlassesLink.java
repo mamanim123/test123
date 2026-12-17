@@ -1,8 +1,14 @@
 package app.glasses.voice;
 
 import android.bluetooth.*;
+import android.bluetooth.le.*;
 import android.content.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
+import android.net.wifi.WifiNetworkSpecifier;
 import android.os.*;
 import android.provider.MediaStore;
 import java.io.*;
@@ -35,11 +41,111 @@ final class GlassesLink {
     private String address = "";
     private volatile String ip = "";
 
+    private BluetoothLeScanner scanner;
+    private Runnable scanEnd;
+    private final Map<String, ScanResult> found = new LinkedHashMap<>();
+    private final Map<String, String> names = new LinkedHashMap<>();
+    private ConnectivityManager.NetworkCallback netCallback;
+    private Network glassesNet;
+
     GlassesLink(Context context) { this.context = context; }
 
     void setListener(Listener listener) { this.listener = listener; }
 
     private void say(String text) { if (listener != null) listener.status(text); }
+
+    /** 안경 후보를 10초 동안 찾는다. 기기 이름과 광고 서비스 UUID 만 읽는다(읽기 전용). */
+    void scan(Runnable done) {
+        stopScan();
+        found.clear();
+        names.clear();
+        BluetoothAdapter adapter = context.getSystemService(BluetoothManager.class).getAdapter();
+        scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
+        if (scanner == null) { say("블루투스를 켜 주세요"); if (done != null) done.run(); return; }
+        say("안경 검색 중 · 10초");
+        try { scanner.startScan(scanCallback); }
+        catch (Exception e) { say("검색 실패 · " + e.getMessage()); if (done != null) done.run(); return; }
+        scanEnd = () -> { stopScan(); if (done != null) done.run(); };
+        main.postDelayed(scanEnd, 10000);
+    }
+
+    void stopScan() {
+        if (scanEnd != null) { main.removeCallbacks(scanEnd); scanEnd = null; }
+        if (scanner != null) {
+            try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) {}
+            scanner = null;
+        }
+    }
+
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override public void onScanResult(int type, ScanResult r) {
+            ScanRecord ad = r.getScanRecord();
+            if (ad == null) return;
+            String addr = r.getDevice().getAddress();
+            found.put(addr, r);
+            names.put(addr, Objects.toString(ad.getDeviceName(), ""));
+        }
+        @Override public void onScanFailed(int code) { main.post(() -> say("검색 실패 " + code)); }
+    };
+
+    /** 찾은 기기를 JSON 배열로 돌려준다. 광고 서비스 UUID 가 protocols.json 과 맞으면 service 를 채운다. */
+    String devices() {
+        JSONArray out = new JSONArray();
+        for (ScanResult r : found.values()) {
+            try {
+                ScanRecord ad = r.getScanRecord();
+                JSONArray services = new JSONArray();
+                String match = "";
+                if (ad != null && ad.getServiceUuids() != null)
+                    for (ParcelUuid u : ad.getServiceUuids()) {
+                        String id = u.getUuid().toString();
+                        services.put(id);
+                        if (match.isEmpty() && findProtocol(id) != null) match = id;
+                    }
+                String addr = r.getDevice().getAddress();
+                out.put(new JSONObject().put("address", addr)
+                        .put("name", names.getOrDefault(addr, ""))
+                        .put("rssi", r.getRssi()).put("service", match).put("services", services));
+            } catch (Exception ignored) {}
+        }
+        return out.toString();
+    }
+
+    /** 안경이 연 Wi-Fi(핫스팟 또는 Wi-Fi Direct)에 붙는다. 붙은 네트워크로만 HTTP 를 보낸다. */
+    void joinWifi(String ssid, String password) {
+        leaveWifi();
+        if (ssid == null || ssid.isEmpty()) { say("안경 Wi-Fi 이름을 입력하세요"); return; }
+        try {
+            WifiNetworkSpecifier.Builder b = new WifiNetworkSpecifier.Builder().setSsid(ssid);
+            if (password != null && !password.isEmpty()) b.setWpa2Passphrase(password);
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .setNetworkSpecifier(b.build()).build();
+            ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { glassesNet = n; main.post(() -> say("안경 Wi-Fi 연결됨 · " + ssid)); }
+                @Override public void onUnavailable() { main.post(() -> say("안경 Wi-Fi 연결 실패 · " + ssid)); }
+                @Override public void onLost(Network n) { glassesNet = null; main.post(() -> say("안경 Wi-Fi 끊김")); }
+            };
+            say("안경 Wi-Fi 연결 중 · " + ssid);
+            cm.requestNetwork(request, netCallback, 30000);
+        } catch (Exception e) { say("Wi-Fi 연결 실패 · " + e.getMessage()); }
+    }
+
+    void leaveWifi() {
+        if (netCallback != null) {
+            try { context.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCallback); }
+            catch (RuntimeException ignored) {}
+            netCallback = null;
+        }
+        glassesNet = null;
+    }
+
+    private HttpURLConnection open(String target) throws IOException {
+        URL url = new URL(target);
+        return glassesNet != null ? (HttpURLConnection) glassesNet.openConnection(url) : (HttpURLConnection) url.openConnection();
+    }
 
     /** 서비스 UUID 로 protocols.json 항목을 찾는다. UUID 를 코드에 적지 않기 위해서다. */
     private JSONObject findProtocol(String serviceUuid) throws JSONException, IOException {
@@ -61,13 +167,10 @@ final class GlassesLink {
     void connect(String deviceAddress, String serviceUuid) {
         close();
         if (deviceAddress == null || deviceAddress.isEmpty()) { say("안경 주소가 필요합니다"); return; }
-        if (serviceUuid == null || serviceUuid.isEmpty()) { say("안경 서비스 UUID 가 필요합니다"); return; }
         try {
-            protocol = findProtocol(serviceUuid);
-            if (protocol == null || protocol.optJSONObject("info") == null) {
-                say("프로토콜 정보가 없습니다 · " + serviceUuid);
-                return;
-            }
+            // 광고에 서비스 UUID 가 없으면 연결 후 발견한 서비스로 프로토콜을 찾는다.
+            protocol = serviceUuid == null || serviceUuid.isEmpty() ? null : findProtocol(serviceUuid);
+            if (protocol != null && protocol.optJSONObject("info") == null) protocol = null;
             BluetoothAdapter adapter = context.getSystemService(BluetoothManager.class).getAdapter();
             if (adapter == null) { say("블루투스를 켜 주세요"); return; }
             BluetoothDevice device = adapter.getRemoteDevice(deviceAddress);
@@ -103,6 +206,11 @@ final class GlassesLink {
 
     private void prepare(BluetoothGatt g) {
         try {
+            if (protocol == null) for (BluetoothGattService s : g.getServices()) {
+                JSONObject row = findProtocol(s.getUuid().toString());
+                if (row != null && row.optJSONObject("info") != null) { protocol = row; break; }
+            }
+            if (protocol == null) { say("프로토콜 정보가 없습니다 · 아직 등록되지 않은 기기입니다"); return; }
             JSONObject info = protocol.getJSONObject("info");
             BluetoothGattCharacteristic w = null, n = null;
             for (BluetoothGattService s : g.getServices()) {
@@ -198,7 +306,7 @@ final class GlassesLink {
     }
 
     private String http(String target) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
+        HttpURLConnection c = open(target);
         c.setConnectTimeout(HTTP_TIMEOUT_MS);
         c.setReadTimeout(HTTP_TIMEOUT_MS);
         try (InputStream in = c.getInputStream()) {
@@ -224,7 +332,7 @@ final class GlassesLink {
         ContentResolver resolver = context.getContentResolver();
         Uri item = resolver.insert(collection, values);
         if (item == null) throw new IOException("저장 위치를 만들지 못했습니다");
-        try (InputStream in = new URL(url.toString()).openStream();
+        try (InputStream in = open(url.toString()).getInputStream();
              OutputStream out = resolver.openOutputStream(item)) {
             if (out == null) throw new IOException("저장 통로를 열지 못했습니다");
             byte[] buf = new byte[8192];
@@ -246,6 +354,8 @@ final class GlassesLink {
 
     void close() {
         main.removeCallbacksAndMessages(null);
+        stopScan();
+        leaveWifi();
         if (gatt != null) {
             try { gatt.disconnect(); gatt.close(); } catch (RuntimeException ignored) {}
             gatt = null;

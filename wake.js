@@ -410,6 +410,7 @@ window.mountWake=()=>{
  const controls=$('#wake-controls');
  $('#home-state').textContent=status?.textContent||'';
  window.Cam?.mount(controls.querySelector('.more-body'));
+ window.MamaGlasses?.mount(controls.querySelector('.more-body'));
  
  $('#engine').querySelector('[value="gpt"]').disabled=picker.selectedIndex!==1;
  $('#live-row').hidden=picker.selectedIndex!==0;

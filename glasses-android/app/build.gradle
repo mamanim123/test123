@@ -57,6 +57,7 @@ def sharedDashboard = tasks.register('sharedDashboard', Sync) {
  from('../..') {
   include 'dashboard.html', 'dashboard.css', 'dashboard.js', 'android-ui.js', 'toolbox.js',
           'glasses-core.js', 'glasses-scan.js', 'live.js', 'live-talk.js', 'camera.js',
+          'glasses-link.js',
           'mock-glasses.js', 'wake.js', 'ai.js', 'vendor/*/vectors.js'
  }
  into(layout.buildDirectory.dir('generated/dashboardAssets/web'))
