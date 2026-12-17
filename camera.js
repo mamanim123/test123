@@ -24,6 +24,11 @@ async function capture(force=false){
  if(!on&&!force)throw Error('카메라 사용이 꺼져 있습니다');
  if(!cameraReady(force))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
+ if(isRecording()&&recStream){
+  const pv=q('#cam-preview');
+  await new Promise(done=>setTimeout(done,300));
+  return shoot(pv,pv?.videoWidth||0,pv?.videoHeight||0,recStream.getVideoTracks()[0]?.label);
+ }
  const video={width:{ideal:1280},height:{ideal:720}};
  if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
  let stream;
@@ -38,14 +43,18 @@ async function capture(force=false){
    frame=document.createElement('video');frame.muted=true;frame.srcObject=stream;
    await frame.play();w=frame.videoWidth;h=frame.videoHeight;
   }
-  if(!w||!h)throw Error('카메라 화면을 받지 못했습니다');
-  const scale=Math.min(1,1024/Math.max(w,h)),canvas=document.createElement('canvas');
-  canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
-  canvas.getContext('2d').drawImage(frame,0,0,canvas.width,canvas.height);
-  last=canvas.toDataURL('image/jpeg',0.8);window.Usage?.photo();show();{const im=q('#cam-shot');if(im)im.onload=()=>q('#answer')?.scrollIntoView({block:'nearest'})}
-  note('촬영 '+new Date().toLocaleTimeString('ko-KR')+' · '+canvas.width+'×'+canvas.height+' · '+(track.label||'카메라'));
-  return {mimeType:'image/jpeg',data:last.slice(last.indexOf(',')+1)};
+  return shoot(frame,w,h,track.label);
  }finally{stream.getTracks().forEach(t=>t.stop())}
+}
+// 녹화 중에는 카메라를 새로 열지 않고 녹화 중인 화면에서 한 장을 뜯어 쓴다(휴대폰은 카메라를 두 번 열 수 없다).
+async function shoot(frame,w,h,labelText){
+ if(!w||!h)throw Error('카메라 화면을 받지 못했습니다');
+ const scale=Math.min(1,1024/Math.max(w,h)),canvas=document.createElement('canvas');
+ canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+ canvas.getContext('2d').drawImage(frame,0,0,canvas.width,canvas.height);
+ last=canvas.toDataURL('image/jpeg',0.8);window.Usage?.photo();show();{const im=q('#cam-shot');if(im)im.onload=()=>q('#answer')?.scrollIntoView({block:'nearest'})}
+ note('촬영 '+new Date().toLocaleTimeString('ko-KR')+' · '+canvas.width+'×'+canvas.height+' · '+(labelText||'카메라'));
+ return {mimeType:'image/jpeg',data:last.slice(last.indexOf(',')+1)};
 }
 async function list(ask){
  const box=q('#cam-input');if(!box)return;
@@ -68,9 +77,20 @@ function isRecording(){return !!rec&&rec.state==='recording'}
 function recTime(){return isRecording()?Date.now()-recStart:0}
 function pickMime(){
  if(!window.MediaRecorder)return '';
- const list=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
+ // 휴대폰 갤러리에서 바로 재생되도록 앱(WebView)에서는 mp4를 먼저 찾는다.
+ const list=window.MyAI?['video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm']
+                       :['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
  for(const m of list)if(MediaRecorder.isTypeSupported(m))return m;
  return '';
+}
+function previewVideo(){
+ let v=q('#cam-preview');
+ if(!v){
+  v=document.createElement('video');v.id='cam-preview';v.muted=true;v.playsInline=true;v.autoplay=true;
+  v.style.cssText='display:none;width:100%;border-radius:14px;margin:8px 0;background:#000';
+  (q('#rec-note')||q('#cam-note'))?.before(v);
+ }
+ return v;
 }
 async function startRecord(){
  if(rec)throw Error('이미 녹화 중입니다');
@@ -78,7 +98,13 @@ async function startRecord(){
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
  const video={width:{ideal:1280},height:{ideal:720}};
  if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
- recStream=await navigator.mediaDevices.getUserMedia({video,audio:true});
+ try{recStream=await navigator.mediaDevices.getUserMedia({video,audio:true})}
+ catch(e){
+  if(e.name==='NotAllowedError')throw Error('카메라·마이크 권한을 허용하세요');
+  recStream=await navigator.mediaDevices.getUserMedia({video,audio:false});
+  recNote('마이크를 쓰지 못해 영상만 녹화합니다');
+ }
+ const pv=previewVideo();pv.srcObject=recStream;pv.style.display='block';pv.play?.().catch(()=>{});
  const mimeType=pickMime();
  rec=mimeType?new MediaRecorder(recStream,{mimeType}):new MediaRecorder(recStream);
  recChunks=[];
@@ -97,19 +123,39 @@ function stopRecord(){
    const name='mama-rec-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.'+ext;
    const ms=Date.now()-recStart;
    recStream?.getTracks().forEach(t=>t.stop());
+   const pv=q('#cam-preview');if(pv){pv.srcObject=null;pv.style.display='none'}
    rec=null;recStream=null;recChunks=[];
    resolve({blob,name,durationMs:ms});
   };
   rec.stop();
  });
 }
-function saveRecording(result){
- if(!result||!result.blob)return false;
+function blobBase64(blob){
+ return new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>{const s=String(fr.result||'');ok(s.slice(s.indexOf(',')+1))};fr.onerror=()=>no(Error('녹화 파일을 읽지 못했습니다'));fr.readAsDataURL(blob)});
+}
+async function saveRecording(result){
+ if(!result||!result.blob)return '';
+ if(window.MyAI?.saveVideoBegin){ // 휴대폰 앱(WebView)은 갤러리 Movies/MaMa-AI 로 저장한다.
+  const mime=result.blob.type||'video/mp4';
+  const open=String(window.MyAI.saveVideoBegin(result.name,mime)||'');
+  if(open)return open;
+  const buf=new Uint8Array(await result.blob.arrayBuffer()),CH=128*1024;
+  for(let i=0;i<buf.length;i+=CH){
+   const part=buf.subarray(i,i+CH);
+   let bin='';for(let j=0;j<part.length;j+=4096)bin+=String.fromCharCode.apply(null,part.subarray(j,j+4096));
+   window.MyAI.saveVideoChunk(btoa(bin));
+  }
+  return String(window.MyAI.saveVideoEnd()||'');
+ }
+ if(window.MyAI?.saveVideo){
+  const where=window.MyAI.saveVideo(result.name,result.blob.type||'video/mp4',await blobBase64(result.blob));
+  return String(where||'');
+ }
  const url=URL.createObjectURL(result.blob);
  const a=document.createElement('a');a.href=url;a.download=result.name;
  document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),5000);
- return true;
+ return result.name;
 }
 function mount(host){
  if(!host||q('#cam-row'))return;
@@ -130,9 +176,10 @@ function mount(host){
    clearInterval(recTick);recTick=null;btn.textContent='● 녹화 시작';
    const r=await stopRecord();
    if(!r){recNote('녹화 결과를 받지 못했습니다');return}
-   saveRecording(r);
-   const s=Math.round(r.durationMs/1000);
-   recNote('녹화 저장 · '+Math.floor(s/60)+'분 '+(s%60)+'초 · '+r.name);
+   saveRecording(r).then(where=>{
+    const s=Math.round(r.durationMs/1000);
+    recNote((where?'녹화 저장 · ':'녹화 저장 위치를 확인하지 못했습니다 · ')+Math.floor(s/60)+'분 '+(s%60)+'초 · '+where);
+   }).catch(e=>recNote('녹화 저장 실패 · '+e.message));
    return;
   }
   try{

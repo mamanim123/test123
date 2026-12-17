@@ -1,6 +1,106 @@
 # MaMa-AI
 
-## Android V4.15 · 현재 실기 설치 버전
+## Android V4.27 · 카메라 녹화와 스마트 안경 연결 준비 (최신)
+
+**현재 USB 실기 설치 확인:** `app.glasses.voice` V4.27 (`versionCode=67`)  
+**빌드 결과:** `BUILD SUCCESSFUL`, `apksigner verify` 통과, `adb install -r` 성공  
+**확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)
+
+이 절은 PC 중심 사용에서 **모바일(Android WebView) 단독 사용**으로 방향을 바꾸면서 진행한 작업 기록이다. PC 경로(`<a download>`)는 남아 있지만 기본 대상은 모바일이다.
+
+### 1. 카메라 녹화 기능 추가 (`camera.js`)
+
+휴대폰에서 보던 카메라 화면을 그대로 폰 갤러리에 영상으로 저장하는 기능을 추가했다. 새 기능을 따로 만들 필요 없이, 이미 보고 있는 스트림을 `MediaRecorder`로 녹화하는 방식이다.
+
+- **코덱 선택:** `MediaRecorder.isTypeSupported`로 후보를 순회한다. 앱(WebView)에서는 갤러리 재생 호환을 위해 `video/mp4`를 먼저 고르고, PC 브라우저는 `video/webm`을 유지한다. 지원 코덱이 없으면 오류 대신 안내 문구를 표시한다.
+- **녹화 중 촬영(`shoot()` 분리):** 휴대폰은 카메라를 두 번 열 수 없으므로, 녹화 중 `capture()`가 새 스트림을 열지 않고 **녹화 중인 스트림에서 한 장을 뜯어** 사진을 만든다. 녹화 중 사진 질문이 실패하던 문제를 막는다.
+- **뷰파인더:** 녹화 중 `#cam-preview` `<video>`로 보던 화면을 계속 표시하고 경과 시간(`00:12`)을 표시한다.
+- **마이크 실패 대비:** 오디오 권한·장치 문제가 있으면 영상만이라도 녹화한다.
+- **저장:** blob을 128KB씩 base64로 나눠 `saveVideoBegin → saveVideoChunk → saveVideoEnd`로 네이티브에 전달한다.
+- **결과 문구:** `녹화 저장 · 0분 3초 · Movies/MaMa-AI/mama-rec-....mp4`
+
+### 2. WebView 영상 저장 경로 (`Main.java` Bridge)
+
+Android WebView에서는 `<a download>`로 blob을 내려받는 방식이 동작하지 않는다. 그래서 Java 브리지에 저장 메서드를 추가했다.
+
+- `saveVideoBegin(name, mime)` / `saveVideoChunk(base64)` / `saveVideoEnd()` — MediaStore `Movies/MaMa-AI`에 `IS_PENDING=1 → 0`으로 저장하고 완료 시 `Listen.logEvent("영상 저장 완료 · ...")`를 남긴다.
+- 기존 단일 호출 `saveVideo()`는 하위 호환을 위해 남겨 두었다.
+- **실기에서 잡은 문제:** blob을 base64 한 덩어리로 넘겼더니 `저장 실패 · bad base-64`가 발생했다. 긴 문자열이 브리지를 넘어가며 깨진 것이어서 **청크 전송**으로 바꿔 해결했다.
+
+### 3. 스마트 안경(HeyCyan 계열) 연결 준비
+
+구매한 제품은 **스카이 핏 스마트 AI 글라스 A1(AG-A1)** 이며, 전용 앱이 **HeyCyan**이어서 프로젝트의 `devices/heycyan.json`(서비스 UUID `de5bf728-d711-4e47-af26-65e3012a5dc7`) 계열로 판단했다. 참고 앱(`reference/Alternative-HeyCyan-App-and-SDK-main`)의 문서에서 확인한 실제 동작은 **BLE 제어 + Wi-Fi(핫스팟/Wi-Fi Direct) HTTP 전송**의 2단계이며, 블루투스만 연결하면 Wi-Fi가 자동으로 열리는 방식이 아니다.
+
+| 단계 | 명령·경로 |
+|---|---|
+| 파일 전송 모드 | BLE `02 01 04` → notify `0x08`에 안경 IP |
+| 목록 조회 | `http://<안경IP>/files/media.config` |
+| 파일 내려받기 | `http://<안경IP>/files/<파일명>` |
+| 라이브 프리뷰 | BLE `02 01 14 01` → `rtsp://<안경IP>:8554/ch0` (폴백 `:554/testH264VideoStreamer`), 종료 `02 01 15 01` |
+
+안경 도착 전에 할 수 있는 작업을 먼저 넣어 두었다.
+
+- **Wi-Fi 권한:** `AndroidManifest.xml`에 `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `ACCESS_NETWORK_STATE`, Android 13+ `NEARBY_WIFI_DEVICES`(neverForLocation), `usesCleartextTraffic="true"`를 추가했다. 기존에는 Wi-Fi 권한 자체가 없었다. 권한 요청 목록(`Main.java`)에도 `NEARBY_WIFI_DEVICES`를 넣었다.
+- **프로토콜 데이터:** `devices/protocols.json`의 heycyan `info`에 `transfer`(명령 `[2,1,4]`, 프레임 태그 위치 `tagAt 6 / tagIp 8 / tagError 9 / ipAt 7`)와 `http`(`/files/media.config`, `/files/`)를 추가했다. **UUID·명령 바이트·HTTP 경로는 소스에 하드코딩하지 않고 이 JSON에서 읽는다.**
+- **APK 자산 포함:** `app/build.gradle`의 `sharedProfiles`에서 `protocols.json`을 제외하던 설정을 제거해 앱이 프로토콜 JSON을 읽을 수 있게 했다.
+- **`GlassesFrames.java` (신규, 순수 Java):** notify `0x08` → IPv4, `0x09` → 오류, `media.config` 파싱, 확장자별 video/image/audio·MIME 판별.
+- **`GlassesLink.java` (신규):** BLE 연결 → characteristic notify 활성화 → 전송모드 명령 → IP 수신 → `media.config` 조회 → HTTP 다운로드 → MediaStore `Movies/MaMa-AI`·`Pictures/MaMa-AI` 저장. 광고에 서비스 UUID가 없어도 연결 후 발견한 서비스로 `protocols.json` 항목을 자동 판별한다. BLE 검색(`scan`/`devices`), Wi-Fi 접속(`joinWifi`/`leaveWifi`)도 포함한다.
+- **`Main.java` 브리지:** `glassesConnect(addr, uuid)`, `glassesScan()`, `glassesTransfer()`, `glassesWifi(ssid, password)`, `glassesList()`, `glassesDownload(name)`, `glassesClose()`를 추가하고 `onDestroy`에서 연결을 정리한다.
+- **단위 시험:** `tests/GlassesFramesTest.java` — IP 파싱, 오류 프레임, `0.0.0.0`, 짧은 프레임, `media.config` 파싱, MIME 판별.
+
+### 4. 모바일 UI 버튼 (`glasses-link.js`)
+
+설정 → 더 보기 → "음성과 카메라"의 카메라 녹화 버튼 아래에 **안경 연결 블록**을 붙였다.
+
+| 버튼 | 동작 |
+|---|---|
+| 안경 검색 | BLE 10초 검색 후 발견 목록 표시(프로토콜 확인됨 / 미등록 기기 구분), 기기별 연결 버튼 |
+| 안경 파일 목록 | 전송모드 요청 → `media.config` 조회 → 파일별 저장 버튼 |
+| 안경 Wi-Fi 이름·비밀번호 + 안경 Wi-Fi 연결 | 안경이 연 핫스팟·Wi-Fi Direct에 폰을 접속 |
+| 상태 줄(`#gl-note`) | `안경 검색 중 · 10초`, `발견 26개 · 연결할 기기를 고르세요.` 등 진행 상황 |
+
+`dashboard.html`에 스크립트를 추가하고 `wake.js`·`android-ui.js`에 mount 호출, `dashboard.css`에 스타일을 넣었으며, `app/build.gradle`의 `sharedDashboard` 묶음에 `glasses-link.js`를 포함했다.
+
+### 5. 이번 작업에서 실기로 확인한 것
+
+- APK 빌드 성공 → `adb install -r` 성공 → 앱 정상 실행, 크래시 없음, WebView 스크립트 13개 모두 로드.
+- 녹화: 지원 코덱에 `video/mp4` 포함, 녹화 중 `00:02` 표시, 중지 시 `Movies/MaMa-AI/mama-rec-....mp4`(1,780,496바이트) 저장.
+- 저장된 파일 헤더 `ftypisom` — 정상 재생 가능한 mp4이며 MediaStore에 등록(duration 1741ms 인식).
+- 모바일 버튼: 설정 탭에 버튼이 실제로 표시되고, **안경 검색**을 누르면 `안경 검색 중 · 10초` → `발견 26개` 목록까지 전 경로가 동작.
+
+### 6. 아직 검증하지 못한 것
+
+- **안경 연결 이후 단계**(연결 → 전송모드 → Wi-Fi → 목록 → 저장)는 안경이 아직 도착하지 않아 시험하지 못했다. 현재 검색 결과는 주변 기기(세탁기·이어폰 등)만 잡히고 모두 `미등록 기기`로 판정된다.
+- **안경 Wi-Fi SSID·비밀번호**는 미확인이라 사용자가 직접 입력한다. 안경 도착 후 BLE로 알려주는 값이 확인되면 자동 입력으로 바꾸는 것이 좋다.
+- **Wi-Fi Direct 접속·프로세스 네트워크 바인딩**(`WifiP2pManager`, `bindProcessToNetwork`)은 실기에서 확인하며 추가해야 한다.
+- **라이브 프리뷰(RTSP)** 는 아직 구현하지 않았다. `<video>`+`MediaRecorder`만으로는 RTSP 재생이 안 되므로 LibVLC 같은 디코더가 추가로 필요하다.
+- **녹화 영상은 폰 카메라 기준**이다. `devices/*.json`의 `features.photo/video`는 실기 근거가 없어 여전히 `unknown`이며, 안경으로 확인되면 근거와 함께 `confirmed`로 올린다.
+
+### 7. 이번 작업의 검증 결과
+
+| 검증 | 결과 |
+|---|---|
+| `node --check` (glasses-link.js, wake.js, android-ui.js) | 통과 |
+| `node --test` | 51건 통과 / 실패 0 |
+| `python bt_bridge_test.py` | 56건 OK |
+| `tests/test_*.py` (프로젝트 루트를 `sys.path`에 추가해 실행) | 18건 OK |
+| `javac -encoding UTF-8` (android-35 jar) — `GlassesFrames`·`GlassesLink`·테스트 | 오류 0 |
+| `GlassesFramesTest` 실행 | `GlassesFrames OK` |
+| Android Gradle 빌드(V4.27) + `apksigner verify` | 성공 |
+
+> 참고: `python -m unittest discover -s tests`를 그대로 실행하면 프로젝트 루트가 `sys.path`에 없어 `ModuleNotFoundError: No module named 'bt_bridge'`가 난다. 이는 기존 환경 문제이며, 루트를 `sys.path`에 넣어 실행하면 18건 모두 통과한다. 또한 전체 `tsc --noEmit`은 기존 타입 오류 때문에 항상 실패하므로 검증에 쓰지 않는다.
+
+### 8. 모바일 사용 방법 (V4.27)
+
+1. 폰에서 MaMa-AI 앱 실행 → 아래 **설정** 탭 → **더 보기**.
+2. **카메라 녹화:** 카메라 항목의 **● 녹화 시작** → 뷰파인더에 `녹화 중 00:12` → **⏹ 녹화 중지** → 갤러리 `Movies/MaMa-AI`에서 재생.
+3. **안경 검색:** **안경 검색** → 10초 뒤 목록에서 프로토콜이 확인된 기기 옆 **연결**.
+4. **안경 Wi-Fi 연결:** 안경이 연 네트워크 이름·비밀번호를 입력하고 **안경 Wi-Fi 연결**.
+5. **파일 받기:** **안경 파일 목록** → 파일 옆 **저장** → 갤러리 `Movies/MaMa-AI`·`Pictures/MaMa-AI`.
+
+---
+
+## Android V4.15 · 이전 실기 설치 버전
 
 **현재 USB 실기 설치 확인:** `app.glasses.voice` V4.15 (`versionCode=55`)  
 **현재 APK 저장 위치:** `빌드 파일/V4.15/MaMa-AI.apk`  
@@ -570,8 +670,8 @@ cd F:\test\스마트앱\glasses-android
 
 | 작업 | 원본 | APK 안 위치 |
 |---|---|---|
-| `sharedDashboard` | 루트의 `dashboard.html`, `dashboard.css`, `dashboard.js`, `android-ui.js`, `toolbox.js`, `glasses-core.js`, `glasses-scan.js`, `live.js`, `live-talk.js`, `camera.js`, `mock-glasses.js`, `wake.js`, `ai.js`, `vendor/*/vectors.js` | `assets/web` |
-| `sharedProfiles` | `devices/*.json` (`protocols.json` 제외) | `assets/devices` |
+| `sharedDashboard` | 루트의 `dashboard.html`, `dashboard.css`, `dashboard.js`, `android-ui.js`, `toolbox.js`, `glasses-core.js`, `glasses-scan.js`, `live.js`, `live-talk.js`, `camera.js`, `glasses-link.js`, `mock-glasses.js`, `wake.js`, `ai.js`, `vendor/*/vectors.js` | `assets/web` |
+| `sharedProfiles` | `devices/*.json` (`protocols.json` 포함 — 안경 프로토콜 JSON도 APK에 들어가야 해서 제외 설정을 없앴다) | `assets/devices` |
 | `speechAssets` | `vosk-model-small-ko-0.22.zip` | `assets` |
 
 `preBuild.dependsOn`으로 묶여 있어 빌드 전에 자동 실행된다. 그래서 **루트의 JS를 고치고 APK만 다시 빌드하면 폰에도 반영된다.** 반대로 폰에서 동작이 그대로면 상단 버전 번호가 바뀌었는지부터 확인한다.
