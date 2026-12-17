@@ -430,6 +430,8 @@ public class Main extends Activity {
             return list.toString();
         }
         @JavascriptInterface public void forget(String id){Notebook.forget(Main.this,id);}
+        /** 스트리밍 화면에서 뽑은 프레임을 Live로 계속 보내게 넘긴다. */
+        @JavascriptInterface public void liveFrame(String data){Realtime.pushFrame(data);}
         /** 안경 연결 골격 · BLE 로 전송모드를 켜고 Wi-Fi HTTP 로 미디어를 받는다. */
         private GlassesLink link(){
             if(glasses==null){

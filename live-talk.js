@@ -27,7 +27,7 @@ function talkRule(){
  return (lean<2?' 날씨, 뉴스, 가격, 영업시간처럼 최신 정보가 필요한 질문은 Google 검색으로 확인한 뒤 답하세요. 검색하지 않고 모른다고 하지 마세요.':'')+' 사용자가 "라이브 중지", "라이브 정지", "라이브 종료", "스톱", "그만", "종료", "들어가"처럼 대화를 끝내자고 하면 아무 말도 하지 말고 바로 end_live를 호출하세요.';
 }
 function camRule(){
- return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 앞에 있는 건 뭐야, 이게 뭐야처럼 현재 장면을 묻는 질문은 같은 문장을 반복해도 매번 새로 찍으세요. 이전 사진을 명시하거나 그 물건의 용도만 묻는 경우에만 이전 설명을 활용하세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
+ return window.Cam?.enabled()?' 스트리밍 화면이 켜져 있으면 카메라 화면이 1초에 한 장씩 계속 전달되므로 흐름을 이어서 보고 답하세요. 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 앞에 있는 건 뭐야, 이게 뭐야처럼 현재 장면을 묻는 질문은 같은 문장을 반복해도 매번 새로 찍으세요. 이전 사진을 명시하거나 그 물건의 용도만 묻는 경우에만 이전 설명을 활용하세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
 }
 async function takePhoto(call,sock){
  const out=[];
@@ -80,7 +80,24 @@ function play(part){
  src.onended=()=>{sources=sources.filter(s=>s!==src)};
  lastActive=Date.now();
 }
+// 스트리밍(미리보기)이 켜져 있으면 그 화면에서 1초에 한 장씩 계속 보내 모델이 상황 변화를 따라가게 한다.
+let vidTimer=0,vidBusy=false;
+function startVideoFeed(){
+ clearInterval(vidTimer);vidTimer=0;
+ if(!window.Cam?.isPreviewing||!window.Cam.isPreviewing())return;
+ vidTimer=setInterval(()=>{
+  if(!ws||!ready||vidBusy||hooks.gpt||speaking())return;
+  if(!window.Cam?.frame||!window.Cam.isPreviewing())return;
+  vidBusy=true;
+  try{
+   const f=window.Cam.frame();
+   if(f&&ws&&ready)ws.send(JSON.stringify({realtimeInput:{video:{mimeType:f.mimeType,data:f.data}}}));
+  }catch{}
+  vidBusy=false;
+ },1000);
+}
 function cleanup(){
+ clearInterval(vidTimer);vidTimer=0;vidBusy=false;
  clearInterval(timer);timer=0;window.Usage?.live(false);
  const old=ws;ws=null;ready=false;queue=[];
  try{old?.close()}catch{}
@@ -95,6 +112,7 @@ function begin(pcm){
  for(const frame of queue)sendPcm(frame);
  queue=[];
  hooks.onState?.('대화 중 · 편하게 말씀하세요');
+ startVideoFeed();
  timer=setInterval(()=>{
   const now=Date.now();
   if(now-startedAt>MAX_MS){finish('5분 제한으로 대화 종료');return}

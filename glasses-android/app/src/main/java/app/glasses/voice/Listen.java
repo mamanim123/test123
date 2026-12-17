@@ -343,9 +343,16 @@ public class Listen extends Service {
         voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
         say("네",audio,id);
        }
+       Thread.sleep(300); // TTS "네"의 여운이 마이크에 들어가지 않게 잠깐 쉰다.
        String heardText=AndroidSpeech.listen(this);
+       if(!stopped&&(heardText==null||heardText.trim().isEmpty())){
+        // 한 번 실패했다고 바로 포기하지 않는다. 실패 코드를 남겨 원인을 볼 수 있게 한다.
+        logEvent("음성 인식 실패 · "+AndroidSpeech.lastError+" · 한 번 더 시도");
+        Thread.sleep(250);
+        heardText=AndroidSpeech.listen(this);
+       }
        if(!stopped&&(heardText==null||heardText.trim().isEmpty())&&model!=null){
-        logEvent("음성 인식 무응답 → 오프라인 인식 전환");
+        logEvent("음성 인식 무응답 → 오프라인 인식 전환 · "+AndroidSpeech.lastError);
         heardText=voskListen(model,audio,id);
        }
        if(!stopped&&!selected(audio,id)){reselect(audio,id);}

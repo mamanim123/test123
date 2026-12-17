@@ -66,7 +66,12 @@ final class StopWord {
         // 한글/영문만 남긴다. 띄어쓰기와 문장부호 때문에 판정이 갈리지 않게 한다.
         String t=raw.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
         if(t.isEmpty())return false;
-        if(TAIL.matcher(t).find())return true;
+        if(TAIL.matcher(t).find()){
+            // "들어가"·"종료"는 일상 말에도 흔히 나온다("저기 들어가", "회의 종료").
+            // 이 둘은 발화가 짧을 때만 종료로 본다.
+            if((t.endsWith("들어가")||t.endsWith("종료"))&&raw.split("\\s+").length>3)return false;
+            return true;
+        }
         for(String w:MISHEARD)if(t.endsWith(w))return true;
         return false;
     }

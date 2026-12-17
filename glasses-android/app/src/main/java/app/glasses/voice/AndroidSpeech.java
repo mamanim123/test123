@@ -15,10 +15,13 @@ import java.util.concurrent.TimeUnit;
 
 final class AndroidSpeech {
     private static final String TAG = "VoiceService";
+    // 마지막 실패 사유. Listen 쪽 진단 기록에 남겨 "왜 못 알아들었는지"를 볼 수 있게 한다.
+    static volatile String lastError = "";
 
     static String listen(Context ctx) {
         if (ctx == null || !SpeechRecognizer.isRecognitionAvailable(ctx)) return "";
         CompletableFuture<String> out = new CompletableFuture<>();
+        lastError = "";
         Handler main = new Handler(Looper.getMainLooper());
         final SpeechRecognizer[] ref = new SpeechRecognizer[1];
         main.post(() -> {
@@ -33,12 +36,14 @@ final class AndroidSpeech {
                     @Override public void onEndOfSpeech() {}
                     @Override public void onError(int error) {
                         Log.i(TAG, "AndroidSpeech error=" + error);
+                        lastError = "코드 " + error;
                         out.complete("");
                     }
                     @Override public void onResults(Bundle results) {
                         ArrayList<String> list = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                         String text = (list != null && !list.isEmpty() && list.get(0) != null) ? list.get(0).trim() : "";
                         Log.i(TAG, "AndroidSpeech result=" + text);
+                        lastError = text.isEmpty() ? "빈 결과" : "";
                         out.complete(text);
                     }
                     @Override public void onPartialResults(Bundle partialResults) {}

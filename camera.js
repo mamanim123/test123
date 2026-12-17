@@ -24,6 +24,12 @@ async function capture(force=false){
  if(!on&&!force)throw Error('카메라 사용이 꺼져 있습니다');
  if(!cameraReady(force))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
+ // 스트리밍 중이면 카메라를 새로 열지 않고 그 화면에서 한 장을 뜯는다(휴대폰은 카메라를 두 번 열 수 없다).
+ if(isPreviewing()&&pvStream){
+  const pv=liveVideo();
+  await new Promise(done=>setTimeout(done,200));
+  return shoot(pv,pv?.videoWidth||0,pv?.videoHeight||0,pvStream.getVideoTracks()[0]?.label);
+ }
  if(isRecording()&&recStream){
   const pv=q('#cam-preview')||q('#cam-live');
   await new Promise(done=>setTimeout(done,300));
@@ -55,6 +61,17 @@ async function shoot(frame,w,h,labelText){
  last=canvas.toDataURL('image/jpeg',0.8);window.Usage?.photo();show();{const im=q('#cam-shot');if(im)im.onload=()=>q('#answer')?.scrollIntoView({block:'nearest'})}
  note('촬영 '+new Date().toLocaleTimeString('ko-KR')+' · '+canvas.width+'×'+canvas.height+' · '+(labelText||'카메라'));
  return {mimeType:'image/jpeg',data:last.slice(last.indexOf(',')+1)};
+}
+// 스트리밍 중인 화면에서 지금 프레임 한 장을 뽑는다(Live 연속 영상 전송용). 화면·기록은 건드리지 않는다.
+function frame(){
+ if(!pvStream)return null;
+ const v=liveVideo(),w=v?.videoWidth||0,h=v?.videoHeight||0;
+ if(!w||!h)return null;
+ const scale=Math.min(1,1024/Math.max(w,h)),canvas=document.createElement('canvas');
+ canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+ canvas.getContext('2d').drawImage(v,0,0,canvas.width,canvas.height);
+ const url=canvas.toDataURL('image/jpeg',0.7);
+ return {mimeType:'image/jpeg',data:url.slice(url.indexOf(',')+1),width:canvas.width,height:canvas.height};
 }
 // 카메라 이름을 한글로 바꾼다. "camera 2, facing back" → "후면 카메라 (2)"
 function koLabel(raw,i){
@@ -285,5 +302,5 @@ function mount(host){
  q('#cam-rec').onclick=toggleRecord;
  list(false);
 }
-window.Cam={enabled:()=>on,capture,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick:pickCam,facing:()=>faceOf(label),toggleFace,koLabel};
+window.Cam={enabled:()=>on,capture,frame,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick:pickCam,facing:()=>faceOf(label),toggleFace,koLabel};
 })();

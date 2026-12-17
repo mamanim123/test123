@@ -317,12 +317,23 @@ const Phone = window.MyAI ? (() => {
   }
   send('frame',{token,data:Cam.enabled()&&!document.hidden?data:''});
  }
+ // 스트리밍 화면이 켜져 있으면 1초에 한 장씩 Live로 넘겨 상황 변화를 모델이 따라가게 한다.
+ // 스트리밍 중에는 카메라를 새로 열지 않고 그 화면에서 프레임을 뜯는다.
+ let feedTimer=0;
+ function feed(){
+  const on=!!(window.Cam?.isPreviewing?.()&&window.Cam?.frame);
+  if(!on&&feedTimer){clearInterval(feedTimer);feedTimer=0;return}
+  if(on&&!feedTimer)feedTimer=setInterval(()=>{
+   if(!state.active||document.hidden)return;
+   try{const f=Cam.frame();if(f&&f.data)window.MyAI.liveFrame(f.data)}catch{}
+  },1000);
+ }
  function back(){if(page===0&&!$('#tools'))return send('exit');page=0;render()}
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
  let timer;
  function schedule(){
   clearTimeout(timer);
-  if(!document.hidden)timer=setTimeout(()=>{if(!document.hidden)update(true);schedule()},state.audioTesting?200:state.streaming||state.switching?400:state.active?900:2000);
+  if(!document.hidden)timer=setTimeout(()=>{if(!document.hidden){update(true);feed();schedule()}},state.audioTesting?200:state.streaming||state.switching?400:state.active?900:2000);
  }
  document.addEventListener('visibilitychange',schedule);
  schedule();
