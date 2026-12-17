@@ -88,7 +88,19 @@ async function cameras(ask){
   try{const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop());permProbed=true}
   catch(e){if(e.name==='NotAllowedError')throw Error('카메라 권한을 허용하세요')}
  }
- return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId).map((d,i)=>({id:d.deviceId,label:koLabel(d.label,i),raw:d.label||''}));
+ return dedupe((await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId).map((d,i)=>({id:d.deviceId,label:koLabel(d.label,i),raw:d.label||''})));
+}
+// 같은 방향(전면/후면) 카메라가 여러 개 보고되면 하나만 남긴다. 지금 고른 카메라가 있으면 그것을 남긴다.
+function dedupe(all){
+ const out=[],seen={};
+ for(const c of all){
+  const f=faceOf(c.raw||c.label);
+  if(!f){out.push(c);continue}
+  if(!seen[f]){seen[f]=c;out.push(c);continue}
+  if(c.id===id){const at=out.indexOf(seen[f]);seen[f]=c;if(at>=0)out[at]=c}
+ }
+ for(const c of out){const f=faceOf(c.raw||c.label);if(f&&seen[f]===c)c.label=(f==='front'?'전면':f==='back'?'후면':'외부')+' 카메라'}
+ return out;
 }
 async function list(ask){
  const box=q('#cam-input');if(!box)return;

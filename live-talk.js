@@ -12,10 +12,10 @@ const REASONS={
 // 사진: 필요한지는 모델이 판단해 take_photo를 부른다. 특정 말에 묶지 않는다.
 const PHOTO_TOOL={name:'take_photo',description:'사용자가 지금 보고 있는 장면을 카메라로 한 장 찍어 받는다. 눈앞의 물건, 글자, 가격, 장소처럼 봐야 답할 수 있는 질문일 때 호출한다.',behavior:'BLOCKING'};
 // 말로 끝내기: 모델이 end_live를 부르거나, 받아쓴 글자에 종료 말이 보이면 Live를 끝내고 호출 대기로 돌아간다.
-const END_TOOL={name:'end_live',description:'사용자가 대화를 끝내자고 할 때 호출한다. 예: 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만.'};
+const END_TOOL={name:'end_live',description:'사용자가 대화를 끝내자고 할 때 호출한다. 예: 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 들어가.'};
 const END_MSG='말로 Live를 끝냈습니다';
-const STOP=/(라이브|live)\s*(중지|정지|종료|스톱|스탑|stop)|^\s*(스톱|스탑|stop)[\s.!]*$/i;
-function vocab(){let n='마마';try{n=localStorage.getItem('glasses.name')||n}catch{}return [n+'야',n,'라이브 중지','라이브 정지','라이브 종료']}
+const STOP=/(라이브|live)\s*(중지|정지|종료|스톱|스탑|stop|그만|들어가)|^\s*(스톱|스탑|stop|그만|종료|들어가)[\s.!]*$/i;
+function vocab(){let n='마마';try{n=localStorage.getItem('glasses.name')||n}catch{}return [n+'야',n,'라이브 중지','라이브 정지','라이브 종료','라이브 들어가','종료','들어가']}
 function photoSetup(){
  const fns=[END_TOOL];
  if(window.Cam?.enabled())fns.push(PHOTO_TOOL);
@@ -24,7 +24,7 @@ function photoSetup(){
  return {tools};
 }
 function talkRule(){
- return (lean<2?' 날씨, 뉴스, 가격, 영업시간처럼 최신 정보가 필요한 질문은 Google 검색으로 확인한 뒤 답하세요. 검색하지 않고 모른다고 하지 마세요.':'')+' 사용자가 "라이브 중지", "라이브 정지", "라이브 종료", "스톱"처럼 대화를 끝내자고 하면 아무 말도 하지 말고 바로 end_live를 호출하세요.';
+ return (lean<2?' 날씨, 뉴스, 가격, 영업시간처럼 최신 정보가 필요한 질문은 Google 검색으로 확인한 뒤 답하세요. 검색하지 않고 모른다고 하지 마세요.':'')+' 사용자가 "라이브 중지", "라이브 정지", "라이브 종료", "스톱", "그만", "종료", "들어가"처럼 대화를 끝내자고 하면 아무 말도 하지 말고 바로 end_live를 호출하세요.';
 }
 function camRule(){
  return window.Cam?.enabled()?' 사용자가 눈앞의 것을 묻거나 봐야 답할 수 있으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진 없이 본 것처럼 말하지 마세요. take_photo를 호출한 뒤에는 결과가 올 때까지 말하지 말고 기다리세요. 앞에 있는 건 뭐야, 이게 뭐야처럼 현재 장면을 묻는 질문은 같은 문장을 반복해도 매번 새로 찍으세요. 이전 사진을 명시하거나 그 물건의 용도만 묻는 경우에만 이전 설명을 활용하세요. 사진에 보이지 않거나 흐리면 그렇다고 말하고 가까이서 다시 보여 달라고 하세요.':' 지금은 카메라를 쓸 수 없습니다. 보이는 것을 물으면 설정에서 카메라 사용을 켜 달라고 짧게 말하세요.';
