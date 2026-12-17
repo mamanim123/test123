@@ -79,7 +79,7 @@ public class Listen extends Service {
  static final double WAKE_WORD_CONFIDENCE=0.70;
  static final long WAKE_REPEAT_MS=3000;
  // 블루투스 경로가 끊겨도 서비스가 내려가지 않도록 재시도 여유를 둔다.
- static final int MAX_LOSSES=6;
+ static final int MAX_LOSSES=20;
  boolean routed(AudioManager a,int id,AudioRecord rec){
   var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
   boolean valid=preferredMicId<0?in!=null:AudioProbe.matches(chosenInput,in);
@@ -403,7 +403,7 @@ public class Listen extends Service {
      }else{
       getSystemService(NotificationManager.class).notify(18,notice("오디오 장치 다시 연결 중"));
      }
-     Thread.sleep(600);
+     Thread.sleep(Math.min(600L*losses,3000L));
     }}
    }while(!stopped);
    }

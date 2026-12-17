@@ -35,11 +35,9 @@ async function capture(force=false){
   await new Promise(done=>setTimeout(done,300));
   return shoot(pv,pv?.videoWidth||0,pv?.videoHeight||0,recStream.getVideoTracks()[0]?.label);
  }
- const video={width:{ideal:1280},height:{ideal:720}};
- if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
  let stream;
- try{stream=await navigator.mediaDevices.getUserMedia({video})}
- catch(e){const alt=window.Roles?.backupCam?.();if(e.name!=='NotAllowedError'&&alt&&alt!==id){try{stream=await navigator.mediaDevices.getUserMedia({video:Object.assign({},video,{deviceId:{exact:alt}})})}catch{}}if(!stream)throw Error(e.name==='NotAllowedError'?'카메라 권한이 없습니다':'선택한 카메라를 열지 못했습니다')}
+ try{stream=await openCam({width:{ideal:1280},height:{ideal:720}})}
+ catch(e){throw Error(e.message==='카메라 권한을 허용하세요'?'카메라 권한이 없습니다':'선택한 카메라를 열지 못했습니다')}
  try{
   const track=stream.getVideoTracks()[0];
   await new Promise(done=>setTimeout(done,700)); // 밝기가 맞을 때까지 잠깐 기다린다.
@@ -187,14 +185,32 @@ function attachLive(){
  if(v.srcObject!==pvStream){v.srcObject=pvStream;v.play?.().catch(()=>{})}
  v.style.display='block';
 }
+// 저장해 둔 deviceId가 사라졌을 수 있으므로(재설치·기기 변경) 실패하면 방향 → 아무 카메라 순으로 다시 연다.
+// 열린 카메라가 저장값과 다르면 그 id를 새로 저장한다.
+async function openCam(size){
+ const base=size||{};
+ const tries=[];
+ if(id)tries.push(Object.assign({deviceId:{exact:id}},base));
+ const alt=window.Roles?.backupCam?.();
+ if(alt&&alt!==id)tries.push(Object.assign({deviceId:{exact:alt}},base));
+ if(window.MyAI)tries.push(Object.assign({facingMode:{ideal:'environment'}},base));
+ tries.push(Object.assign({},base));
+ let lastErr=null;
+ for(const v of tries){
+  try{
+   const s=await navigator.mediaDevices.getUserMedia({video:v});
+   const t=s.getVideoTracks()[0],got=t?.getSettings?.().deviceId||'';
+   if(id&&got&&got!==id)pickCam(got,koLabel(t?.label||'',0));
+   return s;
+  }catch(e){lastErr=e;if(e.name==='NotAllowedError')break}
+ }
+ throw Error(lastErr?.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다');
+}
 async function startPreview(){
  if(pvStream)return {label:pvStream.getVideoTracks()[0]?.label||'카메라'};
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
- const video={width:{ideal:1280},height:{ideal:720}};
- if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
- try{pvStream=await navigator.mediaDevices.getUserMedia({video})}
- catch(e){throw Error(e.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다')}
+ pvStream=await openCam({width:{ideal:1280},height:{ideal:720}});
  attachLive();paintLive();
  const lb=label||koLabel(pvStream.getVideoTracks()[0]?.label||'',0);
  if(!isRecording())recNote('스트리밍 중 · '+lb);
@@ -218,17 +234,16 @@ async function startRecord(){
  if(!window.MediaRecorder)throw Error('이 브라우저에서 녹화를 쓸 수 없습니다');
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
  const video={width:{ideal:1280},height:{ideal:720}};
- if(id)video.deviceId={exact:id};else if(window.MyAI)video.facingMode={ideal:'environment'};
  if(pvStream){
   // 스트리밍 중이면 그 카메라를 그대로 쓴다. 휴대폰은 카메라를 두 번 열 수 없다.
   recStream=new MediaStream(pvStream.getVideoTracks());
   try{pvAudio=await navigator.mediaDevices.getUserMedia({audio:true});pvAudio.getAudioTracks().forEach(t=>recStream.addTrack(t))}
   catch(e){recNote('마이크를 쓰지 못해 영상만 녹화합니다')}
  }else{
-  try{recStream=await navigator.mediaDevices.getUserMedia({video,audio:true})}
+  try{recStream=await navigator.mediaDevices.getUserMedia({video:Object.assign({},video),audio:true})}
   catch(e){
    if(e.name==='NotAllowedError')throw Error('카메라·마이크 권한을 허용하세요');
-   recStream=await navigator.mediaDevices.getUserMedia({video,audio:false});
+   recStream=await openCam(video);
    recNote('마이크를 쓰지 못해 영상만 녹화합니다');
   }
  }
