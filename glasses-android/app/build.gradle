@@ -46,7 +46,7 @@ dependencies {
 
 // 검증용 관측 로그와 사용자별 파일은 APK에 포함하지 않는다.
 def sharedProfiles = tasks.register('sharedProfiles', Sync) {
- from('../../devices') { include '*.json'; exclude 'protocols.json' }
+ from('../../devices') { include '*.json' }
  into(layout.buildDirectory.dir('generated/profileAssets/devices'))
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/profileAssets'))

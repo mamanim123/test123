@@ -18,6 +18,7 @@ public class Main extends Activity {
     private WebView web;
     private DeviceProbe probe;
     private final BatteryMonitor batteries=new BatteryMonitor(this);
+    private GlassesLink glasses;
     final Cloud photoClient=new Cloud();
     private final Cloud textClient=new Cloud();
     private final Cloud testClient=new Cloud();
@@ -135,7 +136,7 @@ public class Main extends Activity {
         return String.join(", ",missing);
     }
     void requestMissing(){
-        String[] all=Build.VERSION.SDK_INT>=33?new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN,POST_NOTIFICATIONS}
+        String[] all=Build.VERSION.SDK_INT>=33?new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN,POST_NOTIFICATIONS,"android.permission.NEARBY_WIFI_DEVICES"}
                 :new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN};
         String[] missing=Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
         if(missing.length>0)requestPermissions(missing,1);
@@ -429,6 +430,86 @@ public class Main extends Activity {
             return list.toString();
         }
         @JavascriptInterface public void forget(String id){Notebook.forget(Main.this,id);}
+        /** 안경 연결 골격 · BLE 로 전송모드를 켜고 Wi-Fi HTTP 로 미디어를 받는다. */
+        private GlassesLink link(){
+            if(glasses==null){
+                glasses=new GlassesLink(Main.this);
+                glasses.setListener(new GlassesLink.Listener(){
+                    public void status(String text){status.setText(text);Listen.logEvent(text);}
+                    public void files(String json){js("window.MamaGlasses&&window.MamaGlasses.files("+json+")");}
+                });
+            }
+            return glasses;
+        }
+        @JavascriptInterface public void glassesConnect(String address,String serviceUuid){
+            if(checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
+            link().connect(address,serviceUuid);
+        }
+        @JavascriptInterface public void glassesTransfer(){link().transferMode();}
+        @JavascriptInterface public void glassesList(){link().listMedia();}
+        @JavascriptInterface public void glassesDownload(String name){link().download(name);}
+        @JavascriptInterface public void glassesClose(){if(glasses!=null)glasses.close();}
+        /** WebView에서는 blob 다운로드가 안 되므로 영상을 Movies/MaMa-AI 에 직접 저장한다. */
+        private android.net.Uri videoUri=null;
+        private java.io.OutputStream videoOut=null;
+        private String videoName="";
+        /** 긴 영상은 문자열 하나로 넘기면 브리지에서 잘리므로 나눠 받는다. */
+        @JavascriptInterface public String saveVideoBegin(String name,String mime){
+            try{
+                var resolver=getContentResolver();
+                var videos=android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                var values=new android.content.ContentValues();
+                values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name);
+                values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,mime);
+                values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_MOVIES+"/MaMa-AI");
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
+                videoUri=resolver.insert(videos,values);
+                if(videoUri==null)return "저장 위치를 만들지 못했습니다";
+                videoOut=resolver.openOutputStream(videoUri);
+                if(videoOut==null)return "저장 통로를 열지 못했습니다";
+                videoName=name;
+                return "";
+            }catch(Exception e){return "저장 실패 · "+e.getMessage();}
+        }
+        @JavascriptInterface public void saveVideoChunk(String base64){
+            try{if(videoOut!=null)videoOut.write(android.util.Base64.decode(base64,android.util.Base64.DEFAULT));}
+            catch(Exception ignored){}
+        }
+        @JavascriptInterface public String saveVideoEnd(){
+            try{
+                if(videoOut!=null){videoOut.close();videoOut=null;}
+                if(videoUri==null)return "저장 위치가 없습니다";
+                var values=new android.content.ContentValues();
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);
+                getContentResolver().update(videoUri,values,null,null);
+                videoUri=null;
+                Listen.logEvent("영상 저장 완료 · Movies/MaMa-AI/"+videoName);
+                return "Movies/MaMa-AI/"+videoName;
+            }catch(Exception e){return "저장 실패 · "+e.getMessage();}
+        }
+        @JavascriptInterface public String saveVideo(String name,String mime,String base64){
+            try{
+                byte[] bytes=android.util.Base64.decode(base64,android.util.Base64.DEFAULT);
+                var resolver=getContentResolver();
+                var videos=android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                var values=new android.content.ContentValues();
+                values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name);
+                values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,mime);
+                values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_MOVIES+"/MaMa-AI");
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
+                android.net.Uri item=resolver.insert(videos,values);
+                if(item==null)return "저장 위치를 만들지 못했습니다";
+                try(var stream=resolver.openOutputStream(item)){
+                    if(stream==null)return "저장 통로를 열지 못했습니다";
+                    stream.write(bytes);
+                }
+                values.clear();
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);
+                resolver.update(item,values,null,null);
+                Listen.logEvent("영상 저장 완료 · Movies/MaMa-AI/"+name);
+                return "Movies/MaMa-AI/"+name;
+            }catch(Exception e){return "저장 실패 · "+e.getMessage();}
+        }
         @JavascriptInterface public void post(String raw){
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;

@@ -3,6 +3,8 @@
   "note":"블루투스 칩과 카메라·Wi-Fi 칩이 따로 있는 구조",
   "info":{"write":"de5bf72a-d711-4e47-af26-65e3012a5dc7","notify":"de5bf729-d711-4e47-af26-65e3012a5dc7",
           "request":"bc43020001b00000",
+          "transfer":{"command":[2,1,4],"frame":{"tagAt":6,"tagIp":8,"tagError":9,"ipAt":7,"ipLen":4}},
+          "http":{"list":"/files/media.config","file":"/files/"},
           "reply":{"prefix":"bc43","header":6,"lenAt":2,"skip":1,
                    "fields":["firmware","hardware","wifiFirmware","wifiHardware"]}}},
  {"id":"eyevue","label":"EyeVue 계열","services":["0000aa12-0000-1000-8000-00805f9b34fb"]},
