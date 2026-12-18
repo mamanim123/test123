@@ -79,7 +79,7 @@ function home(){
 <div class="grid">
 <button style="--c:#79e0c1" data-page="2" data-type="1">${icon(6)}글로 물어보기<small>대화 화면에서 입력</small></button>
 <button style="--c:#afaaff" ${Phone?'data-native="photo"':''} data-page="${cam?2:3}">${icon(5)}사진 보고 답하기<small>${Phone?'촬영 또는 사진 선택':cam?'켜짐 · Live 대화에서 “이게 뭐야?”':'꺼짐 · 설정에서 카메라 사용 켜기'}</small></button>
-<button type="button" style="--c:#65e2dc;grid-column:1/-1" data-group="3">${icon(6)}번역<small>사진 번역 · 문장 번역</small></button>
+<button type="button" style="--c:#65e2dc;grid-column:1/-1" data-group="3">${icon(6)}번역<small>찍어서 번역 · 말해서 번역 · 동시통역</small></button>
 <button style="--c:#ff9c8a" data-cam="rec" data-cam-rec="1">${icon(7)}영상 녹화<small class="rec-label">● 녹화 시작</small></button>
 <button style="--c:#9ad0ff" data-cam-live="1">${icon(2)}실시간 스트리밍<small class="live-label">● 스트리밍 시작</small></button>
 </div>
@@ -466,7 +466,7 @@ if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
-talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button>보내기</button><button type="button" id="listen">음성 시작</button></form>';
+talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button>보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
 $('main').after(talk);
 // 기기 사용 상태: 배터리 시험을 앱에서 보려고 이 탭 메모리에만 모은다.

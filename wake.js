@@ -397,6 +397,8 @@ window.mountWake=()=>{
   const box=ask.querySelector('input');
   ask.onsubmit=e=>{e.preventDefault();const t=box.value.trim();box.value='';if(t)handle(Glasses.parse(alias,t,false)?t:alias+'야 '+t)};
   $('#listen').onclick=()=>listen();
+  // PC에서는 브라우저 음성 인식이 입력칸에 글자를 채운다(휴대폰은 Phone.dictated가 처리).
+  const dict=$('#dictate');if(dict)dict.onclick=()=>listen();
  }
  const status=$('#wake-status');
  if(status&&!status.textContent)state('음성 꺼짐 · 음성 시작을 누르세요.');

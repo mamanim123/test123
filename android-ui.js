@@ -249,6 +249,7 @@ const Phone = window.MyAI ? (() => {
    }
   }
   $('#listen').onclick=voice;
+  const dict=$('#dictate');if(dict)dict.onclick=()=>{dict.disabled=true;$('#msg').textContent='말씀하세요…';send('dictate')};
   $('#ask').onsubmit=e=>{
    e.preventDefault();
    const input=$('#ask input'),q=input.value.trim();
@@ -261,6 +262,13 @@ const Phone = window.MyAI ? (() => {
    send('ask',{text:q});
   };
   update();
+ }
+ // 문장 입력칸의 '말하기' 버튼: AndroidSpeech가 받아쓴 글자를 입력칸에 채운다.
+ function dictated(text,error){
+  const dict=$('#dictate');if(dict)dict.disabled=false;
+  const input=$('#ask input');
+  if(text&&input){input.value=(input.value?input.value+' ':'')+text;input.focus();$('#msg').textContent='말한 내용을 입력칸에 넣었어요. 보내기를 누르세요.';return}
+  $('#msg').textContent=error?'음성 입력 실패 · '+error:'무슨 말인지 못 들었어요. 다시 눌러 말씀해 주세요.';
  }
  function answer(text){pending=false;LiveTalk.reply('',text)}
  function talk(heard,said){pending=false;LiveTalk.reply(heard||'',said||'')}
@@ -346,5 +354,5 @@ const Phone = window.MyAI ? (() => {
  }
  document.addEventListener('visibilitychange',schedule);
  schedule();
- return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,answer,talk,changed,back};
+ return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,dictated,answer,talk,changed,back};
 })() : null;
