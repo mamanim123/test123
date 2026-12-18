@@ -8,9 +8,23 @@ final class SceneQuestion {
     private static final Pattern OLD = Pattern.compile("(아까|이전|지난|방금찍은|방금본|방금말한|그사진|사진속|찍지마|촬영하지마|찍지말|촬영하지말)");
     private static final Pattern CURRENT = Pattern.compile(
         "((?:이게|이건|이거|저게|저건|저거|요게|요건|요거|지금보이는거|지금보이는건|(?:눈?앞|앞쪽)(?:에|의)?(?:있는|보이는|보이)는?(?:물건|사물|거|것|건|게|건데)?)(?:은|는|이|가|좀|대체|도대체)*(?:뭐|무엇)(?:야|예요|에요|지|죠|냐|니|인가요|일까|입니까|인지알려줘|인지봐줘|일까요|야이거)?|(?:지금)?(?:눈?앞에)?뭐가(?:보여|보이니|있어|있니|보이나요)|다시(?:한번)?(?:봐|봐줘|찍어|찍어줘|확인해줘))$");
+    // 촬영을 강제로 막지 않기 위한 보조 판정. 명사·어미를 나열하지 않고 구조로 본다.
+    private static final Pattern TRANSLATE = Pattern.compile("(번역|통역|해석|옮겨|바꿔|읽어|뭐라고|뭐라|적혀|써있|무슨뜻|뜻이뭐)");
+    private static final Pattern DEICTIC = Pattern.compile("(이거|이걸|이것|이게|이건|요거|요걸|요것|저거|저걸|저것|저게|저건|여기|사진|화면|앞|글자|글씨|간판|안내판|안내문|메뉴판|표지판|라벨|상표|문구|내용|설명서)");
+    private static final Pattern NO_SHOT = Pattern.compile("(찍지마|찍지말|촬영하지마|촬영하지말|찍을필요없|사진없이)");
+    static boolean visual(String text){
+        String q=text.replaceAll("[\\s\\p{P}]+","");
+        return !OLD.matcher(q).find() && TRANSLATE.matcher(q).find() && DEICTIC.matcher(q).find();
+    }
+    static boolean nonVisualTranslation(String text){
+        return (text.contains("번역")||text.contains("통역"))&&!visual(text);
+    }
+    static boolean noShot(String text){
+        return NO_SHOT.matcher(text.replaceAll("[\\s\\p{P}]+","")).find();
+    }
     static boolean needsNew(String question){
         String q=question.replaceAll("[^가-힣]","");
-        return !OLD.matcher(q).find() && CURRENT.matcher(q).find();
+        return visual(question)||(!OLD.matcher(q).find() && CURRENT.matcher(q).find());
     }
     private boolean requested,started;
     void hear(String text){requested=needsNew(text);}

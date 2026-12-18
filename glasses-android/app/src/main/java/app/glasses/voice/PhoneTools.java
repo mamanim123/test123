@@ -22,6 +22,10 @@ final class PhoneTools {
             .put("required",new JSONArray().put("query"));
         if(name.equals("open_app"))schema.getJSONObject("properties").put("alternate",
             new JSONObject().put("type","STRING").put("description","같은 앱의 영문 또는 한글 명칭"));
+        if(name.equals("take_photo"))schema.getJSONObject("properties").put("purpose",
+            new JSONObject().put("type","STRING")
+                .put("description","scene=눈앞의 것·글자·화면을 보고 답하기, translate=화면 속 외국어를 번역, sentence=화면과 무관한 문장 번역(촬영 불필요)")
+                .put("enum",new JSONArray().put("scene").put("translate").put("sentence")));
         return new JSONObject().put("name",name).put("description",description).put("parameters",schema);
     }
     static String openApp(Context context,String name,String alternate,BooleanSupplier active)throws Exception{
