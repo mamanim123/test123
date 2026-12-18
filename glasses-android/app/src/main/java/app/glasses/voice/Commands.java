@@ -168,13 +168,39 @@ final class Commands {
    service.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
    return "홈 화면으로 이동했습니다.";
   }
-  if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
+  if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
+   String dest=q.replaceFirst(".*(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
+   if(dest.isEmpty()){
+     target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=My+Location"));
+     label="현재 위치 지도 열기";
+   }else{
+     try{
+       String encoded=java.net.URLEncoder.encode(dest,"UTF-8");
+       target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q="+encoded));
+       label=dest+" 내비게이션 시작";
+     }catch(Exception e){
+       target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q="+dest));
+       label="지도 검색";
+     }
+   }
+  }else if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
   else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
    String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
    if(a.equals("설정"))target=new Intent(Settings.ACTION_SETTINGS);
-   else{String saved=prefs(service).getString("app:"+a,null);
+   else if(a.matches(".*(음악|뮤직|멜론|유튜브뮤직).*")){
+     try{
+       // 마마님 폰 맞춤형: 삼성 뮤직(com.sec.android.app.music) 최우선
+       Intent im=new Intent();im.setComponent(new ComponentName("com.sec.android.app.music","com.sec.android.app.music.MusicActivity"));
+       if(service.getPackageManager().resolveActivity(im,0)!=null){target=im;}
+       else{
+         Intent iy=new Intent();iy.setComponent(new ComponentName("com.google.android.apps.youtube.music","com.google.android.apps.youtube.music.MainActivity"));
+         target=iy;
+       }
+       target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+       label="음악 앱 실행";
+     }catch(Exception e){target=resolve(service,a);label="음악 앱 찾기";}
+   }else{String saved=prefs(service).getString("app:"+a,null);
     if(saved!=null){var c=ComponentName.unflattenFromString(saved);if(c!=null)target=Intent.makeMainActivity(c);}
-    // 별칭이 없으면 실행 가능한 앱을 이름으로 직접 찾는다.
     if(target==null)target=resolve(service,a);
     if(target==null)return "'"+a+"'(을)를 찾지 못했어요. 이름을 짧게 말하거나 설정에서 앱 별칭을 등록하세요.";}
    label="앱 열기 · "+a;
