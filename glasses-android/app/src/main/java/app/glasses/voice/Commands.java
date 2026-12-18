@@ -183,6 +183,10 @@ final class Commands {
    if(n==null||a.equals(q))return "전화 별칭을 확인하세요.";
    target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
   }else return null;
+  if(target.getData() != null && target.getData().getScheme().equals("google.navigation")) {
+   service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+   return label + "를 자동으로 시작합니다. 안내 음성과 함께 음악을 계속 즐기세요.";
+  }
   String result=notifyAction(service,target,label);
   service.finishCommand=Intent.ACTION_DIAL.equals(target.getAction())&&result.startsWith("알림을");
   // 알림을 누르지 않아도 바로 열리면 그대로 실행한다.
