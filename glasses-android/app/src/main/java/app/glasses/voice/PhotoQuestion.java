@@ -70,6 +70,8 @@ final class PhotoQuestion {
             catch(Exception e){answer="요청 실패 · 사진 형식, 키와 모델을 확인하세요.";}
             m.runOnUiThread(()->{if(!m.isDestroyed()&&!m.isFinishing())m.status.setText("요청 종료");});
             m.answer(answer);
+            // 사진 번역 결과는 소리로도 읽어 준다. 실패 문구는 읽지 않는다.
+            if(answer!=null&&!answer.startsWith("요청 실패"))m.speak(answer);
         }).start();
     }
     static void confirm(Main m,String prompt,Uri uri){
@@ -103,6 +105,7 @@ final class PhotoQuestion {
                         answer=m.photoClient.ask(id,model,key,prompt,image);
                     }catch(Exception e){answer="요청 실패 · 사진 형식, 키와 모델을 확인하세요.";}
                     String message=answer;
+                    if(message!=null&&!message.startsWith("요청 실패"))m.speak(message);
                     m.runOnUiThread(()->{
                         if(m.isDestroyed()||m.isFinishing())return;
                         m.status.setText("요청 종료");

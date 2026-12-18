@@ -5,6 +5,7 @@ import android.content.*;
 import android.media.*;
 import android.net.Uri;
 import android.os.*;
+import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -769,7 +770,28 @@ public class Main extends Activity {
             catch(Exception e){answer("연결 실패 · 키와 모델을 확인하세요.");}
         }).start();
     }
-    private void answer(String text){runOnUiThread(()->js("Phone.answer("+JSONObject.quote(text)+")"));}
+    void answer(String text){runOnUiThread(()->js("Phone.answer("+JSONObject.quote(text)+")"));}
+    // 사진 번역·글 답변을 소리로도 읽어 준다. Live 세션과 무관하게 동작하도록 Main이 직접 TTS를 가진다.
+    private TextToSpeech speech;
+    private volatile boolean speechReady;
+    void speak(String text){
+        if(text==null)return;
+        String raw=text.trim();if(raw.isEmpty())return;
+        final String out=raw.length()>1000?raw.substring(0,1000):raw;
+        runOnUiThread(()->{
+            if(isDestroyed()||isFinishing())return;
+            if(speech==null){
+                speech=new TextToSpeech(this,status->{
+                    speechReady=status==TextToSpeech.SUCCESS;
+                    if(speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
+                });
+                return;
+            }
+            if(!speechReady)return;
+            speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
+        });
+    }
+    void stopSpeaking(){runOnUiThread(()->{if(speech!=null&&speechReady)speech.stop();});}
     // 음성 대화의 질문과 답변도 대화 탭에 남긴다. Listen/Realtime 스레드에서 부른다.
     static volatile java.lang.ref.WeakReference<Main> ui;
     static void echo(String heard,String said){
@@ -850,7 +872,7 @@ public class Main extends Activity {
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
             .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)
-            .putExtra("question",stream?lastQuestion:"")
+            .putExtra("question",streaming?lastQuestion:"")
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);
@@ -894,6 +916,7 @@ public class Main extends Activity {
     @Override protected void onDestroy(){
         updates.removeCallbacksAndMessages(null);
         if(liveTest!=null)liveTest.stop();
+        if(speech!=null){try{speech.stop();speech.shutdown();}catch(Exception ignored){}speech=null;speechReady=false;}
         batteries.close();probe.close();if(glasses!=null)glasses.close();new Thread(()->{photoClient.cancel();textClient.cancel();testClient.cancel();}).start();
         web.removeJavascriptInterface("MyAI");web.destroy();web=null;key="";
         super.onDestroy();
