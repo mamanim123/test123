@@ -149,14 +149,9 @@ final class Commands {
    }catch(Exception ignored){}
    return "손전등을 제어할 수 없습니다.";
   }
-  if(q.contains("다음곡")||q.contains("이전곡")||q.contains("음악멈춰")||q.contains("일시정지")||q.contains("음악재생")){
-   var am=(android.media.AudioManager)service.getSystemService(Context.AUDIO_SERVICE);
-   if(am!=null){
-    int code=q.contains("다음곡")?android.view.KeyEvent.KEYCODE_MEDIA_NEXT:q.contains("이전곡")?android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS:(q.contains("멈춰")||q.contains("일시정지"))?android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
-    am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,code));
-    am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,code));
-    return "미디어를 제어했습니다.";
-   }
+  if(q.contains("다음곡")||q.contains("이전곡")||q.contains("음악멈춰")||q.contains("일시정지")||q.contains("음악재생")||q.contains("음악재개")){
+   int code=q.contains("다음곡")?android.view.KeyEvent.KEYCODE_MEDIA_NEXT:q.contains("이전곡")?android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS:(q.contains("멈춰")||q.contains("일시정지"))?android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
+   if(PhoneTools.mediaKey(service,code))return "미디어를 제어했습니다.";
   }
   Integer sec=LocalTimer.seconds(raw);
   if(sec!=null){
@@ -171,43 +166,20 @@ final class Commands {
   }
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
    String dest=q.replaceFirst(".*(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
-   if(dest.isEmpty()){
-     target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=My+Location"));
-     label="현재 위치 지도 열기";
-   }else{
-     try{
-       String encoded=java.net.URLEncoder.encode(dest,"UTF-8");
-       target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q="+encoded));
-       label=dest+" 내비게이션 시작";
-     }catch(Exception e){
-       target=new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q="+dest));
-       label="지도 검색";
-     }
-   }
+   android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
+   return PhoneTools.navigate(service,dest);
   }else if(q.matches(".*(찾아|검색해|검색)(줘|주세요)?$")){
    String key=q.replaceFirst("(을|를|은|는|이|가)?\\s*(찾아|검색해|검색)(줘|주세요)?$","").trim();
    if(key.isEmpty())return "무엇을 찾을지 말해 주세요.";
-   android.util.Log.i("MaMaCmd","place search -> "+key);
-   Intent s=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(key)));
-   s.setPackage("com.google.android.apps.maps");
-   service.startActivity(s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-   return "Google 지도에서 "+key+" 검색을 열었습니다.";
+   android.util.Log.i("MaMaCmd","local place search -> "+key);
+   return PhoneTools.searchPlace(service,key);
   }else if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
   else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
    String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
    if(a.equals("설정"))target=new Intent(Settings.ACTION_SETTINGS);
    else if(a.matches(".*(음악|뮤직|멜론|유튜브뮤직).*")){
-     try{
-       // 마마님 폰 맞춤형: 삼성 뮤직(com.sec.android.app.music) 최우선
-       Intent im=new Intent();im.setComponent(new ComponentName("com.sec.android.app.music","com.sec.android.app.music.MusicActivity"));
-       if(service.getPackageManager().resolveActivity(im,0)!=null){target=im;}
-       else{
-         Intent iy=new Intent();iy.setComponent(new ComponentName("com.google.android.apps.youtube.music","com.google.android.apps.youtube.music.MainActivity"));
-         target=iy;
-       }
-       target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-       label="음악 앱 실행";
-     }catch(Exception e){target=resolve(service,a);label="음악 앱 찾기";}
+     android.util.Log.i("MaMaCmd","local music play (resume) -> "+a);
+     return PhoneTools.playMusic(service,"");
    }else{String saved=prefs(service).getString("app:"+a,null);
     if(saved!=null){var c=ComponentName.unflattenFromString(saved);if(c!=null)target=Intent.makeMainActivity(c);}
     if(target==null)target=resolve(service,a);

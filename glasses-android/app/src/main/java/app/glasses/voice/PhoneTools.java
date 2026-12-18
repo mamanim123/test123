@@ -101,24 +101,109 @@ final class PhoneTools {
         Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(q.trim())));
         i.setPackage("com.google.android.apps.maps");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);return "Google 지도에서 '"+q+"' 검색을 열었습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
+        try{c.startActivity(i);android.util.Log.i("LiveTools","search_place -> "+q);return "Google 지도에서 '"+q+"' 검색을 열었습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","search_place failed");return "지도 앱을 열지 못했습니다.";}
+    }
+    private static boolean hasApp(Context c,String p){
+        try{return c.getPackageManager().getLaunchIntentForPackage(p)!=null;}catch(RuntimeException e){return false;}
+    }
+    // 목적지 이름을 좌표로 바꾼다. 국내 지도 앱은 좌표가 있어야 경로를 계산한다. 실패하면 null.
+    private static double[] geocode(Context c,String name){
+        ExecutorService ex=Executors.newSingleThreadExecutor();
+        try{
+            return ex.submit(()->{
+                try{
+                    if(!android.location.Geocoder.isPresent())return null;
+                    android.location.Geocoder g=new android.location.Geocoder(c,Locale.KOREAN);
+                    java.util.List<android.location.Address> list=g.getFromLocationName(name,1);
+                    if(list==null||list.isEmpty())return null;
+                    android.location.Address a=list.get(0);
+                    return new double[]{a.getLatitude(),a.getLongitude()};
+                }catch(Exception e){return null;}
+            }).get(4,TimeUnit.SECONDS);
+        }catch(Exception e){return null;}
+        finally{ex.shutdownNow();}
     }
     static String navigate(Context c,String q){
-        if(q==null||q.trim().isEmpty())return "목적지를 말해 주세요.";
-        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q="+Uri.encode(q.trim())));
+        String dest=q==null?"":q.trim();
+        if(dest.isEmpty()){
+            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q=My+Location"));
+            i.setPackage("com.google.android.apps.maps");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> current location");return "현재 위치 지도를 열었습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
+        }
+        double[] ll=geocode(c,dest);
+        String at=ll==null?"":" ("+String.format(Locale.US,"%.5f,%.5f",ll[0],ll[1])+")";
+        // 국내에서는 구글 지도가 자동차 길찾기를 계산하지 못한다('경로를 찾을 수 없음').
+        // 좌표를 얻었으면 네이버 지도 즉시 안내 -> 카카오맵 -> 구글 지도 순으로 시도한다.
+        if(hasApp(c,"com.nhn.android.nmap")){
+            String u="nmap://navigation?dname="+Uri.encode(dest)+"&appname=app.glasses.voice"+(ll==null?"":"&dlat="+ll[0]+"&dlng="+ll[1]);
+            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(u));
+            i.setPackage("com.nhn.android.nmap");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> naver"+at);return "네이버 지도에서 '"+dest+"' 길안내를 시작했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","naver nav failed");}
+        }
+        if(ll!=null&&hasApp(c,"net.daum.android.map")){
+            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("kakaomap://route?ep="+ll[0]+","+ll[1]+"&by=CAR"));
+            i.setPackage("net.daum.android.map");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> kakao"+at);return "카카오맵에서 '"+dest+"' 길안내를 열었습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","kakao nav failed");}
+        }
+        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(ll==null?"google.navigation:q="+Uri.encode(dest):"google.navigation:q="+ll[0]+","+ll[1]));
         i.setPackage("com.google.android.apps.maps");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);return "Google 지도에서 '"+q+"' 길안내를 시작했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
+        try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> google"+at);return "Google 지도에서 '"+dest+"' 길안내를 시작했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
+    }
+    // 음악을 재생해 달라고 했던 상태인지 기억한다. Live가 닫히며 음악이 멈추면 되살린다.
+    private static volatile boolean musicWanted=false;
+    static void resumeIfStopped(Context c){
+        if(!musicWanted)return;
+        if(musicActive(c))return;
+        mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+        android.util.Log.i("LiveTools","music kept playing");
+    }
+    static void forgetMusic(){musicWanted=false;}
+    static boolean mediaKey(Context c,int code){
+        android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
+        if(am==null)return false;
+        am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,code));
+        am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,code));
+        return true;
+    }
+    private static boolean musicActive(Context c){
+        android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
+        return am!=null&&am.isMusicActive();
+    }
+    private static String launchMusicApp(Context c){
+        String[] apps={"com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"};
+        android.content.pm.PackageManager pm=c.getPackageManager();
+        for(String p:apps){
+            Intent i=pm.getLaunchIntentForPackage(p);
+            if(i==null)continue;
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{
+                c.startActivity(i);
+                mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+                android.util.Log.i("LiveTools","music app opened -> "+p);
+                return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"을 열어 재생했습니다.";
+            }catch(RuntimeException ignored){}
+        }
+        return "음악 앱을 찾지 못했습니다.";
     }
     static String playMusic(Context c,String q){
         String key=q==null?"":q.trim();
+        musicWanted=true;
         if(key.isEmpty()){
-            android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
-            if(am!=null){
-                am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PLAY));
-                am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PLAY));
-                return "최근 음악 재생을 요청했습니다.";
+            // 듣던 곡이 있으면 재생키만 보내 이어 듣는다. 앱을 새로 열지 않는다.
+            mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+            for(int i=0;i<6;i++){
+                try{Thread.sleep(200);}catch(InterruptedException ignored){}
+                if(musicActive(c)){
+                    android.util.Log.i("LiveTools","resume existing music");
+                    return "듣던 음악을 이어서 재생했습니다.";
+                }
             }
+            android.util.Log.i("LiveTools","no resumable music -> open app");
+            return launchMusicApp(c);
         }
         String[] apps={"com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"};
         for(String p:apps){

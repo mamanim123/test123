@@ -18,7 +18,15 @@ const Toolbox=(()=>{
    ['문장 번역','아래 문장을 자연스러운 한국어로 번역해 줘. ',true],
    ['회의록 정리','회의 메모에서 결정 사항과 담당자, 기한을 정리해 줘. 없는 정보는 미정으로 남겨 줘. ',true]]],
   ['휴대폰과 PC',3,'전화 · 공유 · 자동화'],
-  ['장치 진단',1,'연결 · 배터리 · 실측 정보']
+  ['장치 진단',1,'연결 · 배터리 · 실측 정보'],
+  ['여행 도우미',5,'지도 · 환율 · 메뉴판 · 영수증',[
+   ['간판 번역','간판 원문과 한국어 뜻, 영업시간을 보이는 범위에서 알려 주세요. 흐린 글자는 추측하지 마세요.'],
+   ['메뉴판 추천','메뉴 이름과 가격을 번역하고 추천 두 가지를 골라 주세요. 재료는 명시된 것과 확인이 필요한 것을 구분하세요.'],
+   ['영수증 확인','개인정보와 카드번호는 제외하고 통화, 품목, 세금, 할인과 최종 결제액을 확인하세요. 합계가 맞지 않으면 표시하세요.'],
+   ['시장 가격 확인','가격표에서 통화, 단위, 무게와 총액을 구분하고 확인 가능한 단가로 검산하세요. 시세나 부당 청구 여부를 단정하지 마세요.'],
+   ['전시 해설','안내문을 번역하고 전시품을 쉽게 설명하세요. 사진에서 확인한 사실과 배경 지식을 구분하세요.'],
+   ['주문 통역','다음 주문과 제외할 재료를 현지어와 한국어로 함께 적어 주세요. 언어와 주문: ',true],
+   ['다음 코스','방문한 곳은 제외하고 다음 코스를 추천하세요. 확인하지 못한 영업시간은 미확인으로 표시하세요. 지역, 방문한 곳, 취향: ',true]]]
  ];
  function home(compact=false){
   return (compact?'':'<h2>기능 모음</h2>')+'<section class="shelf">'+groups.map(([name,i,desc],n)=>
@@ -63,6 +71,7 @@ const Toolbox=(()=>{
   const box=$('#tools');box.onclick=e=>e.stopPropagation();
   $('#back').onclick=render;
   if(n===0)return memory();
+  if(n===6)Travel.panel(box);
   if(n===4){
    if(Phone){
     for(const [label,action] of [['앱과 전화 별칭 · 질문 공유','shortcuts'],['번역과 메시지 초안','writing']]){
@@ -138,3 +147,84 @@ const Toolbox=(()=>{
  }
  return {home,open,saveDevice,memoryCommand};
 })();
+
+const Travel=(()=>{
+ const declarations=[
+  {name:'convert_currency',description:'외화를 원화로 계산. 통화가 불분명하면 먼저 질문.',parameters:{type:'OBJECT',properties:{amount:{type:'NUMBER'},currency:{type:'STRING',description:'ISO 통화 코드'}},required:['amount','currency']}},
+  {name:'get_location',description:'현재 위치나 주변 검색을 명시적으로 요청한 경우에만 위치 승인 요청'}
+ ];
+ function position(){
+  return new Promise((resolve,reject)=>{
+   const fail=()=>reject(Error('위치 확인 실패 · 지역명을 입력하세요.'));
+   if(window.MyAI?.trip){
+    if(window.tripReply)return fail();
+    const timer=setTimeout(()=>window.tripReply?.(''),15000);
+    window.tripReply=s=>{clearTimeout(timer);delete window.tripReply;if(!s)return fail();const [lat,lon]=s.split(',').map(Number);resolve({lat,lon,approximate:true});};
+    window.MyAI.trip('location','');return;
+   }
+   if(!navigator.geolocation)return fail();
+   navigator.geolocation.getCurrentPosition(({coords:c})=>resolve({lat:+c.latitude.toFixed(3),lon:+c.longitude.toFixed(3),accuracyMeters:Math.ceil(c.accuracy)}),fail,{timeout:8000,maximumAge:30000});
+  });
+ }
+ async function convert(amount,currency,manual){
+  const code=String(currency||'').trim().toUpperCase();
+  if(!/^[A-Z]{3}$/.test(code)||!Number.isFinite(amount)||amount<=0)throw Error('금액과 통화 코드를 확인하세요.');
+  let rate=Number(manual),source='직접 입력';
+  if(!manual){
+   const r=await fetch('https://open.er-api.com/v6/latest/USD',{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000)});
+   if(!r.ok)throw Error('환율 조회 실패');
+   const data=await r.json();
+   if(data.result!=='success'||!Number.isFinite(Date.parse(data.time_last_update_utc)))throw Error('환율 기준일 미확인');
+   rate=data.rates?.KRW/data.rates?.[code];source='ExchangeRate-API · '+new Date(data.time_last_update_utc).toISOString();
+  }
+  const won=Math.round(amount*rate);
+  if(!Number.isFinite(rate)||rate<=0||!Number.isSafeInteger(won))throw Error('환율 또는 금액을 확인하세요.');
+  return {amount,currency:code,rate,won,source};
+ }
+ async function run({name,args={}}){
+  try{
+   if(name==='get_location'){
+    if(!confirm('대략적인 위치를 이번 Live 대화의 AI에 보낼까요? 주변 검색에도 사용될 수 있습니다.'))return {error:'위치 공유 취소. 지역명을 물어보세요.'};
+    return await position();
+   }
+   if(name==='convert_currency')return await convert(args.amount,args.currency);
+   return {error:'알 수 없는 기능'};
+  }catch(e){return {error:e.message||'조회 실패'};}
+ }
+ function panel(box){
+  box.insertAdjacentHTML('beforeend',`<article><h3>주변 검색 · 길 찾기</h3>
+   <input id="trip-area" aria-label="지역" placeholder="지역명 또는 현재 위치"><button id="trip-gps">현재 위치 채우기</button>
+   <input id="trip-place" aria-label="검색어" placeholder="맛집, ATM 또는 목적지"><button id="trip-map">Google 지도 검색</button><button id="trip-route">도보 경로 보기</button>
+   <small>지도 버튼을 누르면 입력한 지역과 검색어가 Google 지도로 전달됩니다. 경로는 정확한 목적지명을 입력하세요.</small><p id="trip-status" role="status"></p></article>
+   <article><h3>원화 환산</h3><input id="trip-sum" type="number" aria-label="외화 금액" placeholder="외화 금액"><input id="trip-code" aria-label="통화 코드" placeholder="KZT, USD, JPY" maxlength="3"><input id="trip-rate" type="number" aria-label="직접 환율" placeholder="선택: 외화 1단위당 원화"><button id="trip-convert">원화로 계산</button><small>환율을 비우면 <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">ExchangeRate-API</a> 조회 · 수수료 제외</small><p id="trip-result" role="status"></p></article>`);
+  const el=id=>box.querySelector('#trip-'+id),val=id=>el(id).value.trim();
+  if(window.MyAI?.trip){
+   const target=el('status').parentElement;
+   const button=(title,fn)=>{const b=document.createElement('button');b.textContent=title;b.onclick=fn;target.append(b);};
+   button('사진 OCR · 양방향 통역',()=>MyAI.trip('reader',''));
+   button('현재 위치부터 도보 안내',()=>val('place')?MyAI.trip('walk',val('place')):el('status').textContent='목적지를 입력하세요.');
+   button('택시 앱 선택',()=>MyAI.trip('taxi',''));
+   button('음악 검색 재생',()=>{const q=prompt('곡명 또는 가수');if(q?.trim())MyAI.trip('music',q.trim());});
+   button('방문 기록 저장',()=>{const place=val('place');if(place&&confirm(place+' 방문을 내 기억에 저장할까요?'))el('status').textContent=MyAI.memory('기억해 방문 '+new Date().toLocaleDateString()+' '+place);});
+  }
+  el('gps').onclick=async e=>{
+   const b=e.currentTarget;b.disabled=true;el('status').textContent='위치 확인 중…';
+   try{const p=await position();el('area').value=p.lat+','+p.lon;el('status').textContent='대략적인 위치입니다. 지도에서 확인하세요.';}
+   catch(err){el('status').textContent=err.message;}finally{b.disabled=false;}
+  };
+  for(const id of ['map','route'])el(id).onclick=()=>{
+   const area=val('area'),q=val('place');
+   if(!q||!area){el('status').textContent='지역과 검색어를 모두 입력하세요.';return;}
+   const route=id==='route',params=route?{origin:area,destination:q,travelmode:'walking'}:{query:q+' '+area};
+   const url='https://www.google.com/maps/'+(route?'dir':'search')+'/?'+new URLSearchParams({api:'1',...params});
+   if(window.MyAI?.trip)MyAI.trip('map',url);else window.open(url,'_blank','noopener,noreferrer');
+  };
+  el('convert').onclick=async e=>{
+   const b=e.currentTarget,out=el('result');b.disabled=true;out.textContent='계산 중…';
+   try{const r=await convert(Number(val('sum')),val('code'),val('rate'));out.textContent=`${r.amount} ${r.currency} ≈ ${r.won.toLocaleString('ko-KR')}원 · ${r.source}`;}
+   catch(err){out.textContent='계산 실패 · 금액, 통화 코드를 확인하거나 환율을 직접 입력하세요.';}finally{b.disabled=false;}
+  };
+ }
+ return {declarations,run,panel,convert};
+})();
+if(typeof window!=='undefined')window.MaMaTravel=Travel;

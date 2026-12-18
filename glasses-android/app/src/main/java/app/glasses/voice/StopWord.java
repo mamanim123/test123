@@ -17,7 +17,7 @@ final class StopWord {
     // 문장 끝에 오면 중지로 보는 말과 뒤에 붙는 어미.
     private static final Pattern TAIL=Pattern.compile(
         "(?:라이브|live|대화|음성|호출)?(?:를|을)?(?:좀)?"
-        +"(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|멈처|멈쳐|취소|중단|그만|종료|들어가)"
+        +"(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|멈처|멈쳐|취소|중단|그만|종료)"
         +"(?:해|해줘|해줄래|해주세요|해요|줘|주세요|요|좀|라|래|라고|할래)*$");
 
     // 실측한 한국어 소형 모델의 오인식 형태. 문장 끝에 왔을 때만 받아 준다.
@@ -37,8 +37,8 @@ final class StopWord {
         String l = localName == null || localName.isEmpty() ? "비서" : localName;
         StringBuilder b = new StringBuilder("[");
         // Live 호출어와 사용자 지정 로컬 호출어, 중지어, 자주 쓰는 명령어를 함께 넣는다.
-        for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "들어가", "라이브 스톱", "라이브 스탑",
-                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가",
+        for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
+                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가", "라이브",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
                 "몇 시", "몇 시야", "시간", "날짜", "요일", "타이머", "알람", "분", "초", "시간", "후", "뒤", "알려", "알려줘", "그만큼", "어때", "뭐야", "있는", "앞에", "건", "안녕", "주세요", "줘"}) {
             if (b.length() > 1) b.append(',');
@@ -66,10 +66,11 @@ final class StopWord {
         // 한글/영문만 남긴다. 띄어쓰기와 문장부호 때문에 판정이 갈리지 않게 한다.
         String t=raw.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
         if(t.isEmpty())return false;
+        if(t.endsWith("들어가")&&(t.contains("라이브")||t.contains("live")||t.contains("대화")||t.contains("음성")))return true;
         if(TAIL.matcher(t).find()){
-            // "들어가"·"종료"는 일상 말에도 흔히 나온다("저기 들어가", "회의 종료").
-            // 이 둘은 발화가 짧을 때만 종료로 본다.
-            if((t.endsWith("들어가")||t.endsWith("종료"))&&raw.split("\\s+").length>3)return false;
+            // "종료"는 일상 말에도 흔히 나온다("회의 종료"). 발화가 짧을 때만 종료로 본다.
+            // "들어가"는 '음악 들어가 줘'(=음악 틀어줘 오인식) 때문에 중지어에서 뺐다.
+            if(t.endsWith("종료")&&raw.split("\\s+").length>3)return false;
             return true;
         }
         for(String w:MISHEARD)if(t.endsWith(w))return true;

@@ -1,6 +1,117 @@
 # MaMa-AI
 
-## Android V4.53 · 번역 메뉴 찍기·말하기 우선, 동시통역, 사진 번역 낭독 (최신)
+## Android V4.64 · 음성 도구(찾아줘·내비·음악) 안정화, 진단 로그, 네이버 지도 우선 내비 (최신)
+
+**현재 USB 실기 설치 버전:** `app.glasses.voice` V4.64 (`versionCode` 104)
+**확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)
+**빌드·시험:** `BUILD SUCCESSFUL`, v2 서명 검증 통과, `adb install -r` Success
+
+V4.57~V4.64 구간의 작업 기록이다. 방향은 **"말로만 하고 실행이 안 되는" 증상을 로그로 잡아내고, 찾아줘·내비·음악 세 가지 음성 명령이 Live 경로와 로컬 경로에서 똑같이 동작하게 만드는 것**이다.
+
+### 1. Live 음성 도구 3종 추가 (`Realtime.java`, `PhoneTools.java`)
+
+V4.56까지 안드로이드 Live 경로에는 지도·음악 도구가 아예 없었다(웹 대시보드 경로에만 있었다).
+
+| 도구 | 동작 |
+|---|---|
+| `search_place` | "○○ 찾아줘" → Google 지도 검색 화면을 연다 |
+| `navigate` | "○○ 네비 실행/길안내" → 지도 앱 길안내를 시작한다 |
+| `play_music` | 삼성뮤직 → 유튜브뮤직 → FLO 순으로 재생. 곡명이 없으면 이어듣기 |
+
+`systemInstruction`에도 "'~찾아줘'는 `search_place`, '~로 가줘·네비'는 `navigate`, '음악 틀어줘'는 `play_music`을 부르고 결과만 짧게 말하라"는 문구를 넣었다.
+
+### 2. 진단 로그를 logcat에 남기게 함 (`Listen.java`, `Commands.java`)
+
+증상: `adb logcat`에 앱 로그가 한 줄도 없었다.
+
+- 원인: `Listen.logEvent()`가 SharedPreferences(`diagnostics_v1`)에만 쓰고 `Log.i`를 쓰지 않았다. `LiveTools` 로그는 AI가 도구를 부를 때만 찍혔다.
+- 조치: `logEvent()`에 `Log.i("MaMaDiag", …)` 추가, `Commands.handle()`에 `Log.i("MaMaCmd", "local command: …")` 추가.
+- 이제 아래 태그로 전 구간을 볼 수 있다: `adb logcat -s MaMaDiag MaMaCmd LiveTools`
+
+### 3. Live 세션이 20초 만에 스스로 꺼지던 문제 (`Realtime.java`)
+
+로그에 `Live 종료 · 무활동 20003ms`가 찍혔다. `now-activity >= (phase.isEmpty()?20000:50000)` 조건 때문에 20초 무발화면 세션이 닫혀, 정작 명령을 말할 때는 AI가 도구를 부를 기회 자체가 없었다. → 무활동 한도를 **120초**로 늘렸다(최대 세션 5분 제한은 유지).
+
+### 4. 호출어 서비스가 예외로 죽던 문제 (`Listen.java`)
+
+- 진단 기록에 `오디오 연결 끊김 · 복구 시도(21/20)`가 남아 있었고 `losses > MAX_LOSSES(20)`이면 `throw lost`로 서비스가 종료됐다.
+- 블루투스 통화 장치가 사라지면 `getAvailableCommunicationDevices()`의 `orElseThrow(Lost::new)`가 즉시 실패했다.
+- 조치: ⑴ 요청 장치가 없으면 **쓸 수 있는 다른 출력 장치로 자동 전환**(`요청 장치 없음 · 대체 장치로 전환`), ⑵ 한도 초과 시에도 **죽지 않고 호출어 대기를 계속 유지**.
+
+### 5. 로컬 경로를 Live와 같은 실행기로 통일 (`Commands.java`, `PhoneTools.java`)
+
+증상: "군산시청 찾아줘"가 `로컬에서 처리할 수 있는 말이 아니에요`로 끝났다.
+
+- 원인: 로컬 패턴이 `(길|지도|내비)(찾아|열어|안내해)` 뿐이라 "찾아줘" 단독 명령이 매칭되지 않았다.
+- 조치: `~(을/를) 찾아/검색해/검색` 분기를 추가해 `PhoneTools.searchPlace()`를 호출. 길안내·음악도 각각 `PhoneTools.navigate()` / `PhoneTools.playMusic()`로 통일했다.
+- 로컬 실행 로그: `local navigate -> …`, `local place search -> …`, `local music play (resume) -> …`
+
+### 6. 음악이 듣던 상태가 아니라 처음부터 재생되던 문제 (`PhoneTools.java`)
+
+- 원인: 로컬 "음악 틀어줘"가 삼성뮤직 **`MusicActivity`를 새로 실행**해 재생 목록·이어듣기 상태가 초기화됐다. Live `play_music`도 곡명이 있으면 `MEDIA_PLAY_FROM_SEARCH`로 새로 검색했다.
+- 조치: 곡명 없는 "음악 틀어줘"는 **재생키(`KEYCODE_MEDIA_PLAY`)만 전송**하고 1.2초 안에 `isMusicActive`를 확인해 이어듣기. 재생 중인 곡이 없을 때만 삼성뮤직 → 유튜브뮤직 → FLO 순으로 앱을 연다.
+- 실기 확인: 일시정지 → 재개 시 position `26550ms → 26553ms`로 **처음으로 돌아가지 않고 이어서 재생**됨.
+
+### 7. "음악 들어가 줘" 오인식으로 Live가 끊기던 문제 (`StopWord.java`, `Listen.java`)
+
+증상: "음악 틀어줘"를 말하면 Live가 종료되고 음악이 PAUSED로 밀렸다.
+
+- 원인: Vosk가 "음악 틀어줘"를 **"음악 들어가 줘"로 오인식**했고, `StopWord`의 중지어 목록에 있던 **`들어가`**에 걸려 `Live 종료 · 로컬 중지어 감지`가 됐다.
+- 조치: **`들어가`를 중지어에서 제외**(`라이브 들어가`만 인정). `Listen`이 Live 종료 직후·로컬 답변 후에 `PhoneTools.resumeIfStopped()`로 **멈춘 음악을 재생키로 되살리게** 했다(`music kept playing` 로그). "음악 일시정지" 명령 때는 `forgetMusic()`으로 기억을 해제한다.
+
+### 8. 국내에서 구글 지도 자동차 경로가 계산되지 않던 문제 → 네이버 지도 우선 (`PhoneTools.java`)
+
+기기에서 직접 확인한 결과:
+
+| 시험 | 결과 |
+|---|---|
+| `google.navigation:q=군산시청` | ❌ 지도는 열리지만 **"경로를 찾을 수 없음"** |
+| `google.navigation:q=좌표&mode=d` | ❌ 동일 |
+| 같은 URL `travelmode=transit` | ✅ 1시간 19분 · ₩1,650 정상 계산 |
+| `nmap://navigation?dlat=..&dlng=..&dname=..` | ✅ **즉시 길안내 시작**(98m · 월명로 · 안내종료 표시) |
+| `kakaomap://route?ep=..&by=CAR` | ⚠️ 경로 요약 후 `안내시작` 버튼을 눌러야 함 |
+| `tmap://route?goalname=..` | ⚠️ 첫 실행 시 권한 안내·로그인 화면이 먼저 뜸 |
+
+- 원인: 국내 지도 데이터 반출 제한으로 구글 지도가 **자동차·도보 경로를 계산하지 못한다**(대중교통만 가능).
+- 조치: `navigate`가 목적지를 `Geocoder`로 좌표로 바꿔 **네이버 지도 즉시 안내** → (실패 시) 카카오맵 → 구글 지도 순으로 시도한다. 좌표를 못 얻어도 이름만으로 네이버 지도가 안내를 시작한다.
+- 로그: `navigate -> naver (35.96760,126.73670)` / `navigate -> kakao` / `navigate -> google` / `search_place -> 군산시청`
+- 필요한 프로그램은 모두 폰에 있었다: Google 지도 26.49.00, Play 서비스 26.48.32, Google TTS, `location_mode=3`, 지도 위치 권한 FINE/COARSE 승인, LTE 연결.
+
+### 9. GPS 1회 승인 (`AndroidManifest.xml`, `Main.java`)
+
+- 매니페스트에 `ACCESS_FINE_LOCATION` 추가(기존엔 `ACCESS_COARSE_LOCATION`만 있었다).
+- `Main.java`의 위치 요청을 **FINE+COARSE 동시 요청**으로 변경 → 한 번 승인하면 앱을 다시 열어도 유지된다.
+
+### 10. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| 빌드 | ✅ V4.64 (`versionCode` 104) |
+| 서명 | ✅ v2 서명 통과 |
+| 설치 | ✅ `adb install -r` 성공 |
+| 실행 | ✅ `app.glasses.voice/.Main` 최상위 |
+| 로그 출력 | ✅ `MaMaDiag` 태그로 정상 출력 확인 |
+| 지도 검색 인텐트 | ✅ Google Maps `MapsActivity` 열림 |
+| 내비 인텐트 | ✅ 네이버 지도에서 즉시 길안내 시작 확인 |
+| 삼성뮤직 재생 | ✅ `media_session` `state=PLAYING` |
+| 이어듣기 | ✅ 일시정지 26550ms → 재개 26553ms |
+
+**남은 확인:** 실제 음성("마마야 군산시청 네비 실행해줘")으로 `LiveTools: navigate -> naver` 로그를 아직 확인하지 못했다. 말씀하신 뒤 `adb logcat -s MaMaDiag MaMaCmd LiveTools`로 확인한다.
+
+**사용 방법:**
+1. 휴대폰에서 MaMa-AI 실행 → **"말로 대화하기"** (권한 창이 뜨면 위치·마이크 허용)
+2. "마마야, 군산시청 찾아줘" → 구글 지도 검색
+3. "마마야, 군산시청 네비 실행해줘" → 네이버 지도에서 즉시 길안내
+4. 길안내 중 "마마야, 음악 틀어줘" → 삼성뮤직 재생, 내비는 계속
+5. PC에서 `adb logcat -s MaMaDiag MaMaCmd LiveTools`
+
+**내비 음성이 안 들리면:** 설정 > 일반 > 텍스트 음성 변환에서 기본 엔진을 **Google TTS**로 지정하고 한국어 음성 데이터를 설치한다.
+
+**수정 파일:** `Realtime.java`, `PhoneTools.java`, `Commands.java`, `Listen.java`, `StopWord.java`, `Main.java`, `AndroidManifest.xml`, `version-code.txt`
+
+---
+
+## Android V4.53 · 번역 메뉴 찍기·말하기 우선, 동시통역, 사진 번역 낭독
 
 **현재 USB 실기 설치 확인:** `app.glasses.voice` V4.53 (`versionCode` 상향)  
 **확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)  

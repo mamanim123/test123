@@ -218,6 +218,9 @@ public class Listen extends Service {
      rec.release();rec=null;realtime=null;
      if(decoder!=null)decoder.reset();
      logEvent("Live 마이크 해제 · 로컬 입력 복귀 준비");
+     // Live가 닫히면서 통화 오디오로 돌아가면 재생 중이던 음악이 멈춘다. 다시 재생한다.
+     try{Thread.sleep(400);}catch(InterruptedException ignored){}
+     PhoneTools.resumeIfStopped(this);
     }
     if(stopped)return;
     // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 호출어 대기로 돌아간다.
@@ -393,6 +396,7 @@ public class Listen extends Service {
       if(mediaKey!=0){
        audio.dispatchMediaKeyEvent(new android.view.KeyEvent(0,mediaKey));
        audio.dispatchMediaKeyEvent(new android.view.KeyEvent(1,mediaKey));
+       if(mediaKey==127)PhoneTools.forgetMusic();
        reply="음악 앱에 요청했어요.";
       }
       if(reply==null)reply=Notebook.command(this,q);
@@ -410,6 +414,7 @@ public class Listen extends Service {
       }
       if(once){state="한 번 질문 완료";return;}
       // 답변 뒤 후속 허용 시간을 열지 않고 즉시 사용자 지정 호출어 대기로 복귀한다.
+      PhoneTools.resumeIfStopped(this);
       waitingWake=automatic;state=localName+"야 · 로컬 호출 대기";
       deadline=SystemClock.elapsedRealtime()+30000;break;
      }
