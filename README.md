@@ -1,6 +1,67 @@
 # MaMa-AI
 
-## Android V4.64 · 음성 도구(찾아줘·내비·음악) 안정화, 진단 로그, 네이버 지도 우선 내비 (최신)
+## Android V4.66 · 음성 도구에 현재 위치·환율·날씨 추가 (최신)
+
+**현재 USB 실기 설치 버전:** `app.glasses.voice` V4.66 (`versionCode` 106)
+**확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)
+**빌드·시험:** `BUILD SUCCESSFUL`, v2 서명 검증 통과, `adb install -r` Success
+
+영상에서 쓰인 기능 중 **아직 음성으로 되지 않던 3가지(현재 위치, 외화 환산, 날씨)** 를 Live 도구와 로컬 명령 양쪽에 붙인 기록이다.
+
+### 1. Live 음성 도구 3종 추가 (`Realtime.java`, `PhoneTools.java`)
+
+| 도구 | 동작 | 결과 문장 예 |
+|---|---|---|
+| `get_location` | 위치 권한 확인 → 2분 내 최근 좌표 재사용, 없으면 5초 단일 측위 → `Geocoder`로 주소 변환 | "위도 35.9676, 경도 126.7367 (전북특별자치도 군산시 …) 입니다" |
+| `convert_currency` | `open.er-api.com/v6/latest/USD` 비율로 원화 환산 | "15,000 KZT는 약 43,480원입니다 (1 KZT = 2.90원 · 기준 …)" |
+| `get_weather` | `open-meteo.com` 현재 기온·체감온도·WMO 코드를 한글 하늘상태로 변환 | "지금 기온은 5.0도 (체감 -0.1도), 조금 흐림입니다" |
+
+- `functionDeclarations`에 3개를 추가하고 `systemInstruction`에 "현재 위치·주소는 `get_location`, 외화 원화 환산은 `convert_currency`, 지금 날씨·기온은 `get_weather`를 반드시 사용하세요" 문구를 넣었다.
+- 로그: `LiveTools: location -> …`, `LiveTools: weather -> …`, `LiveTools: convert_currency -> …`
+
+### 2. 로컬 명령에도 같은 3기능 (`Commands.java`)
+
+Live 세션이 닫혀 있어도 동일하게 동작한다.
+
+| 명령어 | 분기 |
+|---|---|
+| `날씨`·`기온`·`더워`·`추워`·`춥` | `PhoneTools.weather(service)` |
+| `현재위치`·`내위치`·`지금위치`·`여기어디`·`지금어디`·`어디야` | `PhoneTools.location(service)` — "군산시청 어디 있어" 같은 장소 검색을 가로채지 않도록 `^(여기|지금|현재|내가)?어디(야|…)$` 정규식으로 범위를 좁혔다 |
+| `환율`·`환전`·`원화로` + 통화명(달러·엔·위안·유로·텡게·바트·동·파운드) + 금액 | `PhoneTools.convertCurrency(service, amount, code)` |
+
+- **한국어 금액 파서 `koreanAmount()` 추가**: "만 오천 텡게", "삼만", "1만5천" 같은 표현을 숫자로 읽는다. 숫자가 없으면 이 파서로 금액을 얻는다.
+- 로그: `MaMaCmd: local weather / local location / local convert_currency -> <금액> <통화>`
+
+### 3. 검증 결과 (V4.66, versionCode 106)
+
+| 항목 | 결과 |
+|---|---|
+| APK 빌드 | ✅ `BUILD SUCCESSFUL` |
+| 서명 | ✅ v2 서명 통과 |
+| USB 설치 | ✅ `Streamed Install Success` |
+| 치명 오류 | ✅ 없음 (`AndroidRuntime:E` 비어 있음) |
+| 위치 권한 | ✅ FINE/COARSE 승인 (`pm grant`) |
+| 날씨 API 실측 | ✅ 기온 5.0도, 체감 -0.1도, 코드 2(조금 흐림) — 군산 좌표 |
+| 환율 API 실측 | ✅ `result=success`, KRW 1342.948 / KZT 463.573 → 1 KZT ≈ 2.90원 |
+
+### 4. 아직 확인 못 한 것
+
+- 실제 음성으로 3기능을 말해 호출해 보지는 못했다(마이크에 말소리를 넣을 수 없어 API 응답·권한·빌드를 검증).
+- `Geocoder` 주소 변환은 기기에서 직접 실행해 보지 못했다. 실패해도 위도·경도는 그대로 알려주도록 만들어 두었다.
+
+### 5. 확인 방법
+
+1. 휴대폰에서 MaMa-AI 실행 → **"말로 대화하기"**.
+2. "마마야, 지금 어디야?" / "날씨 어때?" / "만 오천 텡게 원화로 바꿔줘" 라고 말한다.
+3. PC에서 `adb logcat -s MaMaDiag MaMaCmd LiveTools` 로 어느 경로로 처리됐는지 확인한다.
+
+### 6. 수정 파일
+
+`glasses-android/app/src/main/java/app/glasses/voice/PhoneTools.java` · `Realtime.java` · `Commands.java` · `glasses-android/version-code.txt`
+
+---
+
+## Android V4.64 · 음성 도구(찾아줘·내비·음악) 안정화, 진단 로그, 네이버 지도 우선 내비
 
 **현재 USB 실기 설치 버전:** `app.glasses.voice` V4.64 (`versionCode` 104)
 **확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)
