@@ -183,7 +183,8 @@ public class Listen extends Service {
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id)||stopped)throw new Lost();
-    String question="";
+    String question=intent.getStringExtra("question");
+    if(question==null)question="";
     failure="실시간 대화 마이크 준비 실패";
     int rate=provider==5?24000:16000;
     int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -200,7 +201,8 @@ public class Listen extends Service {
     // 16kHz 라우트에서도 중지 판정기가 돌아야 한다. 예전에는 rate==16000이면 null을 넘겨
     // Realtime.stopWord()가 아예 호출되지 않아 "스톱"이 한 번도 잡히지 않았다.
     Recognizer stop24=rate==16000?null:new Recognizer(model,rate,StopWord.grammar(wakeName));
-    Recognizer stopUse=stop24!=null?stop24:decoder;
+    // 종료 전용 문법과 호출어 대기 상태를 공유하지 않는다.
+    Recognizer stopUse=stop24;
     if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
     try{
      logEvent("Live 연결 시도");
@@ -210,12 +212,15 @@ public class Listen extends Service {
      // 호출어 인식기(decoder)는 계속 쓰므로 새로 만든 것만 닫는다.
      if(stopUse!=stop24&&stopUse!=decoder)try{stopUse.close();}catch(Exception ignored){}
      if(stop24!=null)try{stop24.close();}catch(Exception ignored){}
-     rec.release();rec=null;realtime=null;decoder.reset();
+     try{rec.stop();}catch(IllegalStateException ignored){}
+     rec.release();rec=null;realtime=null;
+     if(decoder!=null)decoder.reset();
+     logEvent("Live 마이크 해제 · 로컬 입력 복귀 준비");
     }
     if(stopped)return;
     // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 호출어 대기로 돌아간다.
     boolean stoppedLive="라이브 중지".equals(state);
-    provider=0;decoder.reset();
+    provider=0;
     // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
     automatic=true;
     state=stoppedLive?"라이브 중지됨 · "+localWakeName+"야 로컬 호출 대기":"라이브 종료 · "+localWakeName+"야 로컬 호출 대기";
@@ -246,6 +251,8 @@ public class Listen extends Service {
      if(!selected(audio,id))throw new Lost();
      if(rec==null){rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));applyMic(audio,rec);}
      rec.startRecording();for(int i=0;i<30&&!routed(audio,id,rec);i++)Thread.sleep(100);
+     if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new Lost();
+     boolean firstWakeFrame=true;
      if(!routed(audio,id,rec))throw new Lost();
      if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":" · "+localName+"야 호출 대기")));
      while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
@@ -265,6 +272,7 @@ public class Listen extends Service {
        if(utterance.size()+size>16000*2*12)utterance.reset();
        utterance.write(frame,0,size);
       }
+      if(firstWakeFrame&&size>0){logEvent("로컬 호출어 인식기 · 마이크 입력 재개");firstWakeFrame=false;}
       if(!decoder.acceptWaveForm(frame,size)){
        if(!new JSONObject(decoder.getPartialResult()).optString("partial").isEmpty())state="음성 인식 중";
        continue;

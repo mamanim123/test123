@@ -66,10 +66,14 @@ async def main():
             nonlocal audio_bytes
             while True:
                 try:
-                    msg = await asyncio.wait_for(ws.recv(), 12)
+                    msg = await asyncio.wait_for(ws.recv(), 20)
                 except asyncio.TimeoutError:
                     return
-                m = json.loads(msg.decode("utf-8", "replace") if isinstance(msg, bytes) else msg)
+                raw_text = msg.decode("utf-8", "replace") if isinstance(msg, bytes) else msg
+                m = json.loads(raw_text)
+                keys = [k for k in m.keys() if k != "serverContent"]
+                if keys:
+                    print("  수신 키:", keys, raw_text[:240].replace("\n", " "))
                 if "toolCall" in m:
                     calls = m["toolCall"].get("functionCalls", [])
                     tools.extend(c.get("name") for c in calls)
@@ -96,7 +100,9 @@ async def main():
                 "mimeType": "audio/pcm;rate=16000",
                 "data": base64.b64encode(pcm[i:i + 3200]).decode()}}}))
             await asyncio.sleep(0.1)
-        await asyncio.wait_for(task, 40)
+        # 발화가 끝났음을 알려 모델이 턴을 마무리하게 한다.
+        await ws.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
+        await asyncio.wait_for(task, 60)
 
     text = "".join(said).strip()
     print("들은말:", "".join(heard).strip()[:200])

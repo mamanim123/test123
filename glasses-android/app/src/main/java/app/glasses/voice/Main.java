@@ -171,6 +171,7 @@ public class Main extends Activity {
     private String userRouteKey="",userMicKey="",backupKey="";
     private volatile boolean audioTesting;
     private boolean lastCamera,lastOnce;
+    private String lastQuestion="";
     private final AudioProbe audioProbe=new AudioProbe();
     private static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
@@ -200,7 +201,7 @@ public class Main extends Activity {
         userMicKey=p.getString("userMicKey","");
     }
     static volatile String lastPhotoNote="";
-    private static final class TurnSync{long id;String h,s,shot;boolean end;}
+    private static final class TurnSync{long id;String h,s,shot,translation="";boolean end;}
     private static final java.util.List<TurnSync> recentTurns=new java.util.ArrayList<>();
     @Override public void onResume(){
         super.onResume();
@@ -229,6 +230,9 @@ public class Main extends Activity {
         liveText(id,h,s,end,"");
     }
     static void liveText(long id,String h,String s,boolean end,String shot){
+        liveText(id,h,s,end,shot,"");
+    }
+    static void liveText(long id,String h,String s,boolean end,String shot,String translation){
         synchronized(recentTurns){
             TurnSync target=null;
             for(TurnSync t:recentTurns)if(t.id==id){target=t;break;}
@@ -239,6 +243,7 @@ public class Main extends Activity {
             }
             target.h=h==null?"":h;target.s=s==null?"":s;target.end=end;
             if(shot!=null&&!shot.isEmpty())target.shot=shot;
+            if(!translation.isEmpty())target.translation=translation;
             int shots=0;
             for(int i=recentTurns.size()-1;i>=0;i--){
                 TurnSync t=recentTurns.get(i);
@@ -246,19 +251,19 @@ public class Main extends Activity {
             }
         }
         Main m=ui==null?null:ui.get();
-        if(m!=null)m.runOnUiThread(()->m.js("window.LiveTalk?.nativeTurn('"+id+"',"+JSONObject.quote(h)+","+JSONObject.quote(s)+","+end+","+JSONObject.quote(shot==null?"":shot)+")"));
+        if(m!=null)m.runOnUiThread(()->m.js("window.LiveTalk?.nativeTurn('"+id+"',"+JSONObject.quote(h)+","+JSONObject.quote(s)+","+end+","+JSONObject.quote(shot==null?"":shot)+","+JSONObject.quote(translation)+")"));
     }
     void flushLiveTurns(){
         java.util.List<TurnSync> copy=new java.util.ArrayList<>();
         synchronized(recentTurns){
             for(TurnSync t:recentTurns){
-                TurnSync c=new TurnSync();c.id=t.id;c.h=t.h;c.s=t.s;c.end=t.end;c.shot=t.shot;copy.add(c);
+                TurnSync c=new TurnSync();c.id=t.id;c.h=t.h;c.s=t.s;c.end=t.end;c.shot=t.shot;c.translation=t.translation;copy.add(c);
             }
         }
         if(copy.isEmpty())return;
         runOnUiThread(()->{
             for(TurnSync t:copy){
-                js("window.LiveTalk?.nativeTurn('"+t.id+"',"+JSONObject.quote(t.h)+","+JSONObject.quote(t.s)+","+t.end+","+JSONObject.quote(t.shot==null?"":t.shot)+")");
+                js("window.LiveTalk?.nativeTurn('"+t.id+"',"+JSONObject.quote(t.h)+","+JSONObject.quote(t.s)+","+t.end+","+JSONObject.quote(t.shot==null?"":t.shot)+","+JSONObject.quote(t.translation)+")");
             }
         });
     }
@@ -635,6 +640,13 @@ public class Main extends Activity {
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("image/*"),photoPrompt.isEmpty()?52:51);
             }
+            // 카메라로 바로 찍은 사진을 번역·질문한다. 결과는 대화 화면으로 돌아간다.
+            case "photoAsk" -> PhotoQuestion.ask(this,data.optString("prompt"),data.optString("image"));
+            // 문장 번역 입력칸의 마이크 버튼. 한 번 듣고 글자로 돌려준다.
+            case "dictate" -> new Thread(()->{
+                String text=AndroidSpeech.listen(this);
+                js("if(typeof Phone!=='undefined'&&Phone.dictated)Phone.dictated("+JSONObject.quote(text==null?"":text)+","+JSONObject.quote(AndroidSpeech.lastError)+")");
+            }).start();
             case "exit" -> moveTaskToBack(true);
         }
     }
@@ -783,6 +795,8 @@ public class Main extends Activity {
         if(change&&!Listen.active()){saveLive(target);return;}
         boolean auto=action.equals("auto")||(change&&Listen.automatic);
         boolean camera=stream&&provider==1&&data.optBoolean("camera");
+        // 대시보드에서 동시통역을 누르면 첫 발화로 통역 모드를 켠다.
+        lastQuestion=data.optString("question");
         nextAuto=auto;nextLive=target;
         switching="음성 시작 확인 중";
         int ticket=++switchId;
@@ -836,6 +850,7 @@ public class Main extends Activity {
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
             .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)
+            .putExtra("question",stream?lastQuestion:"")
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);

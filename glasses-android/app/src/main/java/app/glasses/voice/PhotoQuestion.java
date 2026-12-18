@@ -56,6 +56,22 @@ final class PhotoQuestion {
                 }).show();
         }).show();
     }
+    /** 이미 찍어 둔 사진(base64 JPEG)을 질문과 함께 보낸다. 결과는 대화 화면(Phone.answer)으로 돌려준다. */
+    static void ask(Main m,String prompt,String base64){
+        if(prompt==null||base64==null||base64.isEmpty())return;
+        int id=m.provider;String model=m.model,key=m.key;
+        if((id!=1&&id!=2)||!model.matches("[a-zA-Z0-9._-]+")||key.isEmpty()){
+            m.answer("설정에서 일반 Gemini 또는 GPT를 연결하세요.");return;
+        }
+        m.status.setText("사진 번역 중…");
+        new Thread(()->{
+            String answer;
+            try{answer=m.photoClient.ask(id,model,key,prompt,base64);}
+            catch(Exception e){answer="요청 실패 · 사진 형식, 키와 모델을 확인하세요.";}
+            m.runOnUiThread(()->{if(!m.isDestroyed()&&!m.isFinishing())m.status.setText("요청 종료");});
+            m.answer(answer);
+        }).start();
+    }
     static void confirm(Main m,String prompt,Uri uri){
         if(prompt==null)return;
         int id=m.provider;
