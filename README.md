@@ -1,6 +1,113 @@
 # MaMa-AI
 
-## Android V4.51 · 음성 통역·사진 번역과 촬영 판정 개선 (최신)
+## Android V4.53 · 번역 메뉴 찍기·말하기 우선, 동시통역, 사진 번역 낭독 (최신)
+
+**현재 USB 실기 설치 확인:** `app.glasses.voice` V4.53 (`versionCode` 상향)  
+**확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)  
+**빌드·시험:** `BUILD SUCCESSFUL`, v2 서명 검증 `true`, `adb install -r` Success, `node --test` 51건, Python 74건(56 + 18) 통과
+
+V4.51 이후의 작업 기록이다. 방향은 **번역 메뉴에서 입력을 먼저 요구하지 않게 하는 것**(찍기·말하기 우선), **동시통역을 버튼으로 노출**, 그리고 **사진 번역 결과를 소리로도 읽어 주는 것**이다.
+
+### 1. 번역 메뉴를 "찍기 / 말하기" 우선으로 (`toolbox.js`, `dashboard.js`, `android-ui.js`, `wake.js`)
+
+증상: 홈 → 번역 메뉴의 사진 번역은 앨범 선택만 가능했고, 문장 번역·회의록 정리는 입력칸에 글을 직접 타이핑해야 했다.
+
+| 메뉴 | 이전 | 이후 (V4.52) |
+|---|---|---|
+| 사진 번역 | `selectPhoto`로 파일 선택기만 | **지금 찍어서 번역**이 기본 버튼(`Cam.capture()`), **앨범에서 고르기**는 보조 버튼 |
+| 문장 번역 | 입력칸에 프롬프트만 채움 | `#ask` 폼에 **말하기** 버튼(`id="dictate"`) 추가 |
+| 회의록 정리 | 글 입력만 | 기존 유지(녹음 요약은 미구현) |
+
+- **휴대폰**: `말하기` → `Phone.send('dictate')` → Android 음성 인식 결과를 `Phone.dictated(text, error)`로 받아 입력칸에 채우고 `보내기` 안내
+- **PC**: `wake.js`가 `#dictate`에서 브라우저 음성 인식을 시작
+- 홈 번역 버튼 문구를 `찍어서 번역 · 말해서 번역 · 동시통역`으로 교체
+
+### 2. 동시통역 버튼과 음성 파일 시험 (`toolbox.js`, `Main.java`, `Listen.java`, `tests/live_translate_audio.py`)
+
+V4.51까지 통역은 Android 음성 경로(`Realtime.java`의 `set_interpreter`)에만 있었고 대시보드에는 버튼이 없었다(`준비 중 · 양방향 통역, 실시간 자막, 회의 녹음` 문구만 존재).
+
+- 번역과 회의 메뉴에 **동시통역** 버튼 추가 — 상대 언어를 물은 뒤 `voice` 액션으로 Live 통역을 시작
+- `Main.java`에 `photoAsk`(사진 번역)·`dictate`(문장 입력칸 마이크) 액션, `lastQuestion` 필드 추가
+- `Listen.java`가 서비스 시작 시 `question` 인텐트를 읽어 Live 첫 발화로 넘김
+- `PhotoQuestion.ask(m, prompt, base64)` 신설 — 이미 찍은 사진을 질문과 함께 보내고 결과를 **대화 화면**으로 반환
+
+**음성 파일 시험 결과** (`tests/live_translate_audio.py`, 프랑스어 WAV 2.5초 → Gemini Live `models/gemini-4-live`):
+
+```text
+들은말: Bonjour, comment ça va ?
+번역: 안녕하세요, 어떻게 지내세요?
+번역 오디오 바이트: 99844 · 도구 호출: 없음
+LIVE_TRANSLATE OK
+```
+
+- 시험 스크립트 문제 2건을 함께 고쳤다: `websockets` 17.x가 `recv()`에서 **바이트**를 돌려주는 처리, 발화 종료 신호(`audioStreamEnd`) 미전송으로 서버가 턴을 닫지 않던 문제
+
+### 3. 사진 번역 결과 낭독(TTS) (`Main.java`, `PhotoQuestion.java`)
+
+증상: **지금 찍어서 번역**을 쓰면 결과가 글자로만 나오고 소리가 나지 않았다.
+
+- 원인: PC 경로는 `ai.js`의 `speechSynthesis.speak()`로 읽지만, 휴대폰은 `Phone.send('photoAsk')` → `PhotoQuestion.ask()` → `m.answer()`가 **말풍선만** 그리고 낭독 호출이 없었다. `PhotoQuestion.java`에는 `speak`/`TextToSpeech` 호출이 한 건도 없었다.
+- `Main.java`에 `TextToSpeech` 필드(`speech`, `speechReady`)와 **`speak(String)`** 신설(Locale.KOREAN, 1000자 제한, `QUEUE_FLUSH`), `stopSpeaking()` 추가, `onDestroy()`에서 `stop()/shutdown()` 정리
+- `PhotoQuestion.ask()`(지금 찍어서 번역)와 `confirm()`(앨범에서 고르기) 성공 시 `m.speak(answer)` 호출. `"요청 실패…"` 문구는 읽지 않음
+- 낭독을 `Listen` 서비스가 아닌 `Main`에 둔 이유: `photoAsk`는 Live·로컬 음성 세션과 무관하게 동작하므로 세션 수명에 묶으면 소리가 나지 않을 수 있다
+
+### 4. 수정 중 발견해 고친 빌드 오류 (`Main.java`)
+
+| 오류 | 조치 |
+|---|---|
+| `stream` 변수명 불일치 | `start()`의 변수명을 `streaming`으로 통일 |
+| `PhotoQuestion.ask`에서 `m.answer()` 호출 불가 | `answer(String)`을 `private` → 패키지 공개로 변경 |
+
+### 5. 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| JS 문법 (`dashboard.js`·`android-ui.js`·`toolbox.js`·`wake.js`) | ✅ 이상 없음 |
+| Node 자동 시험 | ✅ **51건 통과** |
+| `bt_bridge_test.py` | ✅ **56건 통과** |
+| `tests/test_*.py` | ✅ **18건 통과** |
+| 동시통역 음성 파일 시험 | ✅ `LIVE_TRANSLATE OK` (프랑스어 → 한국어) |
+| APK 빌드 | ✅ `BUILD SUCCESSFUL`, V4.52 → V4.53, **v2 서명 검증 `true`** |
+| 휴대폰 설치 | ✅ `Success` (R3CXA0PPGAK, `adb install -r`) |
+| 앱 실행 | ✅ 프로세스 정상(pid 18841), 실행 직후 `FATAL`/`TextToSpeech` 오류 없음 |
+| 실제 소리·발음 | 🟡 실기 확인 필요 |
+
+**실기 진단 일지에서 확인한 사진 번역 성공 기록** (V4.52 빌드 전 세션):
+
+```text
+09:57:39  사진 #…750 촬영 요청
+09:57:40  Live 사진 처리 · 음성 전송 일시 중단
+09:57:42  사진 #…750 촬영 2153ms · 분석 시작
+09:57:55  사진 #…750 분석 13263ms · 총 15520ms
+09:57:55  Live 사진 처리 · 음성 전송 재개
+```
+
+V4.51의 촬영 판정 수정이 실기에서 동작했고, 촬영 중 음성 전송 중단·재개도 정상 작동했다.
+
+**백업:** `archive\backups\20261218-0230\`(`toolbox.js`·`dashboard.js`·`android-ui.js`), `archive\backups\20261218-031524\`(`Main.java`), `archive\backups\20261218-031529\`(`PhotoQuestion.java`)
+
+### 6. 사용 방법 (모바일, V4.53)
+
+1. 홈 → **번역** 버튼
+2. **지금 찍어서 번역** → 카메라가 바로 열리고, 촬영 후 번역 결과가 대화 화면에 표시되며 **소리로도 읽힘**
+3. **앨범에서 고르기** → 저장된 사진으로 번역(동일하게 낭독)
+4. **문장 번역** → 입력칸 옆 **말하기** → 말하면 입력칸에 채워짐 → **보내기**
+5. **동시통역** → 상대 언어 입력(예: 일본어) → 휴대폰이면 Live 통역 시작
+
+### 7. 남은 것
+
+- **오디오 연결 끊김 반복** — 10:15:05~10:16:00에 `오디오 연결 끊김 · 복구 시도(1/20 … 21/20)`이 3초 간격으로 기록. 20회를 넘겨서도 재시도해 **복구 루프에 상한이 걸리지 않은 상태**로 보임
+- **음성 인식 실패 코드 7** — 10:12:29 / 10:12:37 `음성 인식 실패 · 코드 7 → 오프라인 인식 전환`(기존 문제)
+- **로컬 중지어 오인식** — 촬영 직후 일반 발화를 종료 명령으로 잘못 인식해 Live가 끊기는 문제. 원인 미확정
+- **오디오 장치 전환 실패** — `Listen.runLoop:237` `Optional.orElseThrow`
+- **PC 대시보드 동시통역** — `live-talk.js`에 통역 도구가 없어 PC에서 누르면 아직 알림만 뜬다(휴대폰에서만 실제 시작)
+- **통역 중 TTS 겹침 가능성** — 동시통역 중 사진 번역을 하면 모델 음성과 TTS가 겹칠 수 있음(조건 미구현)
+- **회의록 정리** — 녹음·요약 자동화는 아직 미구현
+- 실제 발화 인식·번역 정확도, TTS 소리 크기·발음, 한글 번역 좌표 정렬은 실기 확인 필요
+
+---
+
+## Android V4.51 · 음성 통역·사진 번역과 촬영 판정 개선
 
 **현재 USB 실기 설치 확인:** `app.glasses.voice` V4.51 (`versionCode=91`)  
 **확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)  
