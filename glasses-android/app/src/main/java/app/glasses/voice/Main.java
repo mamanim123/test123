@@ -144,6 +144,7 @@ public class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
         super.onRequestPermissionsResult(code,p,results);
+        if(code==708){tripLocation(false);return;}
         batteries.retry();refresh();
         if(code==1||code==33){
             String missing=missingPermissions(code==33);
@@ -412,7 +413,42 @@ public class Main extends Activity {
         if(web!=null&&!isFinishing()&&!isDestroyed())web.evaluateJavascript(script,null);
     }
     private void changed(){publish();js("if(window.MyAI && typeof Phone!=='undefined')Phone.changed()");}
+    private void tripResult(String text){
+        if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.tripReply?.("+org.json.JSONObject.quote(text)+")",null);
+    }
+    private void tripLocation(boolean ask){
+        String fine=android.Manifest.permission.ACCESS_FINE_LOCATION;
+        String coarse=android.Manifest.permission.ACCESS_COARSE_LOCATION;
+        if(checkSelfPermission(fine)!=0&&checkSelfPermission(coarse)!=0){
+            if(ask)requestPermissions(new String[]{fine,coarse},708);else tripResult("");
+            return;
+        }
+        try{
+            android.location.LocationManager lm=getSystemService(android.location.LocationManager.class);
+            android.os.CancellationSignal cancel=new android.os.CancellationSignal();
+            web.postDelayed(cancel::cancel,12000);
+            lm.getCurrentLocation("fused",cancel,getMainExecutor(),l->tripResult(l==null?"":String.format(java.util.Locale.US,"%.3f,%.3f",l.getLatitude(),l.getLongitude())));
+        }catch(Exception e){tripResult("");}
+    }
     private final class Bridge {
+        @android.webkit.JavascriptInterface public void trip(String action,String arg){
+            runOnUiThread(()->{
+                try{
+                    Intent i;
+                    switch(action){
+                        case "location":tripLocation(true);return;
+                        case "reader":i=new Intent(Main.this,TripReader.class);break;
+                        case "map":if(!arg.startsWith("https://www.google.com/maps/"))return;
+                            i=new Intent(Intent.ACTION_VIEW,Uri.parse(arg));break;
+                        case "walk":i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q="+Uri.encode(arg)+"&mode=w"));break;
+                        case "music":i=new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(android.app.SearchManager.QUERY,arg);break;
+                        case "taxi":i=Intent.createChooser(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),"택시 앱 선택 · 예약은 직접 확인하세요");break;
+                        default:return;
+                    }
+                    startActivity(i);
+                }catch(Exception e){android.widget.Toast.makeText(Main.this,"지원 앱을 찾지 못했습니다. 앱을 직접 열어 주세요.",android.widget.Toast.LENGTH_LONG).show();}
+            });
+        }
         @JavascriptInterface public String snapshot(){
             try{
                 String stage=switching;

@@ -24,6 +24,8 @@ public class Listen extends Service {
  static void clearJournal(){synchronized(events){events.clear();if(journal!=null)journal.edit().clear().apply();}}
  static void logEvent(String msg){
   String line=new java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+msg;
+  // 진단 기록은 앱 화면에만 남아 logcat에서 보이지 않았다. logcat에도 같이 남긴다.
+  android.util.Log.i("MaMaDiag",msg);
   synchronized(events){events.add(0,line);while(events.size()>120)events.remove(events.size()-1);
    if(journal!=null)journal.edit().putString("lines",String.join("\n",events)).apply();
   }
@@ -235,7 +237,13 @@ public class Listen extends Service {
     long lastWakeTry=0;String lastWakeRaw="";
     while(!stopped){try{
     final int requested=id;
-    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElseThrow(Lost::new);
+    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
+    if(route==null){
+     // 쓰던 블루투스 장치가 사라지면 같은 id만 계속 찾다가 서비스가 죽었다. 쓸 수 있는 다른 장치로 넘어간다.
+     route=audio.getAvailableCommunicationDevices().stream().filter(Listen::allowedOutput).findFirst().orElseThrow(Lost::new);
+     logEvent("요청 장치 없음 · 대체 장치로 전환 (id "+requested+" → "+route.getId()+")");
+     id=route.getId();
+    }
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id))throw new Lost();
@@ -379,7 +387,15 @@ public class Listen extends Service {
        break;
       }
       state="로컬 명령 처리 중";
-      String reply=Notebook.command(this,q);
+      String reply=null;
+      String localCmd=q.replace(" ","");
+      int mediaKey=localCmd.equals("다음곡")?87:localCmd.equals("이전곡")?88:localCmd.equals("음악재생")?126:localCmd.equals("음악일시정지해줘")?127:0;
+      if(mediaKey!=0){
+       audio.dispatchMediaKeyEvent(new android.view.KeyEvent(0,mediaKey));
+       audio.dispatchMediaKeyEvent(new android.view.KeyEvent(1,mediaKey));
+       reply="음악 앱에 요청했어요.";
+      }
+      if(reply==null)reply=Notebook.command(this,q);
       if(reply==null)reply=Commands.handle(this,q);
       if(reply==null)reply=LocalAnswer.of(q);
       if(reply==null)reply=Notebook.recall(this,q);
@@ -402,7 +418,8 @@ public class Listen extends Service {
      long now=SystemClock.elapsedRealtime();if(now-lastLoss>20000)losses=0;lastLoss=now;
      failure="장치 전환 실패 · 새로고침 후 다시 시작하세요";
      logEvent("오디오 연결 끊김 · 복구 시도("+ (losses+1) +"/"+MAX_LOSSES+")");
-     if(stopped||++losses>MAX_LOSSES){Cue.error();throw lost;}
+     if(stopped){Cue.error();throw lost;}
+     if(++losses>MAX_LOSSES){losses=1;logEvent("오디오 장치 반복 실패 · 호출 대기 계속 유지");}
      Cue.reconnect();
      if(rec!=null){rec.release();rec=null;}voice.stop();decoder.reset();
      if(alternate>=0){

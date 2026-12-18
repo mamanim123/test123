@@ -472,7 +472,7 @@ final class Realtime extends WebSocketListener {
                     if(!service.routed(manager,id,mic))return "마이크 불일치 · 기기 탭을 확인하세요";
                     continue;
                 }
-                if(now-start>=300000||now-activity>=(phase.isEmpty()?20000:50000)){
+                if(now-start>=300000||now-activity>=120000){
                     Listen.logEvent("Live 종료 · "+(now-start>=300000?"최대 세션 시간":"무활동 "+(now-activity)+"ms"));
                     return "대화 시간 종료";
                 }

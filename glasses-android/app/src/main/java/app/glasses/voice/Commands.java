@@ -126,6 +126,7 @@ final class Commands {
  }
  static String handle(Listen service,String raw){
   String q=raw.replace(" ","");Intent target=null;String label;
+  android.util.Log.i("MaMaCmd","local command: "+raw);
   if(q.contains("배터리")){
    Intent bat=service.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
    int level=bat==null?-1:bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
@@ -183,6 +184,14 @@ final class Commands {
        label="지도 검색";
      }
    }
+  }else if(q.matches(".*(찾아|검색해|검색)(줘|주세요)?$")){
+   String key=q.replaceFirst("(을|를|은|는|이|가)?\\s*(찾아|검색해|검색)(줘|주세요)?$","").trim();
+   if(key.isEmpty())return "무엇을 찾을지 말해 주세요.";
+   android.util.Log.i("MaMaCmd","place search -> "+key);
+   Intent s=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(key)));
+   s.setPackage("com.google.android.apps.maps");
+   service.startActivity(s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+   return "Google 지도에서 "+key+" 검색을 열었습니다.";
   }else if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
   else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
    String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
@@ -210,6 +219,7 @@ final class Commands {
    target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
   }else return null;
   if(target.getData() != null && target.getData().getScheme().equals("google.navigation")) {
+   android.util.Log.i("MaMaCmd","navigate start -> "+target.getData());
    service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
    return label + "를 자동으로 시작합니다. 안내 음성과 함께 음악을 계속 즐기세요.";
   }
