@@ -96,5 +96,37 @@ final class PhoneTools {
         });
         try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}
     }
+    static String searchPlace(Context c,String q){
+        if(q==null||q.trim().isEmpty())return "무엇을 찾을지 말해 주세요.";
+        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(q.trim())));
+        i.setPackage("com.google.android.apps.maps");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{c.startActivity(i);return "Google 지도에서 '"+q+"' 검색을 열었습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
+    }
+    static String navigate(Context c,String q){
+        if(q==null||q.trim().isEmpty())return "목적지를 말해 주세요.";
+        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q="+Uri.encode(q.trim())));
+        i.setPackage("com.google.android.apps.maps");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{c.startActivity(i);return "Google 지도에서 '"+q+"' 길안내를 시작했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
+    }
+    static String playMusic(Context c,String q){
+        String key=q==null?"":q.trim();
+        if(key.isEmpty()){
+            android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
+            if(am!=null){
+                am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_MEDIA_PLAY));
+                am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_MEDIA_PLAY));
+                return "최근 음악 재생을 요청했습니다.";
+            }
+        }
+        String[] apps={"com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"};
+        for(String p:apps){
+            Intent i=new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(android.app.SearchManager.QUERY,key).setPackage(p);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{c.startActivity(i);return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"에서 '"+key+"' 재생을 요청했습니다.";}catch(RuntimeException ignored){}
+        }
+        return "음악 앱을 찾지 못했습니다.";
+    }
     private static boolean valid(String n){return n!=null&&n.matches("[+]?[0-9]{7,15}");}
 }
