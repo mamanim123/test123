@@ -213,5 +213,123 @@ final class PhoneTools {
         }
         return "음악 앱을 찾지 못했습니다.";
     }
+    // 현재 좌표. 최근 2분 내 좌표가 있으면 그대로 쓰고, 없으면 한 번만 측위를 요청한다.
+    private static double[] here(Context c){
+        try{
+            if(c.checkSelfPermission(ACCESS_FINE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+              &&c.checkSelfPermission(ACCESS_COARSE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return null;
+            android.location.LocationManager lm=(android.location.LocationManager)c.getSystemService(Context.LOCATION_SERVICE);
+            if(lm==null)return null;
+            android.location.Location best=null;
+            for(String p:new String[]{android.location.LocationManager.GPS_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER}){
+                try{android.location.Location l=lm.getLastKnownLocation(p);if(l!=null&&(best==null||l.getTime()>best.getTime()))best=l;}catch(RuntimeException ignored){}
+            }
+            if(best!=null&&System.currentTimeMillis()-best.getTime()<120000)return new double[]{best.getLatitude(),best.getLongitude()};
+            final android.location.Location[] got=new android.location.Location[1];
+            final java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
+            android.location.LocationListener lis=new android.location.LocationListener(){
+                public void onLocationChanged(android.location.Location l){got[0]=l;latch.countDown();}
+                public void onProviderEnabled(String p){}
+                public void onProviderDisabled(String p){}
+                public void onStatusChanged(String p,int s,android.os.Bundle b){}
+            };
+            boolean asked=false;
+            for(String p:new String[]{android.location.LocationManager.NETWORK_PROVIDER,android.location.LocationManager.GPS_PROVIDER}){
+                try{if(lm.isProviderEnabled(p)){lm.requestSingleUpdate(p,lis,android.os.Looper.getMainLooper());asked=true;break;}}catch(RuntimeException ignored){}
+            }
+            if(asked)latch.await(5,TimeUnit.SECONDS);
+            android.location.Location l=got[0]!=null?got[0]:best;
+            if(l==null)return null;
+            return new double[]{l.getLatitude(),l.getLongitude()};
+        }catch(Exception e){return null;}
+    }
+    private static String fetch(String url)throws Exception{
+        java.net.HttpURLConnection h=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
+        h.setConnectTimeout(6000);h.setReadTimeout(8000);h.setRequestProperty("Accept","application/json");
+        try(java.io.InputStream in=h.getInputStream();java.util.Scanner sc=new java.util.Scanner(in,"UTF-8").useDelimiter("\\A")){
+            return sc.hasNext()?sc.next():"";
+        }finally{h.disconnect();}
+    }
+    static String location(Context c){
+        double[] ll=here(c);
+        if(ll==null){android.util.Log.w("LiveTools","location unavailable");return "위치를 확인할 수 없습니다. 위치 권한이 허용되어 있는지 확인해 주세요.";}
+        ExecutorService ex=Executors.newSingleThreadExecutor();
+        String place="";
+        try{
+            place=ex.submit(()->{
+                try{
+                    if(!android.location.Geocoder.isPresent())return "";
+                    java.util.List<android.location.Address> list=new android.location.Geocoder(c,Locale.KOREAN).getFromLocation(ll[0],ll[1],1);
+                    if(list==null||list.isEmpty())return "";
+                    android.location.Address a=list.get(0);
+                    StringBuilder sb=new StringBuilder();
+                    String[] parts={a.getAdminArea(),a.getLocality(),a.getThoroughfare()};
+                    for(String s:parts)if(s!=null&&!s.trim().isEmpty())sb.append(s.trim()).append(' ');
+                    return sb.toString().trim();
+                }catch(Exception e){return "";}
+            }).get(3,TimeUnit.SECONDS);
+        }catch(Exception ignored){}finally{ex.shutdownNow();}
+        String at=String.format(Locale.US,"%.4f,%.4f",ll[0],ll[1]);
+        android.util.Log.i("LiveTools","location -> "+at+(place.isEmpty()?"":" "+place));
+        return "현재 위치는 위도 "+String.format(Locale.US,"%.4f",ll[0])+", 경도 "+String.format(Locale.US,"%.4f",ll[1])
+            +(place.isEmpty()?"":" ("+place+")")+" 입니다.";
+    }
+    static String convertCurrency(Context c,double amount,String currency){
+        String code=currency==null?"":currency.trim().toUpperCase(Locale.US);
+        if(!code.matches("[A-Z]{3}")||!(amount>0))return "금액과 통화 코드를 확인해 주세요.";
+        if(code.equals("KRW"))return String.format(Locale.KOREAN,"%,.0f원입니다.",amount);
+        ExecutorService ex=Executors.newSingleThreadExecutor();
+        try{
+            String body=ex.submit(()->fetch("https://open.er-api.com/v6/latest/USD")).get(9,TimeUnit.SECONDS);
+            org.json.JSONObject j=new org.json.JSONObject(body);
+            if(!"success".equals(j.optString("result")))return "환율을 조회하지 못했습니다.";
+            org.json.JSONObject rates=j.getJSONObject("rates");
+            double krw=rates.optDouble("KRW",0),unit=rates.optDouble(code,0);
+            if(!(unit>0))return "'"+code+"' 통화를 찾지 못했습니다.";
+            double rate=krw/unit;
+            if(!(rate>0)||Double.isInfinite(rate))return "환율을 계산하지 못했습니다.";
+            long won=Math.round(amount*rate);
+            String date=j.optString("time_last_update_utc","");
+            android.util.Log.i("LiveTools","convert_currency -> "+amount+" "+code+" = "+won+" KRW");
+            return String.format(Locale.KOREAN,"%,.0f %s는 약 %,d원입니다. (1 %s = %,.2f원 · 기준 %s)",amount,code,won,code,rate,date);
+        }catch(Exception e){
+            android.util.Log.w("LiveTools","convert_currency failed "+e.getClass().getSimpleName());
+            return "환율을 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        }finally{ex.shutdownNow();}
+    }
+    private static String sky(int code){
+        if(code==0)return "맑음";
+        if(code==1||code==2)return "조금 흐림";
+        if(code==3)return "흐림";
+        if(code==45||code==48)return "안개";
+        if(code>=51&&code<=57)return "이슬비";
+        if(code>=61&&code<=67)return "비";
+        if(code>=71&&code<=77)return "눈";
+        if(code>=80&&code<=82)return "소나기";
+        if(code>=85&&code<=86)return "눈 소나기";
+        if(code>=95)return "천둥번개";
+        return "날씨";
+    }
+    static String weather(Context c){
+        double[] ll=here(c);
+        if(ll==null){android.util.Log.w("LiveTools","weather no location");return "위치를 확인할 수 없어 날씨를 조회하지 못했습니다.";}
+        ExecutorService ex=Executors.newSingleThreadExecutor();
+        try{
+            String url="https://api.open-meteo.com/v1/forecast?latitude="+String.format(Locale.US,"%.4f",ll[0])
+                +"&longitude="+String.format(Locale.US,"%.4f",ll[1])
+                +"&current=temperature_2m,apparent_temperature,weather_code&timezone=auto";
+            String body=ex.submit(()->fetch(url)).get(9,TimeUnit.SECONDS);
+            org.json.JSONObject cur=new org.json.JSONObject(body).getJSONObject("current");
+            double t=cur.optDouble("temperature_2m",Double.NaN),feels=cur.optDouble("apparent_temperature",Double.NaN);
+            if(Double.isNaN(t))return "날씨 정보를 읽지 못했습니다.";
+            String sky=sky(cur.optInt("weather_code",-1));
+            android.util.Log.i("LiveTools","weather -> "+String.format(Locale.US,"%.1f",t)+" "+sky);
+            return "지금 기온은 "+String.format(Locale.KOREAN,"%.1f도",t)
+                +(Double.isNaN(feels)?"":" (체감 "+String.format(Locale.KOREAN,"%.1f도",feels)+")")+", "+sky+"입니다.";
+        }catch(Exception e){
+            android.util.Log.w("LiveTools","weather failed "+e.getClass().getSimpleName());
+            return "날씨를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        }finally{ex.shutdownNow();}
+    }
     private static boolean valid(String n){return n!=null&&n.matches("[+]?[0-9]{7,15}");}
 }

@@ -124,6 +124,25 @@ final class Commands {
   var question=m.field("다른 앱으로 공유할 질문 · 직접 전송");question.setSaveEnabled(false);
   m.button("질문 공유 · 대상 직접 선택",()->{if(question.length()>0)open(m,Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,question.getText().toString()),"질문 전달"));});
  }
+ // '만 오천', '삼만', '1만5천' 같은 한국어 금액을 숫자로 바꿉니다.
+ private static double koreanAmount(String raw){
+  int[] digit={
+   '영',0,'공',0,'일',1,'이',2,'삼',3,'사',4,'오',5,'육',6,'칠',7,'팔',8,'구',9};
+  double total=0;boolean any=false;
+  java.util.regex.Matcher t=java.util.regex.Pattern.compile("[0-9]+|[영공일이삼사오육칠팔구]|만|천|백|십").matcher(raw.replace(",",""));
+  while(t.find()){
+   String s=t.group();double v=-1;int unit=0;
+   if(s.matches("[0-9]+"))v=Double.parseDouble(s);
+   else if(s.length()==1&&s.charAt(0)>=0xAC00){
+    char ch=s.charAt(0);
+    for(int i=0;i<digit.length;i+=2)if(digit[i]==ch){v=digit[i+1];break;}
+    if(v<0){unit=switch(ch){case '만'->10000;case '천'->1000;case '백'->100;case '십'->10;default->0;};}
+   }
+   if(unit>0){total+=(v<0?1:v)*unit;any=true;}
+   else if(v>=0){total+=v;any=true;}
+  }
+  return any?total:-1;
+ }
  static String handle(Listen service,String raw){
   String q=raw.replace(" ","");Intent target=null;String label;
   android.util.Log.i("MaMaCmd","local command: "+raw);
@@ -133,6 +152,30 @@ final class Commands {
    int scale=bat==null?100:bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,100);
    int pct=level<0?-1:(level*100/Math.max(1,scale));
    return pct<0?"배터리 정보를 확인할 수 없습니다.":"현재 배터리는 "+pct+"퍼센트입니다.";
+  }
+  if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
+   android.util.Log.i("MaMaCmd","local weather");
+   return PhoneTools.weather(service);
+  }
+  if(q.contains("현재위치")||q.contains("내위치")||q.contains("지금위치")||q.contains("여기어디")||q.contains("지금어디")
+     ||q.matches("^(여기|지금|현재|내가)?어디(야|인지|에있어|있어|요)?(줘|요)?$")){
+   android.util.Log.i("MaMaCmd","local location");
+   return PhoneTools.location(service);
+  }
+  if(q.contains("환율")||q.contains("환전")||q.contains("원화로")||q.contains("원으로바\uAFD4")){
+   String code=null;
+   for(String[] pair:new String[][]{{"달러","USD"},{"엔","JPY"},{"위안","CNY"},{"유로","EUR"},{"텡게","KZT"},{"바트","THB"},{"동","VND"},{"파운드","GBP"}})
+    if(q.contains(pair[0])){code=pair[1];break;}
+   java.util.regex.Matcher num=java.util.regex.Pattern.compile("([0-9][0-9,]*)(\\.[0-9]+)?").matcher(q);
+   double amount=-1;
+   if(num.find()){
+    try{amount=Double.parseDouble((num.group(1)+(num.group(2)==null?"":num.group(2))).replace(",",""));}catch(NumberFormatException ignored){}
+   }
+   if(code==null)return "어떤 통화인지 말해 주세요. 달러, 엔, 위안, 유로, 텡게처럼 말씀하시면 됩니다.";
+   if(!(amount>0))amount=koreanAmount(raw);
+   if(!(amount>0))return "얼마인지 말해 주세요. 예: 만 오천 텡게 원화로 바꿔줘.";
+   android.util.Log.i("MaMaCmd","local convert_currency -> "+amount+" "+code);
+   return PhoneTools.convertCurrency(service,amount,code);
   }
   if(q.contains("볼륨")||q.contains("소리")){
    var am=(android.media.AudioManager)service.getSystemService(Context.AUDIO_SERVICE);
