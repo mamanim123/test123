@@ -1,6 +1,127 @@
 # MaMa-AI
 
-## Android V4.66 · 음성 도구에 현재 위치·환율·날씨 추가 (최신)
+## Android V5.8 · 안경 카메라·실시간 스트리밍·자동 전환 (최신)
+
+**현재 USB 실기 설치 버전:** `app.glasses.voice` V5.8 (`versionCode` 148)
+**확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-G977N)
+**빌드·시험:** `BUILD SUCCESSFUL`, v2 서명 검증 통과, `adb install -r` Success
+
+V5.1~V5.8 구간의 작업 기록이다. 방향은 **안경(SKY AI Glasses A1 · HeyCyan 계열) 카메라를 MaMa-AI에 붙여 촬영·실시간 스트리밍·사진 질문까지 동작시키고, 장치가 끊기거나 배터리가 떨어져도 대화가 이어지게 만드는 것**이다.
+
+### 1. 안경 카메라 연결 경로 구축 (`devices/protocols.json`, `HeyCyanSdk.java`, `GlassesLink.java`)
+
+- `devices/protocols.json`의 isky/HeyCyan 항목에 `sdk` 표기를 넣어 카메라 SDK 경로로 진입하게 했다. (프로토콜 표를 고친 시점보다 앱을 먼저 빌드해 설치하면 구버전 표가 들어가므로, 표 수정 후 반드시 재빌드한다.)
+- 카메라 SDK 의존성: `glasses-android/app/libs/glasses_sdk_20250723_v01.aar`
+- 로그로 확인하는 순서: `안경 연결 중` → `안경 서비스 확인 · 카메라 SDK 연결 중` → `SDK 블루투스 연결됨` → `SDK 알림 리스너 등록`
+
+### 2. 안경 촬영 시퀀스와 썸네일 수신 (`HeyCyanSdk.java`, `PhotoPackets.java`, `GlassesPhoto.java`)
+
+| 항목 | 내용 |
+|---|---|
+| 촬영 시퀀스 | `비전 모드 설정 전송` → 250ms → `셔터 명령 전송` → `촬영 응답 err=0 work=6` → `안경 촬영 알림 수신` |
+| 사진 저장 | `사진 저장 완료 · Pictures/MaMa-AI/MaMa-AI_glasses_<시각>.jpg` |
+| 썸네일 재요청 | 타임아웃 18초 → **12초**, 응답이 없으면 `썸네일 재요청 · N회`로 최대 2회까지 다시 요청 (`photoAsked` 잠금 해제) |
+| JS 타임아웃 | `camera.js` 자체 타임아웃 22초 → **32초** (재요청 12+12초보다 짧아 먼저 실패하던 문제) |
+
+실기 결과(13:06, 안경 전원 재연결 상태): 촬영 응답 → 알림 → **3초 만에 사진 저장 완료(136,874 bytes)**. 지난 턴의 "재연결 후 썸네일 시간 초과"는 SDK 세션이 2개 겹쳐 있던 상태가 원인이었고, 단일 세션에서는 첫 요청에 바로 들어온다.
+
+### 3. 실시간 스트리밍 (RTSP + MediaCodec) (`RtspVideo.java`, `H264Rtp.java`, `GlassesVideo.java`)
+
+- **원인 확정:** SDP에 `sprop-parameter-sets`가 없어 `csd-0/1`이 비었고, MediaCodec이 `IllegalStateException`(OMX 0x8000100b)로 configure 단계에서 죽었다.
+- **수정:** SDP에 파라미터 세트가 없으면 **첫 RTP 프레임에서 SPS/PPS를 뽑아** `csd-0/1`로 디코더를 열고, configure 실패는 `MaMaDiag: 디코더 설정 실패 · <메시지>`로 남긴다.
+- **SPS 해상도 파서 버그:** `RtspVideo.Bits` 시작 비트가 `p=1`이어서 NAL 8비트 헤더를 건너뛰지 못했다(로그에 `32x32`로 오독). `p=8`로 고쳐 실제 해상도를 찍는다.
+
+실기 로그(V5.3):
+
+```
+안경 영상 주소 수신
+SDP에 sprop-parameter-sets 없음 · 첫 영상에서 SPS/PPS를 얻습니다
+안경 RTSP 재생 시작
+영상 디코더 시작 · 1600x1200 · SPS 28B PPS 5B
+안경 영상 첫 프레임 1600×1200
+안경 영상 수신 중 · Gemini Live 대화에서 장면을 질문하세요
+```
+
+- 화면 상태가 `▶ 스트리밍` → **`⏹ 스트리밍 중지`** 로 바뀌고, `onFlyCompress`가 계속 찍혀 프레임이 실제로 흐르는 것을 확인했다(약 5프레임/초). 중지 버튼도 정상 동작한다.
+
+### 4. 대화창 읽기 중지 버튼과 말하기 버튼 교체 (`dashboard.js`, `dashboard.css`, `android-ui.js`, `Main.java`, `Listen.java`)
+
+- 대화 탭 하단 버튼 줄에서 **`보내기` 숨김**(입력창 Enter로 전송), **`음성 중지`**(`id="speak-stop"`, `data-native="speakStop"`) 추가.
+- `Phone.speaking(on)` 함수로 **AI가 말하는 동안 `말하기`·`음성 시작`을 숨기고 `음성 중지`만 보이게**, 발화가 끝나면 원래대로 되돌린다.
+- `Main.speak()`의 `UtteranceProgressListener`(`onStart`/`onDone`/`onError`)와 `Listen.say()`가 `Main.speakingUi(true/false)`를 부른다. `stopSpeaking()` 뒤에도 상태를 해제한다.
+- **CSS 함정:** `button{display:flex}`가 `hidden` 속성을 덮어써서 숨긴 버튼이 화면에 남았다 → `button[hidden]{display:none}` 추가로 해결.
+- 실기 확인: 버튼을 누르면 `MaMaDiag: 읽기 중지 · 사용자 요청` 로그가 찍힌다.
+
+### 5. 안경 전원 재투입 시 카메라 자동 재연결 (`Main.java`)
+
+원인은 두 가지였다.
+
+1. `glassesClose()`가 **`paused=true`** 를 저장해, 한 번 연결 해제를 누르면 이후 자동 재연결이 영영 막혔다.
+2. BLE만 붙으면 `ACTION_ACL_CONNECTED`가 오지 않거나, 와도 끊긴 세션(`HeyCyanSdk.active()!=null`)에서 건너뛰었다.
+
+| 수정 | 내용 |
+|---|---|
+| `paused` 해제 | 물리 연결이 돌아오면 `paused=false`로 풀고 `안경 연결 복귀 · 자동 연결 재개` 로그 |
+| 세션 정리 | `active()!=null`이어도 **실제로 붙어 있지 않으면**(`glassesAlreadyConnected` 거짓) 세션을 닫고 재시도 |
+| BLE 대응 | `TRANSPORT_LE` 조기 반환 제거, `ACTION_ACL_DISCONNECTED`에서 다른 전송이 붙어 있으면 세션 유지 |
+| 15초 감시 | BLE만 붙어 ACL 이벤트가 없어도 15초마다 "연결돼 있는데 SDK 미준비"를 감지해 재연결 |
+| 4초 재시도 | 첫 시도 실패 시 4초 뒤 한 번 더 |
+
+실기 시험(폰 블루투스를 껐다 켜는 방식으로 전원 재투입 재현):
+
+```
+안경 이전 세션 정리 · 다시 연결 시도
+안경 연결 중 → 안경 서비스 확인 · 카메라 SDK 연결 중 → SDK 상태 0 / 2
+SDK 알림 리스너 등록          ← 앱 조작 없이 자동 재연결 성공
+```
+
+### 6. 장치가 끊기거나 배터리가 떨어질 때 자동 전환
+
+| 대상 | 동작 | 위치 |
+|---|---|---|
+| 이어폰·마이크(연결 해제) | `onAudioDevicesRemoved` → `AudioChoice.select`(사용자 선택 → 활성 → 이전 → 첫 헤드셋 → 폰 스피커) | `Main.java` |
+| 음성 대기 중 끊김 | `failoverRoute()`가 다른 무선 출력으로 1회 전환, **다른 무선이 없으면 폰 스피커**로 최후 폴백 | `Listen.java` |
+| 배터리 부족 | `BatteryMonitor`에 `LOW=15` 임계값 추가 — 잔량 ≤15%면 `host.lowBattery()` 호출, 현재 출력이면 다른 무선 장치 또는 폰 스피커로 옮기고 사용자 고정을 해제(`배터리 부족 · <이름> N% → <새 장치>로 전환`) | `BatteryMonitor.java`, `Main.java` |
+| 카메라 끊김 | `streamStatus(false, '…종료/초과/실패/끊김')` 또는 폰 카메라 track `ended`이면 `camFallback()` — 다음 카메라(안경 → 폰 카메라)로 `pickCam` + `startPreview`, `카메라 전환 · <이전> → <다음>` 표시 | `camera.js` |
+
+### 7. 검증 결과 (V5.8, versionCode 148)
+
+| 항목 | 결과 |
+|---|---|
+| APK 빌드·서명 | ✅ `BUILD SUCCESSFUL`, v2 서명 통과 |
+| USB 설치 | ✅ `adb install -r` Success |
+| 안경 촬영 → 사진 저장 | ✅ 촬영 응답 → 알림 → 3초 만에 저장(136,874 bytes) |
+| 안경 사진 AI 설명 | ✅ 첫 답변 표시까지 7.9초, 책상 위 물건을 항목별로 설명 |
+| 실시간 스트리밍 | ✅ 첫 프레임 1600×1200 수신, `⏹ 스트리밍 중지` 동작 |
+| 읽기 중지 버튼 | ✅ 클릭 시 `MaMaDiag: 읽기 중지 · 사용자 요청` |
+| 말하기 ↔ 음성 중지 교체 | ⚠️ 버튼 표시 상태는 확인(CSS 수정 후 말하기 숨김·음성 시작만 표시), **긴 답변 읽는 중 왕복은 실기 재확인 필요** |
+| 안경 전원 재투입 자동 재연결 | ✅ 앱 조작 없이 `SDK 알림 리스너 등록`까지 도달 |
+| 저배터리 15% 전환 | ⚠️ 코드만 반영, 15% 이하 실기 상황을 만들지 못해 로그 미확인 |
+| 카메라 폴백 | ⚠️ 코드만 반영, 스트리밍을 강제로 끊는 시험은 미실시 |
+
+### 8. 아직 확인 못 한 것
+
+- **긴 답변을 읽는 도중** `음성 중지` 버튼이 뜨고, 누르면 실제로 멈추며, 끝나면 `말하기`·`음성 시작`으로 돌아오는지 — 버튼 상태 표시는 확인했으나 발화 중 왕복 시험은 남았다.
+- **호출어(마마야/비서야) 음성 인식** 실기 시험(`mama.wav` 사용 예정).
+- **배터리 15% 자동 전환** 실기 로그(임계값은 기본 15%, 변경 가능).
+- **카메라 폴백** 실기 시험(정상 동작 중에는 끊김이 나지 않아 미실시).
+- Wi-Fi 전송모드 폴백(`transferMode → listMedia → download`)은 코드만 있고 **썸네일이 정상 수신되어 보류** 상태다.
+
+### 9. 확인 방법
+
+1. 안경 전원을 껐다 켜면 앱 조작 없이 `adb logcat -s MaMaDiag`에 `안경 연결 복귀 · 자동 연결 재개` → `SDK 알림 리스너 등록`이 찍히는지 본다.
+2. 홈 → `안경 시험 촬영` → `Pictures/MaMa-AI/`에 사진이 저장되는지 본다.
+3. 홈 → 스트리밍 버튼 → `영상 디코더 시작 · 1600x1200` → `안경 영상 수신 중` → `⏹ 스트리밍 중지`로 끝난다.
+4. 대화 탭에서 긴 답변을 읽게 하면 하단이 `음성 중지`만 남고, 끝나면 `말하기`·`음성 시작`으로 돌아온다.
+5. 이어폰을 끄면 `오디오 연결 끊김 · 예비 장치로 전환 · <이름>` 또는 폰 스피커 전환 문구가 뜬다.
+
+### 10. 수정 파일
+
+`glasses-android/app/src/main/java/app/glasses/voice/HeyCyanSdk.java` · `GlassesLink.java` · `GlassesVideo.java` · `RtspVideo.java` · `H264Rtp.java` · `PhotoPackets.java` · `GlassesPhoto.java` · `BatteryMonitor.java` · `Main.java` · `Listen.java` · `Realtime.java` · `camera.js` · `dashboard.js` · `dashboard.css` · `android-ui.js` · `devices/protocols.json` · `glasses-android/app/libs/glasses_sdk_20250723_v01.aar` · `glasses-android/version-code.txt`
+
+---
+
+## Android V4.66 · 음성 도구에 현재 위치·환율·날씨 추가
 
 **현재 USB 실기 설치 버전:** `app.glasses.voice` V4.66 (`versionCode` 106)
 **확인 기기:** USB 디버깅으로 연결한 Galaxy 기기(SM-S926N)
