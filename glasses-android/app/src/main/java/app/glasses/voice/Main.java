@@ -20,6 +20,40 @@ public class Main extends Activity {
     private DeviceProbe probe;
     private final BatteryMonitor batteries=new BatteryMonitor(this);
     private GlassesLink glasses;
+    private final Bridge bridge=new Bridge();
+    // Only a new system connection to the saved device may trigger an automatic attempt.
+    private final BroadcastReceiver glassesPower=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(!android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction()))return;
+            android.bluetooth.BluetoothDevice device=intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE);
+            if(device==null||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return;
+            if(Build.VERSION.SDK_INT>=33&&intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,0)
+                ==android.bluetooth.BluetoothDevice.TRANSPORT_LE)return;
+            String saved=getSharedPreferences("cameraSource",0).getString("address","");
+            if(saved.equalsIgnoreCase(device.getAddress()))resumeGlasses(false);
+        }
+    };
+    private void resumeGlasses(boolean manual){
+        var prefs=getSharedPreferences("cameraSource",0);
+        String saved=prefs.getString("address","");
+        if(checkSelfPermission(BLUETOOTH_CONNECT)!=0||!glassesSelected(this)||isDestroyed())return;
+        if(saved.isEmpty()){if(manual)glassesNote("안경 검색에서 기기를 먼저 선택하세요");return;}
+        if(!manual&&(!prefs.getBoolean("enabled",false)||prefs.getBoolean("paused",false)))return;
+        if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy())return;
+        if(manual)prefs.edit().putBoolean("paused",false).apply();
+        bridge.link().connect(saved,"",true);
+    }
+    private boolean glassesAlreadyConnected(String address){
+        if(address.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return false;
+        try{
+            for(var d:getSystemService(android.bluetooth.BluetoothManager.class)
+                    .getConnectedDevices(android.bluetooth.BluetoothProfile.GATT))
+                if(address.equalsIgnoreCase(d.getAddress()))return true;
+            for(var d:getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+                if(address.equalsIgnoreCase(d.getAddress()))return true;
+        }catch(SecurityException ignored){}
+        return false;
+    }
     final Cloud photoClient=new Cloud();
     private final Cloud textClient=new Cloud();
     private final Cloud testClient=new Cloud();
@@ -48,6 +82,9 @@ public class Main extends Activity {
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        IntentFilter glassesFilter=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(glassesPower,glassesFilter,Context.RECEIVER_EXPORTED);
+        else registerReceiver(glassesPower,glassesFilter);
         Listen.openJournal(this);
         getWindow().setDecorFitsSystemWindows(false);
         getFilesDir();
@@ -118,7 +155,7 @@ public class Main extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",404,"Missing",null,null);
             }
         });
-        web.addJavascriptInterface(new Bridge(),"MyAI");
+        web.addJavascriptInterface(bridge,"MyAI");
         setContentView(viewport);
         viewport.requestApplyInsets();
         web.loadUrl(ORIGIN+"/dashboard.html");
@@ -409,8 +446,15 @@ public class Main extends Activity {
                 .put("btPermission",checkSelfPermission(BLUETOOTH_CONNECT)==0).toString();
         }catch(JSONException ignored){}
     }
-    private void js(String script){
+    void js(String script){
         if(web!=null&&!isFinishing()&&!isDestroyed())web.evaluateJavascript(script,null);
+    }
+    /** 안경 진행 상황을 대시보드 화면(#gl-note)에도 그대로 띄운다. hex 프레임 로그는 화면에 보내지 않는다. */
+    private void glassesNote(String text){
+        if(text==null||text.isEmpty())return;
+        if(text.startsWith("수신 ")||text.startsWith("인증 능력 조회")||text.startsWith("전송모드 명령"))return;
+        final String msg=text;
+        runOnUiThread(()->js("window.MamaGlasses&&window.MamaGlasses.note&&window.MamaGlasses.note("+JSONObject.quote(msg)+")"));
     }
     private void changed(){publish();js("if(window.MyAI && typeof Phone!=='undefined')Phone.changed()");}
     private void tripResult(String text){
@@ -430,7 +474,37 @@ public class Main extends Activity {
             lm.getCurrentLocation("fused",cancel,getMainExecutor(),l->tripResult(l==null?"":String.format(java.util.Locale.US,"%.3f,%.3f",l.getLatitude(),l.getLongitude())));
         }catch(Exception e){tripResult("");}
     }
+    static boolean glassesSelected(android.content.Context context){
+        return context!=null&&context.getSharedPreferences("cameraSource",0).getBoolean("glasses",false);
+    }
     private final class Bridge {
+        @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
+        @JavascriptInterface public void glassesReconnect(){runOnUiThread(()->resumeGlasses(true));}
+        @JavascriptInterface public boolean glassesStreaming(){return GlassesVideo.running();}
+        @JavascriptInterface public void glassesStream(boolean start){
+            runOnUiThread(()->{
+                if(start&&!glassesSelected(Main.this))return;
+                link().stream(Main.this,start);
+            });
+        }
+        @JavascriptInterface public void selectGlassesCamera(boolean use,boolean enabled){
+            if(!use||!enabled)runOnUiThread(GlassesVideo::stop);
+            var prefs=getSharedPreferences("cameraSource",0);
+            prefs.edit().putBoolean("glasses",use).putBoolean("enabled",enabled).apply();
+            String address=prefs.getString("address","");
+            if(use&&enabled&&!address.isEmpty()&&checkSelfPermission(BLUETOOTH_CONNECT)==0){
+                runOnUiThread(()->{
+                    if(glasses==null&&glassesAlreadyConnected(address))resumeGlasses(false);
+                });
+            }
+        }
+        @JavascriptInterface public void selectedGlassesPhoto(String token){
+            if(!glassesSelected(Main.this))return;
+            HeyCyanSdk.takeSelected().whenComplete((jpeg,error)->runOnUiThread(()->{
+                if(!isDestroyed())js("window.Cam.glassesPhoto("+JSONObject.quote(token)+","+
+                    JSONObject.quote(jpeg==null?"":jpeg)+","+JSONObject.quote(error==null?"":error.getMessage())+")");
+            }));
+        }
         @android.webkit.JavascriptInterface public void trip(String action,String arg){
             runOnUiThread(()->{
                 try{
@@ -479,7 +553,7 @@ public class Main extends Activity {
             if(glasses==null){
                 glasses=new GlassesLink(Main.this);
                 glasses.setListener(new GlassesLink.Listener(){
-                    public void status(String text){status.setText(text);Listen.logEvent(text);}
+                    public void status(String text){status.setText(text);Listen.logEvent(text);glassesNote(text);}
                     public void files(String json){js("window.MamaGlasses&&window.MamaGlasses.files("+json+")");}
                 });
             }
@@ -492,14 +566,27 @@ public class Main extends Activity {
         }
         @JavascriptInterface public void glassesConnect(String address,String serviceUuid){
             if(checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
-            link().connect(address,serviceUuid);
+            runOnUiThread(()->{
+                getSharedPreferences("cameraSource",0).edit().putBoolean("paused",false).apply();
+                link().connect(address,serviceUuid,true);
+            });
         }
+        @JavascriptInterface public void glassesFileConnect(String address,String serviceUuid){
+            if(checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
+            runOnUiThread(()->link().connect(address,serviceUuid,false));
+        }
+        @JavascriptInterface public void glassesCapture(){runOnUiThread(()->link().capture());}
+        @JavascriptInterface public void glassesCompanion(){runOnUiThread(()->link().openCompanion());}
         /** 안경이 연 Wi-Fi 에 붙는다(핫스팟이면 비밀번호도 넘긴다). */
         @JavascriptInterface public void glassesWifi(String ssid,String password){link().joinWifi(ssid,password);}
         @JavascriptInterface public void glassesTransfer(){link().transferMode();}
         @JavascriptInterface public void glassesList(){link().listMedia();}
         @JavascriptInterface public void glassesDownload(String name){link().download(name);}
-        @JavascriptInterface public void glassesClose(){if(glasses!=null)glasses.close();}
+        @JavascriptInterface public void glassesClose(){runOnUiThread(()->{
+            getSharedPreferences("cameraSource",0).edit().putBoolean("paused",true).apply();
+            if(glasses!=null)glasses.close();
+            glassesNote("안경 연결 해제");
+        });}
         /** WebView에서는 blob 다운로드가 안 되므로 영상을 Movies/MaMa-AI 에 직접 저장한다. */
         private android.net.Uri videoUri=null;
         private java.io.OutputStream videoOut=null;
@@ -608,6 +695,7 @@ public class Main extends Activity {
                     select(provider);changed();
                 }
             }
+            case "speakStop" -> {stopSpeaking();android.util.Log.i("MaMaDiag","읽기 중지 · 사용자 요청");}
             case "micCheck", "speakerCheck" -> {
                 if(audioTesting||Listen.active()||testing)return;
                 if(checkSelfPermission(RECORD_AUDIO)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
@@ -852,7 +940,9 @@ public class Main extends Activity {
         if(!useLocal&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
         if(change&&!Listen.active()){saveLive(target);return;}
         boolean auto=action.equals("auto")||(change&&Listen.automatic);
-        boolean camera=stream&&provider==1&&data.optBoolean("camera");
+        boolean selected=glassesSelected(this);
+        boolean camera=selected ? (provider==1||provider==2)&&getSharedPreferences("cameraSource",0).getBoolean("enabled",false)
+            : provider==1&&stream&&data.optBoolean("camera");
         // 대시보드에서 동시통역을 누르면 첫 발화로 통역 모드를 켠다.
         lastQuestion=data.optString("question");
         nextAuto=auto;nextLive=target;
@@ -860,7 +950,7 @@ public class Main extends Activity {
         int ticket=++switchId;
         String info=useLocal?"기기에서만 처리합니다.":(auto?"호출어를 감지한 뒤":"지금부터")+
             (stream?" 실시간 대화 음성을":provider==1?" 질문 음성을":" 인식한 질문을")+" 전송합니다. 요금이 발생할 수 있습니다.";
-        if(camera)info+=" 앱이 보이는 동안 시각 질문마다 카메라 사진 한 장을 별도 Gemini 분석 요청으로 전송합니다. 추가 API 비용이 발생할 수 있습니다.";
+        if(camera)info+=" 화면이 꺼져 있어도 시각 질문마다 선택한 카메라의 사진 한 장을 갤러리에 저장하고 "+(provider==2?"GPT":"Gemini")+"로 전송합니다. 추가 API 비용이 발생할 수 있습니다.";
         if(auto)info+=" 알림에서 중지할 수 있습니다.";
         if(!once&&provider!=3&&!key.isEmpty())info+=" 호출어로 Live를 시작하면 음성이 서버에 전송됩니다. 라이브 중지 후에는 로컬 호출 대기로 돌아갑니다.";
         if(Listen.active())info="현재 음성을 중지하고 새 모드로 전환합니다. "+info;
@@ -950,6 +1040,7 @@ public class Main extends Activity {
     }
     @Override public void onBackPressed(){js("Phone.back()");}
     @Override protected void onDestroy(){
+        unregisterReceiver(glassesPower);
         updates.removeCallbacksAndMessages(null);
         if(liveTest!=null)liveTest.stop();
         if(speech!=null){try{speech.stop();speech.shutdown();}catch(Exception ignored){}speech=null;speechReady=false;}

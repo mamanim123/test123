@@ -1,0 +1,225 @@
+package app.glasses.voice;
+
+import android.app.AlertDialog;
+import android.net.wifi.WifiManager;
+import android.net.wifi.WpsInfo;
+import android.net.wifi.p2p.*;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Base64;
+import org.json.JSONObject;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.Locale;
+
+/** One foreground-initiated Wi-Fi Direct session. All state transitions run on the main thread. */
+final class GlassesVideo {
+    private static volatile GlassesVideo current;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Main activity;
+    private final HeyCyanSdk sdk;
+    private final JSONObject profile,frame;
+    private final byte[] start,stop;
+    private final WifiP2pManager manager;
+    private WifiP2pManager.Channel channel;
+    private WifiP2pGroup group;
+    private AlertDialog picker;
+    private String peer="",ip="";
+    private boolean joining,playing,connecting,asked;
+    private long since,lastPreview,lastLive,lastDiscovery;
+    private int discoveryRetries;
+    private volatile RtspVideo reader;
+    private final Runnable heartbeat=new Runnable(){
+        @Override public void run(){
+            if(current!=GlassesVideo.this)return;
+            sdk.videoHeartbeat(GlassesVideo.this);
+            main.postDelayed(this,5000);
+        }
+    };
+
+    private GlassesVideo(Main activity,HeyCyanSdk sdk,JSONObject profile,JSONObject frame,byte[] start,byte[] stop){
+        this.activity=activity; this.sdk=sdk; this.profile=profile; this.frame=frame;
+        this.start=start; this.stop=stop;
+        manager=activity.getSystemService(WifiP2pManager.class);
+    }
+    static boolean running(){return current!=null;}
+    static void stop(){if(current!=null)current.finish("안경 스트리밍 중지");}
+    static void report(Main m,boolean on,String message){
+        Listen.logEvent(message);
+        if(!m.isDestroyed())m.js("window.Cam?.streamStatus("+on+","+JSONObject.quote(message)+")");
+    }
+    private void note(String message){if(current==this)report(activity,true,message);}
+    static void begin(Main m,HeyCyanSdk sdk,JSONObject live,JSONObject frame,byte[] start,byte[] stop){
+        if(current!=null)return;
+        current=new GlassesVideo(m,sdk,live,frame,start,stop);
+        Realtime.clearFrames();
+        current.open();
+    }
+    private void open(){
+        try{
+            if(manager==null||!activity.getSystemService(WifiManager.class).isWifiEnabled()){
+                finish("휴대폰 Wi-Fi를 켜고 다시 시작하세요");return;
+            }
+            channel=manager.initialize(activity,Looper.getMainLooper(),()->finish("Wi-Fi Direct 연결 종료"));
+            if(channel==null){finish("Wi-Fi Direct 초기화 실패");return;}
+            manager.requestGroupInfo(channel,g->{
+                if(current!=this)return;
+                if(g!=null){finish("기존 Wi-Fi Direct 연결을 종료하고 다시 시도하세요");return;}
+                discover();
+            });
+            main.postDelayed(()->{if(!playing)finish("안경 영상 시간 초과 · 기본 앱 연결 및 Wi-Fi Direct 확인");},45000);
+        }catch(RuntimeException e){finish("Wi-Fi Direct 권한 또는 설정을 확인하세요");}
+    }
+    private void discover(){
+        try{
+            manager.discoverPeers(channel,new WifiP2pManager.ActionListener(){
+                public void onFailure(int code){finish("Wi-Fi Direct 검색 실패 · "+code);}
+                public void onSuccess(){
+                    if(current!=GlassesVideo.this)return;
+                    since=SystemClock.elapsedRealtime();
+                    lastDiscovery=since;
+                    note("안경 영상 요청 · Wi-Fi Direct 기기 검색 중");
+                    sdk.startVideo(GlassesVideo.this,start);
+                    main.postDelayed(heartbeat,5000);
+                    poll();
+                }
+            });
+        }catch(RuntimeException e){finish("주변 기기와 위치 권한을 확인하세요");}
+    }
+    private void poll(){
+        if(current!=this)return;
+        try{
+            if(!joining)manager.requestPeers(channel,list->{
+                if(current!=this||joining)return;
+                var devices=new ArrayList<>(list.getDeviceList());
+                String suffix=sdk.address().replace(":","").toUpperCase(Locale.ROOT);
+                boolean matched=false;
+                for(var d:devices){
+                    if(d.deviceName!=null&&d.deviceName.toUpperCase(Locale.ROOT).endsWith(suffix)){
+                        matched=true;join(d);return;
+                    }
+                }
+                long now=SystemClock.elapsedRealtime();
+                if(!matched&&now-lastDiscovery>=8000){
+                    lastDiscovery=now;discoveryRetries++;
+                    note(devices.isEmpty()?"Wi-Fi Direct 검색 결과 없음 · 재검색 "+discoveryRetries:
+                        "안경 Wi-Fi Direct 기기 미확인 · 주변 기기 "+devices.size()+"개 · 재검색 "+discoveryRetries);
+                    try{manager.discoverPeers(channel,new WifiP2pManager.ActionListener(){
+                        public void onSuccess(){}
+                        public void onFailure(int code){if(code!=2&&current==GlassesVideo.this)note("Wi-Fi Direct 재검색 실패 · "+code);}
+                    });}catch(RuntimeException e){note("Wi-Fi Direct 재검색 예외 · "+e.getClass().getSimpleName());}
+                }
+                if(!asked&&!devices.isEmpty()&&SystemClock.elapsedRealtime()-since>12000&&Realtime.visible.get()==activity){
+                    asked=true;
+                    String[] labels=devices.stream().map(d->d.deviceName).toArray(String[]::new);
+                    picker=new AlertDialog.Builder(activity).setTitle("안경의 Wi-Fi Direct 기기만 선택하세요")
+                        .setItems(labels,(dialog,i)->join(devices.get(i)))
+                        .setNegativeButton("취소",(dialog,i)->finish("안경 연결 취소"))
+                        .setOnCancelListener(dialog->finish("안경 연결 취소")).show();
+                }
+            });
+            else manager.requestGroupInfo(channel,g->{
+                if(current!=this)return;
+                if(g==null){if(group!=null)finish("안경 Wi-Fi 연결 끊김");return;}
+                boolean match=g.isGroupOwner()?g.getClientList().stream().anyMatch(d->peer.equalsIgnoreCase(d.deviceAddress))
+                    :g.getOwner()!=null&&peer.equalsIgnoreCase(g.getOwner().deviceAddress);
+                if(!match)return;
+                if(group==null)note("안경 Wi-Fi 연결됨 · 영상 주소 확인 중");
+                group=g;play();
+            });
+            main.postDelayed(this::poll,playing?4000:1000);
+        }catch(RuntimeException e){finish("Wi-Fi Direct 상태 확인 실패");}
+    }
+    private void join(WifiP2pDevice device){
+        if(current!=this||joining)return;
+        if(picker!=null)picker.dismiss();
+        joining=true;peer=device.deviceAddress;
+        WifiP2pConfig config=new WifiP2pConfig();
+        config.deviceAddress=peer;config.wps.setup=WpsInfo.PBC;
+        config.groupOwnerIntent=15;
+        note("안경 Wi-Fi 연결 중 · 휴대폰의 연결 요청을 확인하세요");
+        try{
+            manager.connect(channel,config,new WifiP2pManager.ActionListener(){
+                public void onSuccess(){}
+                public void onFailure(int code){finish("안경 Wi-Fi 연결 실패 · "+code);}
+            });
+        }catch(RuntimeException e){finish("안경 Wi-Fi 연결 권한 확인");}
+    }
+    void notifyFrame(byte[] data){
+        int at=frame.optInt("tagAt",-1);
+        if(at<0||data.length<=at)return;
+        String found=GlassesFrames.ipFromNotify(data,at,frame.optInt("tagIp"),frame.optInt("ipAt"),frame.optInt("ipLen"));
+        if(!found.isEmpty())main.post(()->{
+            if(current!=this)return;
+            ip=found;note("안경 영상 주소 수신");play();
+        });
+        else if((data[at]&255)==frame.optInt("tagError"))main.post(()->note("안경 Wi-Fi 연결 응답 확인 중"));
+    }
+    private void play(){
+        if(connecting||group==null||ip.isEmpty())return;
+        connecting=true;
+        final String iface=group.getInterface(),target=ip;
+        note("안경 영상 연결 중 · 첫 화면 대기");
+        new Thread(()->{
+            try{
+                InetAddress dest=InetAddress.getByName(target);
+                NetworkInterface net=NetworkInterface.getByName(iface);
+                if(net==null||!dest.isSiteLocalAddress())throw new java.io.IOException("Wi-Fi Direct 주소 확인 실패");
+                InetAddress local=null;
+                for(InterfaceAddress addr:net.getInterfaceAddresses()){
+                    if(!(addr.getAddress() instanceof Inet4Address))continue;
+                    int bits=addr.getNetworkPrefixLength();
+                    int mask=-1<<(32-bits);
+                    if(bits>=8&&!addr.getAddress().equals(dest)&&
+                        ((java.nio.ByteBuffer.wrap(addr.getAddress().getAddress()).getInt()^
+                        java.nio.ByteBuffer.wrap(dest.getAddress()).getInt())&mask)==0)local=addr.getAddress();
+                }
+                if(local==null)throw new java.io.IOException("안경 전용 네트워크 주소 불일치");
+                try(RtspVideo video=new RtspVideo()){
+                    reader=video;
+                    if(current!=this)return;
+                    video.read(local,dest,profile.getInt("port"),profile.getString("path"),this::image);
+                }
+            }catch(Exception e){
+                main.post(()->finish("안경 영상 종료 · "+e.getClass().getSimpleName()+" "+e.getMessage()));
+            }
+        },"GlassesVideo").start();
+    }
+    private void image(byte[] jpeg){
+        if(current!=this)return;
+        long now=SystemClock.elapsedRealtime();
+        boolean preview=Realtime.visible.get()==activity&&now-lastPreview>=200;
+        if(!preview&&now-lastLive<1000)return;
+        String data=Base64.encodeToString(jpeg,Base64.NO_WRAP);
+        if(preview)lastPreview=now;
+        boolean live=now-lastLive>=1000;
+        if(live)lastLive=now;
+        main.post(()->{
+            if(current!=this)return;
+            if(!playing){playing=true;note("안경 영상 수신 중 · Gemini Live 대화에서 장면을 질문하세요");}
+            if(live)Realtime.pushFrame(data);
+            if(preview&&Realtime.visible.get()==activity)
+                activity.js("window.Cam?.streamImage('"+data+"')");
+        });
+    }
+    void finish(String reason){
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->finish(reason));return;}
+        if(current!=this)return;
+        current=null;
+        main.removeCallbacksAndMessages(null);
+        if(picker!=null)picker.dismiss();
+        Realtime.clearFrames();
+        sdk.stopVideo(this,stop);
+        if(reader!=null)reader.close();
+        if(channel!=null){
+            try{
+                if(group!=null)manager.removeGroup(channel,null);
+                else if(joining)manager.cancelConnect(channel,null);
+                if(since!=0)manager.stopPeerDiscovery(channel,null);
+            }catch(RuntimeException ignored){}
+            channel.close();
+        }
+        report(activity,false,reason);
+    }
+}

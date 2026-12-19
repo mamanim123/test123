@@ -123,20 +123,29 @@ function begin(pcm){
   if(now-lastActive>IDLE_MS)finish('');
  },1000);
 }
-// Live 대화를 답변 칸에 글자로 남긴다. 텍스트는 localStorage에 자동 저장하고 지우기 버튼으로 초기화한다.
+// 대화 기록과 최근 사진을 같은 항목으로 저장한다. 대화 지우기로 함께 삭제한다.
 const TALK_KEY='glasses.talk.v1';
 let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0;
 const savedTurn=t=>({id:t.id||'',heard:t.heard||'',said:t.said||'',heardAt:t.heardAt||0,saidAt:t.saidAt||0});
 const past=[];
 try{
  const saved=JSON.parse(localStorage.getItem(TALK_KEY)||'[]');
- if(Array.isArray(saved))for(const r of saved)if(r&&(r.heard||r.said))past.push({...savedTurn(r),shot:''});
+ if(Array.isArray(saved))for(const r of saved)if(r&&(r.heard||r.said))past.push({...savedTurn(r),
+  shot:typeof r.shot==='string'&&r.shot.startsWith('data:image/jpeg;base64,')?r.shot:''});
 }catch{}
 function saveTalk(){
  try{
-  const list=past.map(savedTurn);
-  if(cur.heard.trim()||cur.said.trim())list.push(savedTurn(cur));
-  localStorage.setItem(TALK_KEY,JSON.stringify(list.slice(-100)));
+  const turns=(cur.heard.trim()||cur.said.trim()?[...past,cur]:past).slice(-100);
+  const list=turns.map(savedTurn);
+  let left=5;
+  for(let i=turns.length-1;i>=0&&left;i--){
+   const {id,shot}=turns[i];
+   if(id&&shot?.startsWith('data:image/jpeg;base64,')&&shot.length<=160000){
+    list[i].shot=shot;left--;
+   }
+  }
+  try{localStorage.setItem(TALK_KEY,JSON.stringify(list))}
+  catch{localStorage.setItem(TALK_KEY,JSON.stringify(turns.map(savedTurn)))}
  }catch{}
 }
 function turn(){
@@ -190,7 +199,7 @@ function photoCard(t,img){
 }
 function row(t,done){
  const out=[];
- if(t.shot){const img=document.createElement('img');img.src=t.shot;img.alt='보낸 사진';img.style.cssText='display:block;width:100%;border-radius:14px;margin:8px 0';out.push(img)}
+ if(t.shot){const img=document.createElement('img');img.src=t.shot;img.alt='보낸 사진';img.style.cssText='display:block;width:100%;max-height:38vh;object-fit:contain;border-radius:14px;margin:8px 0';out.push(img)}
  if(t.translation)out.push(photoCard(t,out.pop()));
  if(t.heard.trim()){const d=document.createElement('div');d.textContent=t.heard.trim();d.className='me';timeLabel(d,t.heardAt);out.push(d)}
  if(done&&t.said.trim()){const d=document.createElement('div');d.textContent=t.said.trim();d.className='ai';timeLabel(d,t.saidAt,t.heardAt);out.push(d)}

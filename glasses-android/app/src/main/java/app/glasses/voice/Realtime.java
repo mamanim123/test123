@@ -35,6 +35,7 @@ final class Realtime extends WebSocketListener {
     private static final java.util.concurrent.atomic.AtomicReference<String> liveFrame=new java.util.concurrent.atomic.AtomicReference<>("");
     private static volatile long lastFrameAt=0;
     static void pushFrame(String data){if(data!=null&&!data.isEmpty()){liveFrame.set(data);lastFrameAt=SystemClock.elapsedRealtime();}}
+    static void clearFrames(){liveFrame.set("");lastFrameAt=0;}
     /** 스트리밍 화면이 살아 있는지(3초 안에 프레임이 들어왔는지). */
     static boolean streamingNow(){return lastFrameAt>0&&SystemClock.elapsedRealtime()-lastFrameAt<3000;}
     private static final java.util.concurrent.atomic.AtomicInteger frames=new java.util.concurrent.atomic.AtomicInteger();
@@ -126,7 +127,19 @@ final class Realtime extends WebSocketListener {
         phase="사진 촬영 중";
         Cue.shutter();
         String jpeg="";
-        if(m!=null&&visible.get()==m){
+        boolean glasses=Main.glassesSelected(appContext);
+        if(!appContext.getSharedPreferences("cameraSource",0).getBoolean("enabled",true))
+            return obj("error","카메라 사용이 꺼져 있습니다.");
+        if(glasses){
+            Listen.logEvent("안경 촬영 요청 · "+(m==null?"백그라운드":"화면 표시 중"));
+            try{
+                jpeg=HeyCyanSdk.takeSelected().get(21,TimeUnit.SECONDS);
+            }catch(java.util.concurrent.ExecutionException e){
+                return obj("error",e.getCause().getMessage());
+            }catch(java.util.concurrent.TimeoutException e){
+                return obj("error","안경 사진 수신 시간 초과");
+            }
+        }else if(m!=null&&visible.get()==m){
             String token=java.util.UUID.randomUUID().toString();
             var future=new CompletableFuture<String>();
             photos.put(token,future);
@@ -143,7 +156,7 @@ final class Realtime extends WebSocketListener {
         if(done||jpeg.isEmpty())return obj("error","촬영 실패 · 카메라 권한을 확인해 주세요.");
         if(id!=turn||canceled.contains(call))return obj("error","촬영 요청 만료");
         phase="갤러리 저장 중";
-        saveGalleryPhoto(jpeg,shot);
+        if(!glasses)saveGalleryPhoto(jpeg,shot);
         if(done||id!=turn||canceled.contains(call))return obj("error","촬영 요청 만료");
         long analysisStart=SystemClock.elapsedRealtime();
         Listen.logEvent("사진 #"+shot+" 촬영 "+tCap+"ms · 분석 시작");
@@ -257,7 +270,7 @@ final class Realtime extends WebSocketListener {
 
     @Override public void onOpen(WebSocket ws, Response response) {
         try {
-            boolean streaming=streamingNow();
+            boolean streaming=camera&&streamingNow();
             String prompt = streaming
                 ? "한국어로 간결하게 답하세요. 지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있습니다. 따로 사진을 찍지 말고 이 흐름을 이어서 보고 답하세요. 화면이 바뀌면 바뀐 대로 설명하세요. 사진이 없으면 없다고 말하세요."
                 : "한국어로 간결하게 답하세요. 눈앞의 것을 물으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진이 없으면 없다고 말하세요.";
@@ -290,19 +303,21 @@ final class Realtime extends WebSocketListener {
                 functions.put(obj("name","navigate","description","Google 지도에서 목적지까지 길안내를 바로 시작한다. query에는 목적지 이름.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));
                 functions.put(obj("name","play_music","description","삼성 뮤직 우선으로 음악을 실행·재생한다. query에는 곡명·가수, 없으면 빈 문자열.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));
                 functions.put(obj("name","get_location","description","현재 위치의 위도·경도와 주소를 확인한다. '지금 어디야', '여기가 어디', '주변 검색' 같은 요청에 사용"));
-                functions.put(obj("name","convert_currency","description","외화 금액을 원화로 환산한다. 금액(amount)과 ISO 통화 코드(currency, 예: KZT, USD, JPY)를 입력","parameters",obj("type","OBJECT","properties",obj("amount",obj("type","NUMBER")),obj("currency",obj("type","STRING")),"required",new JSONArray().put("amount").put("currency"))));
+                functions.put(obj("name","convert_currency","description","외화 금액을 원화로 환산한다. 금액(amount)과 ISO 통화 코드(currency, 예: KZT, USD, JPY)를 입력","parameters",obj("type","OBJECT","properties",obj("amount",obj("type","NUMBER"),"currency",obj("type","STRING")),"required",new JSONArray().put("amount").put("currency"))));
                 functions.put(obj("name","get_weather","description","현재 위치의 지금 기온·체감온도·하늘 상태를 조회한다. '날씨 어때', '추워', '더워' 같은 요청에 사용"));
                 functions.put(PhoneTools.definition("set_interpreter","연속 양방향 통역 전환. query에는 상대 언어명 또는 일반 대화로 돌아갈 때 off만 입력."));
-                if(camera&&!streaming)functions.put(PhoneTools.definition("take_photo","휴대폰으로 사진을 찍고 분석. query에는 사용자의 시각 질문·번역 요청을 입력. purpose=translate는 화면 속 외국어 번역, scene은 장면 질문, sentence는 화면과 무관한 문장 번역"));
+                if(camera)functions.put(PhoneTools.definition("take_photo","선택한 카메라로 사진을 찍고 분석. query에는 사용자의 시각 질문·번역 요청을 입력. purpose=translate는 화면 속 외국어 번역, scene은 장면 질문, sentence는 화면과 무관한 문장 번역"));
                 config.put("tools",new JSONArray().put(obj("functionDeclarations",functions)));
             }
             ws.send(setup.toString());
-        } catch (JSONException e) { fail("초기화 실패"); }
+        } catch (JSONException | RuntimeException e) { fail("Live 도구 초기화 실패 · "+e.getClass().getSimpleName()); }
     }
 
-    private void fail(String message) { if(!done&&!"라이브 중지".equals(message)){Cue.error();Listen.logEvent("Live 연결 또는 처리 오류");} result=message; done=true; }
+    boolean connectedOnce(){return ready;}
+    private void fail(String message) { if(!done&&!"라이브 중지".equals(message)){Cue.error();Listen.logEvent("Live 오류 · "+message);} result=message; done=true; }
     void stop() { done=true; secret="";tools.shutdownNow();new Thread(vision::cancel).start(); WebSocket ws=socket; if(ws!=null) ws.cancel(); }
     @Override public void onFailure(WebSocket ws, Throwable error, Response response) {
+        if(!done)Listen.logEvent("Live 통신 오류 · "+error.getClass().getSimpleName());
         if(!done) fail("연결 실패 · 네트워크, 모델 및 키 확인"+(response==null?"":" ("+response.code()+")"));
     }
     @Override public void onClosing(WebSocket ws,int code,String reason) {
@@ -521,7 +536,7 @@ final class Realtime extends WebSocketListener {
                     if(socket.queueSize()>256000||!socket.send(packet.toString())){Listen.logEvent("Live 음성 전송 지연 · 종료");return "전송 지연";}
                 }
                 // 스트리밍 화면이 켜져 있으면 1초에 한 장씩 계속 보내 모델이 상황 변화를 따라가게 한다.
-                if(!gpt&&pendingPhotos.get()==0){
+                if(!gpt&&camera&&pendingPhotos.get()==0){
                     String jf=liveFrame.getAndSet("");
                     if(jf!=null&&!jf.isEmpty()){
                         try{

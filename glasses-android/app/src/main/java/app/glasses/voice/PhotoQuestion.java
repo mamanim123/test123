@@ -12,8 +12,22 @@ import java.io.ByteArrayOutputStream;
 final class PhotoQuestion {
     static void choose(Main m){
         String[] labels={"폰 카메라 열기","사물 설명","글자 읽기","제품과 부품 표기","식재료로 요리","설명서 번역","조립 과정 기록","원본 사진 정보 · 전송 없음"};
+        boolean glasses=Main.glassesSelected(m);
+        if(glasses)labels[0]="안경으로 촬영해 설명 듣기";
         new AlertDialog.Builder(m).setTitle("촬영하거나 저장된 사진 선택").setItems(labels,(d,i)->{
-            if(i==0){Commands.open(m,Commands.camera());return;}
+            if(i==0){
+                if(!glasses){Commands.open(m,Commands.camera());return;}
+                new AlertDialog.Builder(m).setMessage("안경으로 한 장 촬영해 갤러리에 저장하고 선택한 AI에 전송합니다.")
+                    .setNegativeButton("취소",null).setPositiveButton("촬영 및 전송",(dialog,which)->{
+                        m.status.setText("안경으로 촬영 중…");
+                        HeyCyanSdk.takeSelected().whenComplete((jpeg,error)->m.runOnUiThread(()->{
+                            if(m.isDestroyed())return;
+                            if(error!=null)m.status.setText(error.getMessage());
+                            else ask(m,"사진에 보이는 내용을 한국어로 설명하세요.",jpeg,System.nanoTime());
+                        }));
+                    }).show();
+                return;
+            }
             m.photoPrompt=labels[i]+" 요청입니다. 보이는 내용만 한국어로 설명하고 판독하지 못한 정보나 추정은 따로 표시하세요.";
             try{m.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),i==7?52:51);}
             catch(Exception e){m.status.setText("사진 선택기를 열 수 없습니다.");}
@@ -58,18 +72,23 @@ final class PhotoQuestion {
     }
     /** 이미 찍어 둔 사진(base64 JPEG)을 질문과 함께 보낸다. 결과는 대화 화면(Phone.answer)으로 돌려준다. */
     static void ask(Main m,String prompt,String base64){
+        ask(m,prompt,base64,0);
+    }
+    private static void ask(Main m,String prompt,String base64,long turnId){
         if(prompt==null||base64==null||base64.isEmpty())return;
         int id=m.provider;String model=m.model,key=m.key;
         if((id!=1&&id!=2)||!model.matches("[a-zA-Z0-9._-]+")||key.isEmpty()){
             m.answer("설정에서 일반 Gemini 또는 GPT를 연결하세요.");return;
         }
-        m.status.setText("사진 번역 중…");
+        if(turnId!=0)Main.liveText(turnId,"안경 사진 설명","",false,"data:image/jpeg;base64,"+base64);
+        m.status.setText(turnId==0?"사진 번역 중…":"안경 사진 분석 중…");
         new Thread(()->{
             String answer;
             try{answer=m.photoClient.ask(id,model,key,prompt,base64);}
             catch(Exception e){answer="요청 실패 · 사진 형식, 키와 모델을 확인하세요.";}
             m.runOnUiThread(()->{if(!m.isDestroyed()&&!m.isFinishing())m.status.setText("요청 종료");});
-            m.answer(answer);
+            if(turnId!=0)Main.liveText(turnId,"안경 사진 설명",answer,true);
+            else m.answer(answer);
             // 사진 번역 결과는 소리로도 읽어 준다. 실패 문구는 읽지 않는다.
             if(answer!=null&&!answer.startsWith("요청 실패"))m.speak(answer);
         }).start();

@@ -194,6 +194,11 @@ body.android{display:block;background:#171824}
 #home-cam-row select{flex:1;min-width:0;padding:10px 36px 10px 12px;font-size:13px;background-position:right 11px center}
 #home-cam-flip{flex:none;padding:10px 12px;font-size:13px;font-weight:700;border-radius:12px;border:1px solid #3a4152;background:#232a38;color:#9ad0ff;cursor:pointer;white-space:nowrap}
 #home-cam-flip:active{background:#2e3646}
+#home-glasses:not([hidden]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
+#home-glasses small,#home-gl-devices{grid-column:1/-1;line-height:1.5}
+#home-glasses button{font-size:13px;min-height:44px;padding:8px 5px;border-radius:12px}
+#home-gl-devices:empty{display:none}
+#home-gl-devices button{width:100%;margin-top:4px}
 #home-rec-note:not(:empty){padding:10px 12px;border-radius:12px;background:#292b39;line-height:1.5;grid-column:1/-1}
 #home-live video{display:block;width:100%;border-radius:14px;margin:10px 0;background:#000;max-height:52vh;object-fit:contain}
 #home-live:empty{display:none}

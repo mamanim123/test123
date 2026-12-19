@@ -334,7 +334,7 @@ const Phone = window.MyAI ? (() => {
   send('frame',{token:'live',data});return 'post';
  }
  function feed(){
-  const on=!!(window.Cam?.isPreviewing?.()&&window.Cam?.frame);
+  const on=!!(window.Cam?.isPreviewing?.()&&!window.Cam.glasses?.()&&window.Cam?.frame);
   if(!on&&feedTimer){clearInterval(feedTimer);feedTimer=0;feedNote='';return}
   if(on&&!feedTimer)feedTimer=setInterval(()=>{
    if(!state.active||document.hidden)return;

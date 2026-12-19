@@ -86,6 +86,14 @@ function home(){
 <label id="home-cam-row"><span>카메라</span><select id="home-cam"><option value="">카메라 찾는 중…</option></select><button type="button" id="home-cam-flip" data-cam-flip="1" title="전면과 후면 카메라를 바꿉니다">전면↔후면</button></label>
 <div id="home-live"></div>
 <small id="home-rec-note" role="status" style="grid-column:1/-1"></small>
+<div id="home-glasses" hidden style="grid-column:1/-1">
+ <small id="home-gl-state" role="status"></small>
+ <button type="button" id="home-gl-scan">안경 검색</button>
+ <button type="button" id="home-gl-app">기본 앱 열기</button>
+ <button type="button" id="home-gl-test">안경 시험 촬영</button>
+ <button type="button" id="home-gl-link" style="grid-column:1/-1">다시 연결</button>
+ <div id="home-gl-devices"></div>
+</div>
 <button class="wide" data-page="3" style="background:#202b36">${icon(2)}　안경 연결 · 파일 받기<small>안경 검색 · Wi-Fi · 저장</small></button>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
 </div>${Phone?deviceCard+'<details class="home-more"><summary>더 많은 기능</summary>'+Toolbox.home(true)+'</details>':Toolbox.home()}`}
 let bleAddress='',linkMessage='',checking=false,linking=false;
@@ -466,7 +474,7 @@ if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
-talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button>보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button></form>';
+talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button>보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
 $('main').after(talk);
 // 기기 사용 상태: 배터리 시험을 앱에서 보려고 이 탭 메모리에만 모은다.
@@ -539,6 +547,27 @@ function render(){
  $('main').scrollTop=0;mountAudioTest();window.mountWake?.();window.mountAI?.();if(page===1){pollAudio();pollBatt();loadMedia(false)}if(page===0){paintBatt();pollBatt()}
 }
 // 홈 화면 카메라 목록: 지금 붙어 있는 카메라를 자동으로 보여 주고, 고르면 그 카메라로 바로 스트리밍·녹화한다.
+function showGlassesChoice(){
+ const panel=$('#home-glasses');if(!panel)return;
+ panel.hidden=!window.Cam?.glasses?.();
+ const flip=$('#home-cam-flip');if(flip)flip.disabled=!panel.hidden;
+ if(panel.hidden)return;
+ const hint=$('#home-gl-state');
+ const link=$('#home-gl-link');
+ link.textContent=window.MyAI.glassesReady()?'안경 연결 해제':'다시 연결';
+ link.onclick=()=>{
+  if(window.MyAI.glassesReady())window.MyAI.glassesClose();
+  else window.MyAI.glassesReconnect();
+ };
+ hint.textContent=window.MyAI.glassesReady()?'블루투스 연결됨 · 기본 앱 연결 후 시험 촬영하세요':'안경 검색 후 기기를 선택하세요. 사진 질문은 Gemini Live에서 사용할 수 있습니다.';
+ $('#home-gl-scan').onclick=()=>{hint.textContent='안경 검색 중…';window.MyAI.glassesScan()};
+ $('#home-gl-app').onclick=()=>window.MyAI.glassesCompanion();
+ $('#home-gl-test').onclick=async()=>{
+  hint.textContent='안경 촬영 중…';
+  try{await Cam.capture(true);hint.textContent='안경 사진을 갤러리에 저장했습니다'}
+  catch(e){hint.textContent=e.message}
+ };
+}
 async function homeCamList(ask){
  const box=$('#home-cam');if(!box||!window.Cam?.cameras)return;
  const say=t=>{const hn=$('#home-rec-note');if(hn)hn.textContent=t};
@@ -550,13 +579,15 @@ async function homeCamList(ask){
   for(const c of cams)box.add(new Option(c.label,c.id));
   if(cur.id&&!cams.some(c=>c.id===cur.id)){box.add(new Option((window.Cam.koLabel(cur.label,0)||'선택한 카메라')+' · 지금 없음',cur.id));box.value=cur.id;}
   else box.value=cur.id||'';
+  showGlassesChoice();
   if(!cams.length)say('카메라를 찾지 못했습니다.'+(window.MyAI?' 카메라 권한을 확인하세요.':''));
  }catch(e){say('카메라 목록 실패 · '+e.message)}
 }
 document.addEventListener('change',e=>{
  const box=e.target.closest?.('#home-cam');if(!box)return;
  const id=box.value,label=id?box.selectedOptions[0]?.textContent||'':'';
- window.Cam?.pick?.(id,label);
+ if(window.Cam?.pick?.(id,label)===false){box.value=Cam.current().id;$('#home-rec-note').textContent='녹화를 먼저 중지하세요';return}
+ showGlassesChoice();
  const say=t=>{const hn=$('#home-rec-note');if(hn)hn.textContent=t};
  if(window.Cam?.isPreviewing?.()){window.Cam.stopPreview();window.Cam.startPreview().then(r=>say('스트리밍 중 · '+(r?.label||label))).catch(err=>say('카메라 전환 실패 · '+err.message))}
  else say(id?'카메라 선택 · '+label:'기본 카메라 사용');

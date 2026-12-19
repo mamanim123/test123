@@ -5,7 +5,29 @@
 const KEY='glasses.cam.v1',q=s=>document.querySelector(s);
 let on=false,id='',label='',last='';
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s){on=!!s.on;id=typeof s.id==='string'?s.id:'';label=typeof s.label==='string'?s.label:''}}catch{}
-function save(){try{localStorage.setItem(KEY,JSON.stringify({on,id,label}))}catch{}}
+const glassesId='native:glasses';
+const glasses=()=>id===glassesId;
+const available=()=>typeof window.MyAI?.selectGlassesCamera==='function';
+function syncCamera(){
+ if(available())window.MyAI.selectGlassesCamera(glasses(),on);
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({on,id,label}))}catch{}syncCamera()}
+const requests=new Map();
+function glassesPhoto(token,data,error){
+ const request=requests.get(token);if(!request)return;
+ requests.delete(token);clearTimeout(request.timer);
+ if(!data||!glasses())request.reject(Error(error||'안경 카메라 선택을 확인하세요'));
+ else request.resolve(data);
+}
+function captureGlasses(){
+ return new Promise((resolve,reject)=>{
+  if(!available())return reject(Error('안경 카메라에 연결해 주세요'));
+  const token=crypto.randomUUID?.()||String(Date.now());
+  const timer=setTimeout(()=>glassesPhoto(token,'','안경 사진 수신 시간 초과'),22000);
+  requests.set(token,{resolve,reject,timer});
+  try{window.MyAI.selectedGlassesPhoto(token)}catch(e){glassesPhoto(token,'',e.message)}
+ });
+}
 function note(text){const el=q('#cam-note');if(el)el.textContent=text}
 function show(){
  q('#cam-shot')?.remove();let img=null;
@@ -22,6 +44,11 @@ function cameraReady(ask){
 }
 async function capture(force=false){
  if(!on&&!force)throw Error('카메라 사용이 꺼져 있습니다');
+ if(glasses()){
+  const data=await captureGlasses();
+  last='data:image/jpeg;base64,'+data;window.Usage?.photo();show();note('안경 사진 수신 완료');
+  return {mimeType:'image/jpeg',data};
+ }
  if(!cameraReady(force))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
  // 스트리밍 중이면 카메라를 새로 열지 않고 그 화면에서 한 장을 뜯는다(휴대폰은 카메라를 두 번 열 수 없다).
@@ -62,6 +89,7 @@ async function shoot(frame,w,h,labelText){
 }
 // 스트리밍 중인 화면에서 지금 프레임 한 장을 뽑는다(Live 연속 영상 전송용). 화면·기록은 건드리지 않는다.
 function frame(){
+ if(glasses())return null;
  if(!pvStream)return null;
  const v=liveVideo(),w=v?.videoWidth||0,h=v?.videoHeight||0;
  if(!w||!h)return null;
@@ -83,7 +111,21 @@ function koLabel(raw,i){
 // 카메라가 전면인지 후면인지(알 수 없으면 빈 값)
 function faceOf(text){const s=String(text||'').toLowerCase();if(/facing\s*front|전면/.test(s))return 'front';if(/facing\s*back|후면/.test(s))return 'back';return ''}
 // 고른 카메라를 저장한다(고르기 칸도 함께 맞춘다).
-function pickCam(newId,newLabel){id=newId||'';label=id?newLabel||'':'';save();const b=q('#cam-input');if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id}
+function pickCam(newId,newLabel){
+ if(glasses()&&newId!==glassesId&&glStream)stopPreview();
+ const b=q('#cam-input');
+ if(newId===glassesId&&isRecording()){
+  if(b)b.value=id;note('녹화를 먼저 중지해 주세요');return false;
+ }
+ if(newId===glassesId){
+  if(pvStream)stopPreview();
+  on=true;const toggle=q('#cam-on');if(toggle)toggle.checked=true;
+ }
+ if(id!==newId){last='';q('#cam-shot')?.remove()}
+ id=newId||'';label=id?newLabel||'':'';save();
+ if(b&&Array.from(b.options).some(o=>o.value===id))b.value=id;
+ return true;
+}
 // 전면↔후면을 번갈아 고른다.
 async function toggleFace(){
  const cams=await cameras(false);
@@ -96,6 +138,11 @@ async function toggleFace(){
 // 지금 이 기기에 붙어 있는 카메라 목록. ask=true 면 권한을 한 번 물어 이름까지 받아 온다.
 let permProbed=false;
 async function cameras(ask){
+ const extra=available()?[{id:glassesId,label:'안경 카메라'}]:[];
+ try{return [...extra,...await phoneCameras(ask&&!glasses())]}
+ catch(e){if(extra.length)return extra;throw e}
+}
+async function phoneCameras(ask){
  if(!navigator.mediaDevices?.enumerateDevices)return [];
  if(!cameraReady(ask))return [];
  // 안드로이드 WebView는 권한을 받기 전에는 deviceId·이름이 비어 있다. 한 번 열어 주면 채워진다.
@@ -176,8 +223,25 @@ function liveVideo(){
  return v;
 }
 // 휴대폰 카메라를 바로 열어 스트리밍(미리보기)한다. 안경이 없어도 폰 카메라로 동작한다.
-let pvStream=null,pvAudio=null;
-function isPreviewing(){return !!pvStream}
+let pvStream=null,pvAudio=null,glStream=false;
+function streamStatus(active,text){
+ glStream=!!active;
+ if(!active)q('#gl-live-image')?.remove();
+ paintLive();recNote(text);
+ const el=q('#home-gl-state');if(el)el.textContent=text;
+}
+function streamImage(data){
+ const host=q('#home-live');
+ if(!glStream||!glasses()||!host||document.hidden)return;
+ let img=q('#gl-live-image');
+ if(!img){
+  img=document.createElement('img');img.id='gl-live-image';img.alt='안경 실시간 화면';
+  img.style.cssText='display:block;width:100%;max-height:45vh;object-fit:contain;background:black;border-radius:14px';
+  host.appendChild(img);
+ }
+ img.src='data:image/jpeg;base64,'+data;
+}
+function isPreviewing(){return !!pvStream||glStream}
 function paintLive(){for(const b of document.querySelectorAll('[data-cam-live]')){const l=b.querySelector('.live-label')||b;l.textContent=isPreviewing()?'⏹ 스트리밍 중지':'● 스트리밍 시작'}}
 function attachLive(){
  if(!pvStream)return;
@@ -207,6 +271,17 @@ async function openCam(size){
  throw Error(lastErr?.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다');
 }
 async function startPreview(){
+ if(glasses()){
+  if(!window.MyAI?.glassesStream)throw Error('이 버전의 안경은 사진 촬영만 지원합니다');
+  if(!on)throw Error('카메라 사용을 켜세요');
+  if(!window.MyAI.glassesReady())throw Error('안경을 연결하고 기본 앱에서 확인하세요');
+  if(!glStream){
+   if(!window.confirm('안경 영상을 Wi-Fi Direct로 엽니다. Gemini Live 대화 중에는 화면을 꺼도 초당 약 한 장을 전송합니다. 사용 후 스트리밍 중지를 누르세요.'))return;
+   streamStatus(true,'안경 Wi-Fi 연결 준비 중…');
+   window.MyAI.glassesStream(true);
+  }
+  return {label:'안경 카메라'};
+ }
  if(pvStream)return {label:pvStream.getVideoTracks()[0]?.label||'카메라'};
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
  if(!navigator.mediaDevices?.getUserMedia)throw Error('이 브라우저에서 카메라를 쓸 수 없습니다');
@@ -217,6 +292,7 @@ async function startPreview(){
  return {label:lb};
 }
 function stopPreview(){
+ if(glStream){window.MyAI?.glassesStream?.(false);streamStatus(false,'안경 스트리밍 중지');return}
  if(pvStream){pvStream.getTracks().forEach(t=>t.stop());pvStream=null}
  const v=q('#cam-live');if(v){v.srcObject=null;v.style.display='none'}
  paintLive();
@@ -230,6 +306,7 @@ async function togglePreview(){
  }catch(e){recNote('스트리밍 실패 · '+e.message)}
 }
 async function startRecord(){
+ if(glasses())throw Error('안경은 사진 촬영만 지원합니다');
  if(rec)throw Error('이미 녹화 중입니다');
  if(!window.MediaRecorder)throw Error('이 브라우저에서 녹화를 쓸 수 없습니다');
  if(!cameraReady(true))throw Error('이 앱의 카메라 권한을 허용하세요');
@@ -311,11 +388,14 @@ function mount(host){
   on=toggle.checked;save();
   if(on)await list(true);else note('카메라 사용 꺼짐 · 다음 대화부터 적용');
  };
- box.onchange=()=>{id=box.value;label=id?box.selectedOptions[0]?.textContent||'':'';save()};
+ box.onchange=()=>pickCam(box.value,box.selectedOptions[0]?.textContent);
  q('#cam-list').onclick=()=>list(true);
  q('#cam-test').onclick=async()=>{note('촬영 중…');try{await capture(true)}catch(e){note(e.message)}};
  q('#cam-rec').onclick=toggleRecord;
  list(false);
 }
 window.Cam={enabled:()=>on,capture,frame,mount,show,startRecord,stopRecord,saveRecording,isRecording,elapsed:recTime,toggle:toggleRecord,paint:()=>{paintRec();paintLive()},lastNote:()=>recLast,startPreview,stopPreview,togglePreview,isPreviewing,attachLive,cameras,current:()=>({id,label}),pick:pickCam,facing:()=>faceOf(label),toggleFace,koLabel};
+Object.assign(window.Cam,{glasses,glassesPhoto,streamStatus,streamImage});
+if(glasses()&&window.MyAI?.glassesStreaming?.())glStream=true;
+syncCamera();
 })();
