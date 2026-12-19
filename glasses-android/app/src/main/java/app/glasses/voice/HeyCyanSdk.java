@@ -103,6 +103,7 @@ final class HeyCyanSdk {
     private QCBluetoothCallbackCloneReceiver bleReceiver;
     private GlassesDeviceNotifyListener notifyListener;
     private boolean photoAsked;
+    private int photoTries;
 
     private HeyCyanSdk(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -145,9 +146,21 @@ final class HeyCyanSdk {
     private byte[] trigger;  // 셔터 명령 · protocols.json photo.trigger
     private volatile boolean ready;
     private volatile boolean pending;
-    private final Runnable timeout = () -> {
-        if (pending) failPhoto("사진 수신 시간 초과 · 기본 앱 연결을 확인하세요");
-    };
+    private final Runnable timeout = this::onTimeout;
+    private void onTimeout() {
+        if (!pending) return;
+        // 썸네일 요청이 한 번 유실되는 경우가 있어(재연결 직후) 한 번 더 요청한다.
+        if (photoAsked && photoTries < 2) {
+            photoTries++;
+            photoAsked = false;
+            say("썸네일 재요청 · " + photoTries + "회");
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, 12000);
+            fetchPhoto();
+            return;
+        }
+        failPhoto("사진 수신 시간 초과 · 기본 앱 연결을 확인하세요");
+    }
     static HeyCyanSdk connect(Context context, String address, byte[] vision, byte[] trigger, Listener listener) {
         if (!started) init((Application) context.getApplicationContext());
         if (!started) { listener.status("카메라 SDK 초기화 실패"); return null; }
@@ -253,8 +266,9 @@ final class HeyCyanSdk {
             if (pending) { say("사진 수신 중"); return; }
             pending = true;
             main.removeCallbacks(timeout);
-            main.postDelayed(timeout, 18000);
+            main.postDelayed(timeout, 12000);
             photoAsked = false;
+            photoTries = 0;
             // 공식 앱과 같은 순서: 비전 모드(품질) 먼저 → 250ms 뒤 셔터.
             if (vision != null && vision.length > 0) {
                 say("비전 모드 설정 전송");

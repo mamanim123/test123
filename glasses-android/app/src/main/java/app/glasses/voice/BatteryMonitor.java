@@ -73,10 +73,19 @@ final class BatteryMonitor extends BroadcastReceiver {
         connectProfile();
         host.refresh();
     }
+    // 잔량이 이 값 이하로 떨어지면 다른 출력 장치로 미리 넘긴다.
+    static final int LOW=15;
+    private final Set<String> lowWarned=new HashSet<>();
     private void remember(String address,int value,boolean system){
         levels.put(address,value);measured.put(address,System.currentTimeMillis());
         if(system)systemReports.add(address);else systemReports.remove(address);
-        if(watching)host.refresh();
+        if(watching){
+            if(value<=LOW&&lowWarned.add(address)){
+                final String a=address;final int v=value;
+                main.post(()->host.lowBattery(a,v));
+            }else if(value>LOW)lowWarned.remove(address);
+            host.refresh();
+        }
     }
     String detail(String address){
         if(!valid(address))return "기기 주소 미제공";

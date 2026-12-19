@@ -23,7 +23,7 @@ function captureGlasses(){
  return new Promise((resolve,reject)=>{
   if(!available())return reject(Error('안경 카메라에 연결해 주세요'));
   const token=crypto.randomUUID?.()||String(Date.now());
-  const timer=setTimeout(()=>glassesPhoto(token,'','안경 사진 수신 시간 초과'),22000);
+  const timer=setTimeout(()=>glassesPhoto(token,'','안경 사진 수신 시간 초과'),32000);
   requests.set(token,{resolve,reject,timer});
   try{window.MyAI.selectedGlassesPhoto(token)}catch(e){glassesPhoto(token,'',e.message)}
  });
@@ -229,6 +229,29 @@ function streamStatus(active,text){
  if(!active)q('#gl-live-image')?.remove();
  paintLive();recNote(text);
  const el=q('#home-gl-state');if(el)el.textContent=text;
+ // 안경 영상이 실패·종료로 끊기면 폰 카메라로 자동 전환한다.
+ if(!active&&/종료|초과|실패|끊김/.test(String(text||'')))camFallback('안경 카메라');
+}
+// 지금 카메라가 끊기면 다음 카메라(안경 → 폰 카메라)로 자동 전환한다.
+let camFallbackBusy=false;
+async function camFallback(fromName){
+ if(camFallbackBusy||isRecording())return;
+ camFallbackBusy=true;
+ try{
+  const list=await cameras(false).catch(()=>[]);
+  const cur=id||'';
+  const next=list.find(c=>c.id!==cur&&c.id!==glassesId)||list.find(c=>c.id!==cur);
+  if(!next){recNote('카메라 연결 끊김 · 다른 카메라가 없습니다');return}
+  stopPreview();
+  pickCam(next.id,next.label);
+  recNote('카메라 전환 · '+(fromName||'이전 카메라')+' → '+next.label);
+  await startPreview();
+ }catch(e){recNote('카메라 전환 실패 · '+e.message)}
+ finally{camFallbackBusy=false}
+}
+function watchStream(s,label){
+ const t=s?.getVideoTracks?.()[0];if(!t)return;
+ t.addEventListener('ended',()=>{if(pvStream===s)camFallback(label)});
 }
 function streamImage(data){
  const host=q('#home-live');
@@ -288,6 +311,7 @@ async function startPreview(){
  pvStream=await openCam({width:{ideal:1280},height:{ideal:720}});
  attachLive();paintLive();
  const lb=label||koLabel(pvStream.getVideoTracks()[0]?.label||'',0);
+ watchStream(pvStream,lb);
  if(!isRecording())recNote('스트리밍 중 · '+lb);
  return {label:lb};
 }

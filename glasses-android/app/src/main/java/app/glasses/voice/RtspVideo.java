@@ -29,7 +29,7 @@ final class RtspVideo implements AutoCloseable {
     private int width=1600,height=1200;
 
     private static final class Bits{
-        final byte[] d;int p=1;
+        final byte[] d;int p=8;
         Bits(byte[] d){this.d=d;}
         int bit(){int i=p>>3;if(i>=d.length)throw new RuntimeException("sps");int v=(d[i]>>(7-(p&7)))&1;p++;return v;}
         int bits(int n){int v=0;for(int i=0;i<n;i++)v=(v<<1)|bit();return v;}
