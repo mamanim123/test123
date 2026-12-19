@@ -119,6 +119,10 @@ public class Listen extends Service {
     t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST;
    if(d.getId()!=current&&wireless&&allowedOutput(d))return d;
   }
+  // 다른 무선 장치가 없으면 폰 스피커로라도 이어서 듣는다.
+  for(AudioDeviceInfo d:routes){
+   if(d.getId()!=current&&d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&allowedOutput(d))return d;
+  }
   return null;
  }
  private void chooseMicFor(AudioManager audio,AudioDeviceInfo route){
@@ -165,7 +169,7 @@ public class Listen extends Service {
  }
  void say(String text,AudioManager audio,int id)throws Exception{
   if(!reselect(audio,id))throw new Lost();
-  CountDownLatch done=new CountDownLatch(1);voice.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){} public void onDone(String id){done.countDown();}public void onError(String id){done.countDown();}});
+  CountDownLatch done=new CountDownLatch(1);voice.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){Main.speakingUi(true);} public void onDone(String id){done.countDown();Main.speakingUi(false);}public void onError(String id){done.countDown();Main.speakingUi(false);}});
   if(voice.speak(text.substring(0,Math.min(1000,text.length())),TextToSpeech.QUEUE_FLUSH,null,"reply")<0)throw new Exception();
   for(int tick=0;tick<450;tick++){if(!selected(audio,id)&&!reselect(audio,id)){voice.stop();throw new Lost();}if(done.await(100,TimeUnit.MILLISECONDS))return;}voice.stop();
  }

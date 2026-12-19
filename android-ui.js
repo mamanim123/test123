@@ -249,6 +249,7 @@ const Phone = window.MyAI ? (() => {
    }
   }
   $('#listen').onclick=voice;
+  const stop=$('#speak-stop');if(stop)stop.onclick=()=>{send('speakStop');speaking(false)};
   const dict=$('#dictate');if(dict)dict.onclick=()=>{dict.disabled=true;$('#msg').textContent='말씀하세요…';send('dictate')};
   $('#ask').onsubmit=e=>{
    e.preventDefault();
@@ -269,6 +270,13 @@ const Phone = window.MyAI ? (() => {
   const input=$('#ask input');
   if(text&&input){input.value=(input.value?input.value+' ':'')+text;input.focus();$('#msg').textContent='말한 내용을 입력칸에 넣었어요. 보내기를 누르세요.';return}
   $('#msg').textContent=error?'음성 입력 실패 · '+error:'무슨 말인지 못 들었어요. 다시 눌러 말씀해 주세요.';
+ }
+ // AI가 읽어주는 동안에는 말하기·음성 시작 버튼을 숨기고 '음성 중지' 버튼만 보여준다.
+ function speaking(on){
+  const stop=$('#speak-stop'),dict=$('#dictate'),listen=$('#listen');
+  if(stop)stop.hidden=!on;
+  if(dict)dict.hidden=!!on;
+  if(listen){if(on&&listen.textContent==='음성 시작')listen.hidden=true;else if(!on)listen.hidden=false}
  }
  function answer(text){pending=false;LiveTalk.reply('',text)}
  function talk(heard,said){pending=false;LiveTalk.reply(heard||'',said||'')}
@@ -354,5 +362,5 @@ const Phone = window.MyAI ? (() => {
  }
  document.addEventListener('visibilitychange',schedule);
  schedule();
- return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,dictated,answer,talk,changed,back};
+ return {paintDevices,audioRoles,setAudio,send,action,tested,photo,deviceActions,mount,voice,dictated,answer,talk,speaking,changed,back};
 })() : null;

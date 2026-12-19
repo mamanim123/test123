@@ -24,13 +24,22 @@ public class Main extends Activity {
     // Only a new system connection to the saved device may trigger an automatic attempt.
     private final BroadcastReceiver glassesPower=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){
-            if(!android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction()))return;
-            android.bluetooth.BluetoothDevice device=intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE);
-            if(device==null||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return;
-            if(Build.VERSION.SDK_INT>=33&&intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,0)
-                ==android.bluetooth.BluetoothDevice.TRANSPORT_LE)return;
+            String act=intent.getAction();
+            android.bluetooth.BluetoothDevice dev=intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE);
+            if(act==null||dev==null||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return;
             String saved=getSharedPreferences("cameraSource",0).getString("address","");
-            if(saved.equalsIgnoreCase(device.getAddress()))resumeGlasses(false);
+            if(!saved.equalsIgnoreCase(dev.getAddress()))return;
+            // 전원을 꺼서 링크가 끊기면 남아 있던 카메라 세션을 정리한다. 다시 켰을 때 새 연결이 막히지 않게 한다.
+            if(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(act)){
+                if(glasses!=null&&!HeyCyanSdk.readyNow()){
+                    glasses.close();
+                    android.util.Log.i("MaMaDiag","안경 연결 끊김 · 카메라 세션 정리");
+                }
+                return;
+            }
+            if(!android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(act))return;
+            // 전원을 껐다 켜면 BLE가 먼저 붙는다. BLE 연결로도 카메라 SDK를 다시 붙인다.
+            resumeGlasses(false);
         }
     };
     private void resumeGlasses(boolean manual){
@@ -83,6 +92,7 @@ public class Main extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         IntentFilter glassesFilter=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
+        glassesFilter.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(glassesPower,glassesFilter,Context.RECEIVER_EXPORTED);
         else registerReceiver(glassesPower,glassesFilter);
         Listen.openJournal(this);
@@ -429,6 +439,35 @@ public class Main extends Activity {
         if(userRoute>=0)getPreferences(0).edit().putInt("userRoute",userRoute).putString("userRouteKey",userRouteKey).apply();
         if(!userMicKey.isEmpty())getPreferences(0).edit().putString("userMicKey",userMicKey).apply();
         publish();
+    }
+    // 배터리가 부족해진 출력 장치에서 다른 장치(다른 무선 → 폰 스피커)로 미리 넘긴다.
+    void lowBattery(String address,int value){
+        try{
+            var audio=getSystemService(AudioManager.class);
+            var routes=audio.getAvailableCommunicationDevices();
+            AudioDeviceInfo cur=null,wireless=null,speaker=null;
+            for(AudioDeviceInfo d:routes){
+                if(d.getAddress()!=null&&d.getAddress().equalsIgnoreCase(address))cur=d;
+            }
+            if(cur==null)return;
+            for(AudioDeviceInfo d:routes){
+                if(d.getId()==cur.getId()||!Listen.allowedOutput(d))continue;
+                int t=d.getType();
+                boolean w=Listen.bluetooth(d)||t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||
+                    t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST;
+                if(w&&wireless==null)wireless=d;
+                if(t==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&speaker==null)speaker=d;
+            }
+            AudioDeviceInfo next=wireless!=null?wireless:speaker;
+            if(next==null||!audio.setCommunicationDevice(next))return;
+            String note="배터리 부족 · "+cur.getProductName()+" "+value+"% → "+next.getProductName()+"로 전환";
+            userRouteKey="";userMicKey="";userRoute=-1;
+            getPreferences(0).edit().remove("userRouteKey").remove("userMicKey").putInt("userRoute",-1).apply();
+            device=next.getId();
+            refresh();
+            connectionNote=note;publish();
+            android.util.Log.i("MaMaDiag",note);
+        }catch(RuntimeException ignored){}
     }
     private void publish(){
         try{
@@ -907,15 +946,27 @@ public class Main extends Activity {
             if(speech==null){
                 speech=new TextToSpeech(this,status->{
                     speechReady=status==TextToSpeech.SUCCESS;
-                    if(speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
+                    if(speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
                 });
                 return;
             }
             if(!speechReady)return;
+            talkListener();
             speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
         });
     }
-    void stopSpeaking(){runOnUiThread(()->{if(speech!=null&&speechReady)speech.stop();});}
+    /** 읽기 시작·종료를 대화창 버튼(말하기·음성 시작 ↔ 음성 중지)에 알린다. */
+    private void talkListener(){
+        if(speech==null)return;
+        speech.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener(){
+            public void onStart(String id){speaking(true);}
+            public void onDone(String id){speaking(false);}
+            public void onError(String id){speaking(false);}
+        });
+    }
+    void speaking(boolean on){runOnUiThread(()->js("typeof Phone!=='undefined'&&Phone.speaking&&Phone.speaking("+on+")"));}
+    static void speakingUi(boolean on){Main m=ui==null?null:ui.get();if(m!=null)m.speaking(on);}
+    void stopSpeaking(){runOnUiThread(()->{if(speech!=null&&speechReady)speech.stop();speaking(false);});}
     // 음성 대화의 질문과 답변도 대화 탭에 남긴다. Listen/Realtime 스레드에서 부른다.
     static volatile java.lang.ref.WeakReference<Main> ui;
     static void echo(String heard,String said){
