@@ -40,11 +40,13 @@ final class GlassesLink {
     private JSONObject protocol;
     private String address = "";
     private volatile String ip = "";
-
     private BluetoothLeScanner scanner;
     private Runnable scanEnd;
     private final Map<String, ScanResult> found = new LinkedHashMap<>();
     private final Map<String, String> names = new LinkedHashMap<>();
+    // 이미 본드된 기기는 오디오(BR/EDR)로 붙어 있으면 BLE 광고를 멈추므로 스캔에 안 잡힌다.
+    // 그래서 검색 결과에 본드 목록을 항상 함께 넣어 고를 수 있게 한다.
+    private final Map<String, String> bonded = new LinkedHashMap<>();
     private ConnectivityManager.NetworkCallback netCallback;
     private Network glassesNet;
 
@@ -59,7 +61,14 @@ final class GlassesLink {
         stopScan();
         found.clear();
         names.clear();
+        bonded.clear();
         BluetoothAdapter adapter = context.getSystemService(BluetoothManager.class).getAdapter();
+        if (adapter != null) {
+            try {
+                for (BluetoothDevice b : adapter.getBondedDevices())
+                    bonded.put(b.getAddress(), Objects.toString(b.getName(), ""));
+            } catch (RuntimeException ignored) {}
+        }
         scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
         if (scanner == null) { say("블루투스를 켜 주세요"); if (done != null) done.run(); return; }
         say("안경 검색 중 · 10초");
@@ -106,6 +115,14 @@ final class GlassesLink {
                 out.put(new JSONObject().put("address", addr)
                         .put("name", names.getOrDefault(addr, ""))
                         .put("rssi", r.getRssi()).put("service", match).put("services", services));
+            } catch (Exception ignored) {}
+        }
+        // 스캔에 안 잡힌 본드 기기(이미 오디오로 연결돼 광고를 멈춘 안경)를 뒤에 붙인다.
+        for (Map.Entry<String, String> e : bonded.entrySet()) {
+            if (found.containsKey(e.getKey())) continue;
+            try {
+                out.put(new JSONObject().put("address", e.getKey()).put("name", e.getValue())
+                        .put("rssi", 0).put("service", "").put("services", new JSONArray()));
             } catch (Exception ignored) {}
         }
         return out.toString();
@@ -164,8 +181,93 @@ final class GlassesLink {
         return null;
     }
 
-    void connect(String deviceAddress, String serviceUuid) {
+    private HeyCyanSdk camera;
+    private boolean useSdk;
+    private boolean videoReconnectRequired;
+    private Main pendingVideoActivity;
+    private boolean openCamera() throws JSONException {
+        if (!useSdk || protocol == null || protocol.optString("sdk").isEmpty()) return false;
+        // 공식 앱은 비전 모드를 2,1,6,q,q(5바이트)로 보낸다. previewTrigger 가 6바이트면 앞 5바이트를 쓴다.
+        byte[] vision = bytes(protocol.getJSONObject("info").getJSONObject("photo").getJSONArray("previewTrigger"));
+        if (vision.length > 5) vision = java.util.Arrays.copyOf(vision, 5);
+        byte[] trigger = bytes(protocol.getJSONObject("info").getJSONObject("photo").getJSONArray("trigger"));
+        if (gatt != null) {
+            BluetoothGatt old = gatt;
+            gatt = null;
+            old.disconnect();
+            old.close();
+        }
+        say("안경 서비스 확인 · 카메라 SDK 연결 중");
+        camera = HeyCyanSdk.connect(context, address, vision, trigger, new HeyCyanSdk.Listener() {
+            public void status(String text) {
+                say(text);
+                Main waiting=pendingVideoActivity;
+                if(waiting==null)return;
+                if(HeyCyanSdk.readyNow()){
+                    pendingVideoActivity=null;
+                    main.postDelayed(()->startVideo(waiting),250);
+                }else if(text.contains("실패")||text.contains("시간 초과")||text.contains("연결 해제")){
+                    pendingVideoActivity=null;
+                    GlassesVideo.report(waiting,false,"안경 재연결 실패 · "+text);
+                }
+            }
+            public void photo(String name) { say("안경 사진 수신 완료 · Pictures/MaMa-AI/" + name); }
+        });
+        return true;
+    }
+
+    void openCompanion() {
+        if (camera == null || protocol == null) { say("먼저 안경을 선택해 주세요"); return; }
+        String pkg = protocol.optString("companionPackage");
+        android.content.Intent intent = context.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (intent == null) { say("기본 안경 앱을 직접 열어 연결해 주세요"); return; }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
+    }
+
+    void stream(Main activity,boolean start){
+        if(!start){
+            pendingVideoActivity=null;
+            if(GlassesVideo.running()){videoReconnectRequired=true;GlassesVideo.stop();}
+            return;
+        }
+        if(GlassesVideo.running())return;
+        if(videoReconnectRequired){
+            videoReconnectRequired=false;
+            if(address.isEmpty()){
+                GlassesVideo.report(activity,false,"안경 재연결 실패 · 카메라에서 안경을 다시 연결하세요");
+                return;
+            }
+            pendingVideoActivity=activity;
+            say("스트리밍 재시작 · 안경 BLE 다시 연결 중");
+            connect(address,"",true);
+            return;
+        }
+        startVideo(activity);
+    }
+
+    private void startVideo(Main activity){
+        try{
+            if(camera==null||protocol==null||!HeyCyanSdk.readyNow())throw new IllegalStateException("먼저 안경 카메라를 연결하세요");
+            JSONObject live=protocol.getJSONObject("livePreview");
+            GlassesVideo.begin(activity,camera,live,transferSpec().getJSONObject("frame"),
+                bytes(live.getJSONArray("start")),bytes(live.getJSONArray("stop")));
+            videoReconnectRequired=true;
+        }catch(Exception e){GlassesVideo.report(activity,false,"안경 영상 시작 실패 · "+e.getMessage());}
+    }
+
+    void capture() {
+        if (camera == null) { say("안경을 검색하고 카메라에 연결해 주세요"); return; }
+        camera.capture();
+    }
+
+    void connect(String deviceAddress, String serviceUuid, boolean useSdk) {
+        if(useSdk&&this.useSdk&&address.equals(deviceAddress)&&busy()){
+            say(HeyCyanSdk.readyNow()?"안경 카메라 연결됨":"안경 카메라 연결 중");
+            return;
+        }
         close();
+        this.useSdk = useSdk;
         if (deviceAddress == null || deviceAddress.isEmpty()) { say("안경 주소가 필요합니다"); return; }
         try {
             // 광고에 서비스 UUID 가 없으면 연결 후 발견한 서비스로 프로토콜을 찾는다.
@@ -175,6 +277,8 @@ final class GlassesLink {
             if (adapter == null) { say("블루투스를 켜 주세요"); return; }
             BluetoothDevice device = adapter.getRemoteDevice(deviceAddress);
             address = deviceAddress;
+            // Verify the actual service before handing the connection to the SDK.
+            protocol=null;
             say("안경 연결 중");
             gatt = device.connectGatt(context, false, new BluetoothGattCallback() {
                 @Override public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
@@ -201,16 +305,34 @@ final class GlassesLink {
                     main.post(() -> onFrame(g, value));
                 }
             }, BluetoothDevice.TRANSPORT_LE);
+            BluetoothGatt attempt=gatt;
+            if(useSdk&&attempt!=null)main.postDelayed(()->{
+                if(gatt==attempt&&writeChar==null){
+                    close();
+                    say("안경 연결 시간 초과 · 전원을 켠 뒤 다시 연결하세요");
+                }
+            },20000);
         } catch (Exception e) { say("연결 실패 · " + e.getMessage()); }
     }
 
     private void prepare(BluetoothGatt g) {
+        if(g!=gatt)return;
         try {
             if (protocol == null) for (BluetoothGattService s : g.getServices()) {
                 JSONObject row = findProtocol(s.getUuid().toString());
                 if (row != null && row.optJSONObject("info") != null) { protocol = row; break; }
             }
             if (protocol == null) { say("프로토콜 정보가 없습니다 · 아직 등록되지 않은 기기입니다"); return; }
+            if(useSdk){
+                JSONObject info=protocol.getJSONObject("info");
+                boolean matched=false;
+                for(BluetoothGattService sv:g.getServices()){
+                    if(sv.getCharacteristic(UUID.fromString(info.getString("write")))!=null &&
+                       sv.getCharacteristic(UUID.fromString(info.getString("notify")))!=null){matched=true;break;}
+                }
+                if(!matched){say("안경 카메라 미확인");close();return;}
+                if(openCamera())return;
+            }
             JSONObject info = protocol.getJSONObject("info");
             BluetoothGattCharacteristic w = null, n = null;
             for (BluetoothGattService s : g.getServices()) {
@@ -234,10 +356,14 @@ final class GlassesLink {
     }
 
     /** BLE 로 전송모드 명령을 보내고 안경이 알려주는 Wi-Fi 주소를 기다린다. */
+    private JSONObject transferSpec(){
+        JSONObject info=protocol==null?null:protocol.optJSONObject("info");
+        return info==null?null:info.optJSONObject("transfer");
+    }
     void transferMode() {
         if (gatt == null || writeChar == null) { say("먼저 안경에 연결하세요"); return; }
         try {
-            JSONObject transfer = protocol.optJSONObject("transfer");
+            JSONObject transfer = transferSpec();
             if (transfer == null) { say("전송모드 명령이 프로토콜에 없습니다"); return; }
             byte[] command = bytes(transfer.getJSONArray("command"));
             ip = "";
@@ -258,7 +384,7 @@ final class GlassesLink {
 
     private void onFrame(BluetoothGatt g, byte[] frame) {
         if (g != gatt || frame == null || protocol == null) return;
-        JSONObject transfer = protocol.optJSONObject("transfer");
+        JSONObject transfer = transferSpec();
         JSONObject spec = transfer == null ? null : transfer.optJSONObject("frame");
         if (spec == null) return;
         int tagAt = spec.optInt("tagAt", 6);
@@ -276,7 +402,7 @@ final class GlassesLink {
         if (ip.isEmpty()) { say("안경 Wi-Fi 주소가 아직 없습니다"); return; }
         new Thread(() -> {
             try {
-                String path = protocol.getJSONObject("http").optString("list", "/files/media.config");
+                String path = protocol.getJSONObject("info").getJSONObject("http").optString("list", "/files/media.config");
                 String body = http("http://" + ip + path);
                 List<String> parsed = GlassesFrames.parseMediaConfig(body);
                 JSONArray out = new JSONArray();
@@ -295,7 +421,7 @@ final class GlassesLink {
         if (ip.isEmpty()) { say("안경 Wi-Fi 주소가 아직 없습니다"); return; }
         new Thread(() -> {
             try {
-                String base = protocol.getJSONObject("http").optString("file", "/files/");
+                String base = protocol.getJSONObject("info").getJSONObject("http").optString("file", "/files/");
                 URL url = new URL("http://" + ip + base + URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
                 String saved = save(name, url);
                 main.post(() -> say("안경 파일 저장 · " + saved));
@@ -352,7 +478,9 @@ final class GlassesLink {
 
     String address() { return address; }
 
+    boolean busy(){return gatt!=null||camera!=null&&camera==HeyCyanSdk.active();}
     void close() {
+        if(camera!=null){camera.close();camera=null;}
         main.removeCallbacksAndMessages(null);
         stopScan();
         leaveWifi();

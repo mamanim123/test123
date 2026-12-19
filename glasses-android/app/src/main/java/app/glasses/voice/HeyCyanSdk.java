@@ -1,0 +1,382 @@
+package app.glasses.voice;
+
+import android.app.Application;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+
+import com.oudmon.ble.base.bluetooth.BleAction;
+import com.oudmon.ble.base.bluetooth.BleBaseControl;
+import com.oudmon.ble.base.bluetooth.BleOperateManager;
+import com.oudmon.ble.base.bluetooth.DeviceManager;
+import com.oudmon.ble.base.bluetooth.QCBluetoothCallbackCloneReceiver;
+import com.oudmon.ble.base.communication.ILargeDataImageResponse;
+import com.oudmon.ble.base.communication.ILargeDataResponse;
+import com.oudmon.ble.base.communication.LargeDataHandler;
+import com.oudmon.ble.base.communication.bigData.resp.GlassModelControlResponse;
+import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyListener;
+import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyRsp;
+
+/**
+ * 안경 제조사 공식 SDK(glasses_sdk_20250723_v01.aar)를 그대로 쓴다.
+ * 기존 앱(HeyCyan)과 같은 SDK·같은 호출 순서라 인증·핫스팟·촬영을 SDK 가 처리한다.
+ * 제품 UUID·명령 바이트를 여기 적지 않는다 — SDK 안에 이미 들어 있다.
+ */
+final class HeyCyanSdk {
+    interface Listener {
+        void status(String text);
+        void photo(String name);
+    }
+
+    private static final String TAG = "MaMaDiag";
+    private static boolean started;
+    private static volatile HeyCyanSdk active;
+    private java.util.concurrent.CompletableFuture<String> request;
+    private String deviceAddress;
+    private GlassesVideo video;
+    String address(){return deviceAddress;}
+    void startVideo(GlassesVideo stream,byte[] command){
+        if(!ready||pending||active!=this){
+            String reason="ready="+ready+", photoPending="+pending+", active="+(active==this);
+            Listen.logEvent("안경 영상 명령 거부 · "+reason);
+            stream.finish("안경 영상 명령 거부 · "+reason);
+            return;
+        }
+        video=stream;
+        videoCommand(command);
+    }
+    void stopVideo(GlassesVideo stream,byte[] command){
+        if(video!=stream)return;
+        video=null;
+        videoCommand(command);
+    }
+    void videoHeartbeat(GlassesVideo stream){
+        if(video!=stream||!ready||active!=this)return;
+        try{LargeDataHandler.getInstance().syncHeartBeat(4);}
+        catch(RuntimeException e){Listen.logEvent("안경 영상 heartbeat 실패 · "+e.getClass().getSimpleName());}
+    }
+    private void videoCommand(byte[] command){
+        try{
+            LargeDataHandler.getInstance().glassesControl(command.clone(),
+                new ILargeDataResponse<GlassModelControlResponse>(){
+                    @Override public void parseData(int type,GlassModelControlResponse rsp){
+                        if(rsp!=null)Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                    }
+                });
+        }catch(Exception e){if(video!=null)video.finish("안경 영상 명령 실패");}
+    }
+
+    static boolean readyNow(){HeyCyanSdk sdk=active;return sdk!=null&&sdk.ready;}
+    static java.util.concurrent.CompletableFuture<String> takeSelected() {
+        var future = new java.util.concurrent.CompletableFuture<String>();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            HeyCyanSdk sdk = active;
+            if (sdk == null || !sdk.ready || sdk.pending || sdk.request != null) {
+                future.completeExceptionally(new IllegalStateException(sdk != null && sdk.pending
+                    ? "안경 사진 수신 중입니다" : "안경을 연결하고 기본 앱에서 연결을 확인하세요"));
+                return;
+            }
+            sdk.request = future;
+            sdk.capture();
+        });
+        return future;
+    }
+    private void failPhoto(String reason) {
+        pending = false;
+        var future = request;
+        request = null;
+        if (future != null) future.completeExceptionally(new IllegalStateException(reason));
+        say(reason);
+    }
+
+    private final Context context;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Listener listener;
+    private QCBluetoothCallbackCloneReceiver bleReceiver;
+    private GlassesDeviceNotifyListener notifyListener;
+    private boolean photoAsked;
+
+    private HeyCyanSdk(Context context, Listener listener) {
+        this.context = context.getApplicationContext();
+        this.listener = listener;
+    }
+
+    /** 앱 시작 때 한 번만. 샘플 MyApplication.kt:36-51 과 같은 순서다. */
+    static void init(Application app) {
+        if (started) return;
+        started = true;
+        try {
+            LargeDataHandler.getInstance();
+            BleOperateManager.getInstance(app);
+            BleOperateManager.getInstance().setApplication(app);
+            BleOperateManager.getInstance().init();
+            BleBaseControl.getInstance(app).setmContext(app);
+            IntentFilter deviceFilter = BleAction.getDeviceIntentFilter();
+            BroadcastReceiver deviceReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    String action = i == null ? null : i.getAction();
+                    if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
+                        int state = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
+                        if (state == BluetoothAdapter.STATE_ON) BleOperateManager.getInstance().setBluetoothTurnOff(true);
+                        else if (state == BluetoothAdapter.STATE_OFF) BleOperateManager.getInstance().setBluetoothTurnOff(false);
+                    }
+                }
+            };
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                app.registerReceiver(deviceReceiver, deviceFilter, Context.RECEIVER_EXPORTED);
+            else app.registerReceiver(deviceReceiver, deviceFilter);
+            Listen.logEvent("SDK 초기화 완료 · 안경 SDK 준비");
+        } catch (Throwable t) {
+            started = false;
+            Listen.logEvent("SDK 초기화 실패 · " + t);
+        }
+    }
+
+    /** SDK 연결을 시작한다. 인증·서비스 발견은 SDK 가 스스로 한다. */
+    private byte[] vision;   // 비전 모드(품질) 명령 · protocols.json photo.previewTrigger
+    private byte[] trigger;  // 셔터 명령 · protocols.json photo.trigger
+    private volatile boolean ready;
+    private volatile boolean pending;
+    private final Runnable timeout = () -> {
+        if (pending) failPhoto("사진 수신 시간 초과 · 기본 앱 연결을 확인하세요");
+    };
+    static HeyCyanSdk connect(Context context, String address, byte[] vision, byte[] trigger, Listener listener) {
+        if (!started) init((Application) context.getApplicationContext());
+        if (!started) { listener.status("카메라 SDK 초기화 실패"); return null; }
+        if (active != null) active.close();
+        HeyCyanSdk sdk = new HeyCyanSdk(context, listener);
+        sdk.vision = vision;
+        sdk.trigger = trigger;
+        sdk.deviceAddress = address;
+        active = sdk;
+        sdk.open(address);
+        return sdk;
+    }
+
+    static HeyCyanSdk active() { return active; }
+
+    private void say(String text) {
+        if (listener != null) main.post(() -> { if (active == this) listener.status(text); });
+    }
+
+    private void open(String address) {
+        try {
+            DeviceManager.getInstance().setDeviceAddress(address);
+            DeviceManager.getInstance().setDeviceName("");
+            BleOperateManager.getInstance().setNeedConnect(false);
+            BleOperateManager.getInstance().setReConnectMac(address);
+            registerReceivers();
+            say("SDK 연결 시작");
+            BleOperateManager.getInstance().connectDirectly(address);
+            BleOperateManager.getInstance().setNeedConnect(false);
+            main.postDelayed(()->{
+                if(active==this&&!ready)disconnectOnce("안경 연결 시간 초과 · 전원을 켠 뒤 다시 연결하세요");
+            },20000);
+        } catch (Throwable t) {
+            disconnectOnce("안경 연결 실패 · 전원을 확인하세요");
+        }
+    }
+
+    private void disconnectOnce(String reason){
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->disconnectOnce(reason));return;}
+        if(active!=this)return;
+        close();
+        if(listener!=null)listener.status(reason);
+    }
+
+    private void registerReceivers() {
+        if (bleReceiver == null) {
+            bleReceiver = new QCBluetoothCallbackCloneReceiver() {
+                @Override public void connectStatue(BluetoothDevice device, boolean connected) {
+                    if(active!=HeyCyanSdk.this||device!=null&&!deviceAddress.equalsIgnoreCase(device.getAddress()))return;
+                    if (connected) {
+                        if (device != null && device.getName() != null) DeviceManager.getInstance().setDeviceName(device.getName());
+                        say("SDK 블루투스 연결됨 · 카메라 미확인");
+                    } else disconnectOnce("안경 연결 해제 · SDK Bluetooth 알림");
+                }
+                @Override public void onServiceDiscovered() {
+                    if(active!=HeyCyanSdk.this||ready)return;
+                    // 샘플 주석: 이 콜백 뒤에야 다른 명령을 내릴 수 있다.
+                    LargeDataHandler.getInstance().initEnable();
+                    BleOperateManager.getInstance().setReady(true);
+                    listenNotify();
+                    ready = true;
+                    context.getSharedPreferences("cameraSource",0).edit().putString("address",deviceAddress).apply();
+                    say("기본 앱에서 안경 연결 후 돌아와 안경 촬영을 누르세요");
+                }
+                @Override public void bleStatus(int status, int newState) {
+                    if(active!=HeyCyanSdk.this)return;
+                    if(newState==android.bluetooth.BluetoothProfile.STATE_DISCONNECTED)
+                        disconnectOnce("안경 연결 해제");
+                    else Listen.logEvent("SDK 상태 " + status + " / " + newState);
+                }
+            };
+            LocalBroadcastManager.getInstance(context).registerReceiver(bleReceiver, BleAction.getIntentFilter());
+        }
+    }
+
+    /** 안경 알림을 받아 사진 이벤트(loadData[6]==0x02)면 썸네일을 요청한다. 샘플:786-810 그대로. */
+    private void listenNotify() {
+        if (notifyListener != null) return;
+        notifyListener = new GlassesDeviceNotifyListener() {
+            @Override public void parseData(int cmdType, GlassesDeviceNotifyRsp rsp) {
+                byte[] data = rsp == null ? null : rsp.getLoadData();
+                if (data == null || data.length < 7) return;
+                if(video!=null)video.notifyFrame(data);
+                int kind = data[6] & 0xff;
+                if (kind == 0x05 && data.length > 8)
+                    say("안경 배터리 " + (data[7] & 0xff) + "%" + ((data[8] & 0xff) != 0 ? " 충전중" : ""));
+                else if (kind == 0x02) {
+                    say("안경 촬영 알림 수신");
+                    fetchPhoto();
+                }
+            }
+        };
+        LargeDataHandler.getInstance().addOutDeviceListener(100, notifyListener);
+        say("SDK 알림 리스너 등록");
+    }
+
+    /** 사진 촬영 — 샘플 btnCamera 와 같은 명령(0x02,0x01,0x01). */
+    void capture() {
+        if(video!=null){failPhoto("안경 스트리밍을 먼저 중지하세요");return;}
+        if (!ready || active != this) { say("카메라 SDK 연결을 확인하세요"); return; }
+        try {
+            if (!BleOperateManager.getInstance().isConnected()) { failPhoto("안경이 연결되지 않았습니다"); return; }
+            if (pending) { say("사진 수신 중"); return; }
+            pending = true;
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, 18000);
+            photoAsked = false;
+            // 공식 앱과 같은 순서: 비전 모드(품질) 먼저 → 250ms 뒤 셔터.
+            if (vision != null && vision.length > 0) {
+                say("비전 모드 설정 전송");
+                LargeDataHandler.getInstance().glassesControl(vision.clone(),
+                        new ILargeDataResponse<GlassModelControlResponse>() {
+                            @Override public void parseData(int type, GlassModelControlResponse rsp) {
+                                if (rsp == null) return;
+                                say("비전 모드 응답 dataType=" + rsp.getDataType() + " err=" + rsp.getErrorCode()
+                                        + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount());
+                            }
+                        });
+                main.postDelayed(this::shutter, 250);
+            } else shutter();
+        } catch (Throwable t) {
+            failPhoto("촬영 실패 · " + t);
+        }
+    }
+
+    /** 셔터 명령(0x02,0x01,0x01). 비전 모드 뒤 250ms 에 보낸다. */
+    private void shutter() {
+        if (!pending || active != this) return;
+        say("셔터 명령 전송");
+        LargeDataHandler.getInstance().glassesControl(trigger.clone(),
+                new ILargeDataResponse<GlassModelControlResponse>() {
+                    @Override public void parseData(int type, GlassModelControlResponse rsp) {
+                        if (rsp == null) return;
+                        say("촬영 응답 dataType=" + rsp.getDataType() + " err=" + rsp.getErrorCode()
+                                + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount());
+                        if (rsp.getDataType() == 0 && rsp.getErrorCode() == 1) {
+                            failPhoto("안경이 촬영을 거부했습니다 · 기본 앱에서 연결 후 돌아오세요");
+                            return;
+                        }
+                        if (rsp.getDataType() == 1 && rsp.getErrorCode() == 0) {
+                            int work = rsp.getWorkTypeIng();
+                            if (work == 1 || work == 6) say("안경 촬영 모드");
+                        }
+                    }
+                });
+    }
+
+    /** 안경에 저장된 사진 썸네일을 받아 폰 갤러리 Pictures/MaMa-AI 에 넣는다. */
+    private void fetchPhoto() {
+        if (!pending || photoAsked || active != this) return;
+        photoAsked = true;
+        try {
+            LargeDataHandler.getInstance().getPictureThumbnails(new ILargeDataImageResponse() {
+                final java.io.ByteArrayOutputStream chunks = new java.io.ByteArrayOutputStream();
+                @Override public synchronized void parseData(int cmdType, boolean last, byte[] part) {
+                    if (!pending || active != HeyCyanSdk.this) return;
+                    if (part == null || part.length == 0 || chunks.size() + part.length > 8 * 1024 * 1024) {
+                        pending = false;
+                        failPhoto("안경 사진 데이터 오류");
+                        return;
+                    }
+                    chunks.write(part, 0, part.length);
+                    if (!last) return;
+                    pending = false;
+                    byte[] data = chunks.toByteArray();
+                    android.graphics.BitmapFactory.Options dimensions = new android.graphics.BitmapFactory.Options();
+                    dimensions.inJustDecodeBounds = true;
+                    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, dimensions);
+                    if (dimensions.outWidth <= 0 || dimensions.outHeight <= 0 || !"image/jpeg".equals(dimensions.outMimeType)) {
+                        failPhoto("수신한 사진 형식 오류 · " + data.length + " bytes");
+                        return;
+                    }
+                    String name = "MaMa-AI_glasses_" + System.currentTimeMillis() + ".jpg";
+                    try {
+                        savePhoto(name, data);
+                        var future = request;
+                        request = null;
+                        if (future != null) future.complete(android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP));
+                        say("사진 저장 완료 · Pictures/MaMa-AI/" + name + " (" + data.length + " bytes)");
+                        if (listener != null) main.post(() -> listener.photo(name));
+                    } catch (Exception e) {
+                        failPhoto("사진 저장 실패 · " + e);
+                        photoAsked = false;
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            photoAsked = false;
+            failPhoto("사진 요청 실패 · " + t);
+        }
+    }
+
+    private void savePhoto(String name, byte[] data) throws Exception {
+        var resolver = context.getContentResolver();
+        var values = new android.content.ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/MaMa-AI");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        var item = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+        if (item == null) throw new java.io.IOException("MediaStore insert 실패");
+        try (java.io.OutputStream out = resolver.openOutputStream(item)) {
+            if (out == null) throw new java.io.IOException("MediaStore 스트림 없음");
+            out.write(data);
+        }
+        values.clear();
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        resolver.update(item, values, null, null);
+    }
+
+    void close() {
+        if(active!=this)return;
+        active=null;
+        main.removeCallbacksAndMessages(null);
+        if(video!=null)video.finish("안경 연결 종료");
+        if (request != null) failPhoto("안경 연결 종료");
+        ready = false;
+        pending = false;
+        main.removeCallbacks(timeout);
+        try { if (notifyListener != null) LargeDataHandler.getInstance().removeOutDeviceListener(100); } catch (Throwable ignored) {}
+        notifyListener = null;
+        try { if (bleReceiver != null) LocalBroadcastManager.getInstance(context).unregisterReceiver(bleReceiver); } catch (Throwable ignored) {}
+        bleReceiver = null;
+        try {
+            BleOperateManager manager=BleOperateManager.getInstance();
+            manager.setNeedConnect(false);
+            manager.setReConnectMac("");
+            manager.setReady(false);
+            manager.disconnect();
+        } catch (RuntimeException ignored) {}
+    }
+}
