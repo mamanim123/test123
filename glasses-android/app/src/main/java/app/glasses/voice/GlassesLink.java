@@ -264,6 +264,12 @@ final class GlassesLink {
     void connect(String deviceAddress, String serviceUuid, boolean useSdk) {
         if(useSdk&&this.useSdk&&address.equals(deviceAddress)&&busy()){
             say(HeyCyanSdk.readyNow()?"안경 카메라 연결됨":"안경 카메라 연결 중");
+            // 재연결을 건너뛰어도 기다리던 스트리밍은 이어가야 한다(안 멈춤).
+            Main waiting=pendingVideoActivity;
+            if(waiting!=null&&HeyCyanSdk.readyNow()){
+                pendingVideoActivity=null;
+                main.postDelayed(()->startVideo(waiting),250);
+            }
             return;
         }
         close();

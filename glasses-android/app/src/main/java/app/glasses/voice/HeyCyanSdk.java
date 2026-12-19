@@ -44,19 +44,52 @@ final class HeyCyanSdk {
     private GlassesVideo video;
     String address(){return deviceAddress;}
     void startVideo(GlassesVideo stream,byte[] command){
-        if(!ready||pending||active!=this){
-            String reason="ready="+ready+", photoPending="+pending+", active="+(active==this);
+        if(!ready||active!=this){
+            String reason="ready="+ready+", active="+(active==this);
             Listen.logEvent("안경 영상 명령 거부 · "+reason);
             stream.finish("안경 영상 명령 거부 · "+reason);
             return;
         }
+        // 썸네일을 기다리는 중이어도 스트리밍을 막지 않는다 · 사진 대기는 취소한다.
+        if(pending){
+            cancelPhoto();
+            Listen.logEvent("사진 대기 취소 후 스트리밍 시작");
+        }
         video=stream;
         videoCommand(command);
+    }
+    /** 사진 대기(썸네일 무응답 포함)를 취소한다. 스트리밍 시작을 막지 않게 하려는 것. */
+    private void cancelPhoto(){
+        pending=false;
+        photoAsked=false;
+        photoTries=0;
+        main.removeCallbacks(timeout);
+        var future=request;
+        request=null;
+        if(future!=null)future.completeExceptionally(new IllegalStateException("안경 스트리밍 시작"));
     }
     void stopVideo(GlassesVideo stream,byte[] command){
         if(video!=stream)return;
         video=null;
-        videoCommand(command);
+        stopTries=0;
+        stopSend(command);
+    }
+    /** 영상 중지 명령. 안경이 err≠0 으로 거부하면 300ms 뒤 한 번 더 보낸다. */
+    private void stopSend(byte[] command){
+        try{
+            LargeDataHandler.getInstance().glassesControl(command.clone(),
+                new ILargeDataResponse<GlassModelControlResponse>(){
+                    @Override public void parseData(int type,GlassModelControlResponse rsp){
+                        if(rsp==null)return;
+                        Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                        if(rsp.getErrorCode()!=0&&stopTries<1&&active==HeyCyanSdk.this&&video==null){
+                            stopTries++;
+                            Listen.logEvent("영상 중지 재전송 · "+stopTries+"회");
+                            main.postDelayed(()->{if(active==HeyCyanSdk.this&&video==null)stopSend(command);},300);
+                        }
+                    }
+                });
+        }catch(Exception e){}
     }
     void videoHeartbeat(GlassesVideo stream){
         if(video!=stream||!ready||active!=this)return;
@@ -104,6 +137,8 @@ final class HeyCyanSdk {
     private GlassesDeviceNotifyListener notifyListener;
     private boolean photoAsked;
     private int photoTries;
+    private int visionTries;
+    private int stopTries;
 
     private HeyCyanSdk(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -271,20 +306,31 @@ final class HeyCyanSdk {
             photoTries = 0;
             // 공식 앱과 같은 순서: 비전 모드(품질) 먼저 → 250ms 뒤 셔터.
             if (vision != null && vision.length > 0) {
-                say("비전 모드 설정 전송");
-                LargeDataHandler.getInstance().glassesControl(vision.clone(),
-                        new ILargeDataResponse<GlassModelControlResponse>() {
-                            @Override public void parseData(int type, GlassModelControlResponse rsp) {
-                                if (rsp == null) return;
-                                say("비전 모드 응답 dataType=" + rsp.getDataType() + " err=" + rsp.getErrorCode()
-                                        + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount());
-                            }
-                        });
+                visionTries = 0;
+                sendVision();
                 main.postDelayed(this::shutter, 250);
             } else shutter();
         } catch (Throwable t) {
             failPhoto("촬영 실패 · " + t);
         }
+    }
+
+    /** 비전 모드(품질) 명령. 안경이 err≠0 으로 거부하면 250ms 뒤 한 번 더 보낸다. */
+    private void sendVision() {
+        say("비전 모드 설정 전송");
+        LargeDataHandler.getInstance().glassesControl(vision.clone(),
+                new ILargeDataResponse<GlassModelControlResponse>() {
+                    @Override public void parseData(int type, GlassModelControlResponse rsp) {
+                        if (rsp == null) return;
+                        say("비전 모드 응답 dataType=" + rsp.getDataType() + " err=" + rsp.getErrorCode()
+                                + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount());
+                        if (rsp.getErrorCode() != 0 && visionTries < 1) {
+                            visionTries++;
+                            say("비전 모드 재전송 · " + visionTries + "회");
+                            main.postDelayed(() -> { if (pending && active == HeyCyanSdk.this) sendVision(); }, 250);
+                        }
+                    }
+                });
     }
 
     /** 셔터 명령(0x02,0x01,0x01). 비전 모드 뒤 250ms 에 보낸다. */
