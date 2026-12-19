@@ -81,7 +81,7 @@ final class HeyCyanSdk {
                 new ILargeDataResponse<GlassModelControlResponse>(){
                     @Override public void parseData(int type,GlassModelControlResponse rsp){
                         if(rsp==null)return;
-                        Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                        Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode()+(rsp.getErrorCode()!=0?" · 안경 응답 코드(동작 영향 없음)":""));
                         if(rsp.getErrorCode()!=0&&stopTries<1&&active==HeyCyanSdk.this&&video==null){
                             stopTries++;
                             Listen.logEvent("영상 중지 재전송 · "+stopTries+"회");
@@ -101,7 +101,7 @@ final class HeyCyanSdk {
             LargeDataHandler.getInstance().glassesControl(command.clone(),
                 new ILargeDataResponse<GlassModelControlResponse>(){
                     @Override public void parseData(int type,GlassModelControlResponse rsp){
-                        if(rsp!=null)Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                        if(rsp!=null)Listen.logEvent("안경 영상 제어 응답 type="+rsp.getDataType()+" err="+rsp.getErrorCode()+(rsp.getErrorCode()!=0?" · 안경 응답 코드(동작 영향 없음)":""));
                     }
                 });
         }catch(Exception e){if(video!=null)video.finish("안경 영상 명령 실패");}
@@ -247,7 +247,7 @@ final class HeyCyanSdk {
                     if(active!=HeyCyanSdk.this||device!=null&&!deviceAddress.equalsIgnoreCase(device.getAddress()))return;
                     if (connected) {
                         if (device != null && device.getName() != null) DeviceManager.getInstance().setDeviceName(device.getName());
-                        say("SDK 블루투스 연결됨 · 카메라 미확인");
+                        say("SDK 블루투스 연결됨");
                     } else disconnectOnce("안경 연결 해제 · SDK Bluetooth 알림");
                 }
                 @Override public void onServiceDiscovered() {
@@ -323,7 +323,8 @@ final class HeyCyanSdk {
                     @Override public void parseData(int type, GlassModelControlResponse rsp) {
                         if (rsp == null) return;
                         say("비전 모드 응답 dataType=" + rsp.getDataType() + " err=" + rsp.getErrorCode()
-                                + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount());
+                                + " work=" + rsp.getWorkTypeIng() + " 사진=" + rsp.getImageCount()
+                                + (rsp.getErrorCode() != 0 ? " · 안경 응답 코드(촬영은 진행)" : ""));
                         if (rsp.getErrorCode() != 0 && visionTries < 1) {
                             visionTries++;
                             say("비전 모드 재전송 · " + visionTries + "회");
@@ -376,8 +377,13 @@ final class HeyCyanSdk {
                     android.graphics.BitmapFactory.Options dimensions = new android.graphics.BitmapFactory.Options();
                     dimensions.inJustDecodeBounds = true;
                     android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, dimensions);
-                    if (dimensions.outWidth <= 0 || dimensions.outHeight <= 0 || !"image/jpeg".equals(dimensions.outMimeType)) {
-                        failPhoto("수신한 사진 형식 오류 · " + data.length + " bytes");
+                    // SDK 샘플도 data 를 그대로 jpg 로 저장하라고 안내한다 · 형식은 MIME 이 아니라 매직 바이트로 판정한다.
+                    boolean jpeg = isJpeg(data);
+                    say("썸네일 수신 · " + data.length + " bytes · MIME " + dimensions.outMimeType
+                            + " · " + dimensions.outWidth + "x" + dimensions.outHeight
+                            + " · 앞 16B " + headerHex(data));
+                    if (!jpeg) {
+                        failPhoto("수신한 사진 형식 오류 · JPEG 아님 · " + data.length + " bytes · 앞 16B " + headerHex(data));
                         return;
                     }
                     String name = "MaMa-AI_glasses_" + System.currentTimeMillis() + ".jpg";
@@ -398,6 +404,19 @@ final class HeyCyanSdk {
             photoAsked = false;
             failPhoto("사진 요청 실패 · " + t);
         }
+    }
+
+    /** JPEG 매직 바이트(FF D8 FF) 확인. */
+    private static boolean isJpeg(byte[] d) {
+        return d != null && d.length > 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF;
+    }
+
+    /** 앞 16바이트를 16진수로 · 수신 형식을 로그로 확인하기 위한 것. */
+    private static String headerHex(byte[] d) {
+        if (d == null) return "null";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(16, d.length); i++) b.append(String.format("%02X ", d[i] & 0xFF));
+        return b.toString().trim();
     }
 
     private void savePhoto(String name, byte[] data) throws Exception {
