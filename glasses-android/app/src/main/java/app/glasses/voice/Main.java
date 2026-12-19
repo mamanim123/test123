@@ -31,7 +31,8 @@ public class Main extends Activity {
             if(!saved.equalsIgnoreCase(dev.getAddress()))return;
             // 전원을 꺼서 링크가 끊기면 남아 있던 카메라 세션을 정리한다. 다시 켰을 때 새 연결이 막히지 않게 한다.
             if(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(act)){
-                if(glasses!=null&&!HeyCyanSdk.readyNow()){
+                // 다른 전송(BLE/BR·EDR)이 아직 붙어 있으면 세션을 유지한다. 완전히 끊겼을 때만 정리한다.
+                if(glasses!=null&&!glassesAlreadyConnected(dev.getAddress())){
                     glasses.close();
                     android.util.Log.i("MaMaDiag","안경 연결 끊김 · 카메라 세션 정리");
                 }
@@ -39,7 +40,17 @@ public class Main extends Activity {
             }
             if(!android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(act))return;
             // 전원을 껐다 켜면 BLE가 먼저 붙는다. BLE 연결로도 카메라 SDK를 다시 붙인다.
+            // "안경 연결 해제"로 남은 일시정지(paused)는 물리 연결이 돌아오면 푼다.
+            if(getSharedPreferences("cameraSource",0).getBoolean("paused",false)){
+                getSharedPreferences("cameraSource",0).edit().putBoolean("paused",false).apply();
+                android.util.Log.i("MaMaDiag","안경 연결 복귀 · 자동 연결 재개");
+            }
             resumeGlasses(false);
+            // 첫 시도가 늦거나 실패하면 4초 뒤 한 번 더 붙여 본다.
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+                if(!isDestroyed()&&glassesSelected(Main.this)&&!HeyCyanSdk.readyNow())
+                    resumeGlasses(false);
+            },4000);
         }
     };
     private void resumeGlasses(boolean manual){
@@ -47,8 +58,22 @@ public class Main extends Activity {
         String saved=prefs.getString("address","");
         if(checkSelfPermission(BLUETOOTH_CONNECT)!=0||!glassesSelected(this)||isDestroyed())return;
         if(saved.isEmpty()){if(manual)glassesNote("안경 검색에서 기기를 먼저 선택하세요");return;}
-        if(!manual&&(!prefs.getBoolean("enabled",false)||prefs.getBoolean("paused",false)))return;
-        if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy())return;
+        if(!manual&&(!prefs.getBoolean("enabled",false)||prefs.getBoolean("paused",false))){
+            android.util.Log.i("MaMaDiag","안경 자동 연결 대기 · 카메라 사용 "+(prefs.getBoolean("enabled",false)?"켜짐":"꺼짐")
+                    +" / 일시정지 "+(prefs.getBoolean("paused",false)?"켜짐":"꺼짐"));
+            return;
+        }
+        if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy()){
+            // 안경이 실제로 붙어 있지 않은데 세션만 남아 있으면(전원 꺼짐·블루투스 재시작) 정리하고 다시 시도한다.
+            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()||!glassesAlreadyConnected(saved))){
+                if(glasses!=null)glasses.close();
+                else{HeyCyanSdk stale=HeyCyanSdk.active();if(stale!=null)stale.close();}
+                android.util.Log.i("MaMaDiag","안경 이전 세션 정리 · 다시 연결 시도");
+            }else{
+                android.util.Log.i("MaMaDiag","안경 자동 연결 건너뜀 · 연결 중이거나 이미 연결됨");
+                return;
+            }
+        }
         if(manual)prefs.edit().putBoolean("paused",false).apply();
         bridge.link().connect(saved,"",true);
     }
@@ -95,6 +120,23 @@ public class Main extends Activity {
         glassesFilter.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(glassesPower,glassesFilter,Context.RECEIVER_EXPORTED);
         else registerReceiver(glassesPower,glassesFilter);
+        // BLE만 붙으면 ACTION_ACL_CONNECTED 가 오지 않는다. 연결돼 있는데 카메라 SDK 가 안 붙었으면 15초마다 다시 붙여 본다.
+        final android.os.Handler glRetry=new android.os.Handler(android.os.Looper.getMainLooper());
+        glRetry.postDelayed(new Runnable(){@Override public void run(){
+            try{
+                if(!isDestroyed()){
+                    var p=getSharedPreferences("cameraSource",0);
+                    String a=p.getString("address","");
+                    if(glassesSelected(Main.this)&&p.getBoolean("enabled",false)&&!a.isEmpty()&&glassesAlreadyConnected(a)
+                            &&(!HeyCyanSdk.readyNow()||HeyCyanSdk.active()==null)){
+                        if(p.getBoolean("paused",false))p.edit().putBoolean("paused",false).apply();
+                        android.util.Log.i("MaMaDiag","안경 연결 감지 · 카메라 자동 재연결 시도");
+                        resumeGlasses(false);
+                    }
+                }
+            }catch(RuntimeException ignored){}
+            glRetry.postDelayed(this,15000);
+        }},15000);
         Listen.openJournal(this);
         getWindow().setDecorFitsSystemWindows(false);
         getFilesDir();
