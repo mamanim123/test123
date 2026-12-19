@@ -194,9 +194,16 @@ body.android{display:block;background:#171824}
 #home-cam-row select{flex:1;min-width:0;padding:10px 36px 10px 12px;font-size:13px;background-position:right 11px center}
 #home-cam-flip{flex:none;padding:10px 12px;font-size:13px;font-weight:700;border-radius:12px;border:1px solid #3a4152;background:#232a38;color:#9ad0ff;cursor:pointer;white-space:nowrap}
 #home-cam-flip:active{background:#2e3646}
-#home-glasses:not([hidden]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
+#home-glasses:not([hidden]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px;padding:11px;border-radius:16px;border:1px solid #2f3546;background:linear-gradient(150deg,#1f2333,#171a26)}
 #home-glasses small,#home-gl-devices{grid-column:1/-1;line-height:1.5}
-#home-glasses button{font-size:13px;min-height:44px;padding:8px 5px;border-radius:12px}
+#home-gl-state{font-weight:700;font-size:12.5px;padding:8px 11px;border-radius:11px;background:#1b2030;border-left:4px solid #6b7280}
+#home-glasses[data-state="on"] #home-gl-state{color:#7ff0b6;background:#12301f;border-left-color:#37d488}
+#home-glasses[data-state="off"] #home-gl-state{color:#ffd08a;background:#2c2415;border-left-color:#ffb347}
+#home-glasses button{font-size:13px;min-height:44px;padding:8px 5px;border-radius:12px;justify-content:center;font-weight:700}
+#home-glasses .gl-btn{background:#232a3a;border:1px solid #38415a;color:#c9d3ea}
+#home-glasses .gl-btn:active{background:#2d3650}
+#home-glasses .gl-main{grid-column:1/-1;color:#3b250d;background:linear-gradient(112deg,#ffe07e,#ffad54);border:none;font-size:14px}
+#home-glasses .gl-main.on{color:#dff8ea;background:linear-gradient(112deg,#2b3a4d,#20303c);border:1px solid #3d6b57}
 #home-gl-devices:empty{display:none}
 #home-gl-devices button{width:100%;margin-top:4px}
 #home-rec-note:not(:empty){padding:10px 12px;border-radius:12px;background:#292b39;line-height:1.5;grid-column:1/-1}

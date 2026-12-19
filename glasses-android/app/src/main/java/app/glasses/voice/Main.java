@@ -77,16 +77,26 @@ public class Main extends Activity {
         if(manual)prefs.edit().putBoolean("paused",false).apply();
         bridge.link().connect(saved,"",true);
     }
+    // 카메라 SDK 는 BLE(GATT)로 붙는다. 오디오(BR/EDR)만 붙은 상태를 "연결됨"으로 보면
+    // 끊긴 세션을 정리하지 못해 자동 재연결이 막힌다. GATT 연결만 기준으로 본다.
     private boolean glassesAlreadyConnected(String address){
         if(address.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return false;
         try{
             for(var d:getSystemService(android.bluetooth.BluetoothManager.class)
                     .getConnectedDevices(android.bluetooth.BluetoothProfile.GATT))
                 if(address.equalsIgnoreCase(d.getAddress()))return true;
-            for(var d:getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))
-                if(address.equalsIgnoreCase(d.getAddress()))return true;
         }catch(SecurityException ignored){}
         return false;
+    }
+    private String glassesLabel(){
+        var prefs=getSharedPreferences("cameraSource",0);
+        String saved=prefs.getString("address","");
+        String name=prefs.getString("name","");
+        if(!name.isEmpty())return name;
+        if(saved.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return "안경";
+        try{var d=getSystemService(android.bluetooth.BluetoothManager.class).getAdapter().getRemoteDevice(saved);
+            String n=d.getName();if(n!=null&&!n.isEmpty())return n;}catch(Exception ignored){}
+        return "안경";
     }
     final Cloud photoClient=new Cloud();
     private final Cloud textClient=new Cloud();
@@ -560,6 +570,7 @@ public class Main extends Activity {
     }
     private final class Bridge {
         @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
+        @JavascriptInterface public String glassesName(){return glassesLabel();}
         @JavascriptInterface public void glassesReconnect(){runOnUiThread(()->resumeGlasses(true));}
         @JavascriptInterface public boolean glassesStreaming(){return GlassesVideo.running();}
         @JavascriptInterface public void glassesStream(boolean start){
@@ -609,7 +620,7 @@ public class Main extends Activity {
                 String stage=switching;
                 return new JSONObject(snapshot).put("status",stage.isEmpty()?Listen.state:stage)
                     .put("switching",!stage.isEmpty()).put("streaming",Listen.streaming)
-                    .put("events",new JSONArray(Listen.recentEvents()))
+                    .put("voiceEvents",new JSONArray(Listen.recentVoice())).put("events",new JSONArray(Listen.recentEvents()))
                     .put("audioTesting",audioTesting).put("audioInfo",Listen.active()?AudioProbe.actual:audioResult)
                     .put("waitingWake",Listen.waitingWake).put("active",Listen.active()).put("auto",stage.isEmpty()?Listen.automatic&&Listen.active():nextAuto)
                     .put("live",stage.isEmpty()?live:nextLive).toString();
@@ -768,6 +779,8 @@ public class Main extends Activity {
             case "log" -> Listen.logEvent(data.optString("text"));
             case "live","auto","once","voice" -> requestVoice(data);
             case "stop","clear" -> {
+                stopSpeaking();Listen.stopReading();
+                if(Listen.active()){Listen.state="음성 종료 중";Listen.voiceEvent("음성 종료 요청");}
                 switchId++;switching="";
                 stopService(new Intent(this,Listen.class));
                 if(data.getString("action").equals("clear")){
@@ -776,7 +789,7 @@ public class Main extends Activity {
                     select(provider);changed();
                 }
             }
-            case "speakStop" -> {stopSpeaking();android.util.Log.i("MaMaDiag","읽기 중지 · 사용자 요청");}
+            case "speakStop" -> {stopSpeaking();Listen.stopReading();android.util.Log.i("MaMaDiag","읽기 중지 · 사용자 요청");}
             case "micCheck", "speakerCheck" -> {
                 if(audioTesting||Listen.active()||testing)return;
                 if(checkSelfPermission(RECORD_AUDIO)!=0||checkSelfPermission(BLUETOOTH_CONNECT)!=0){requestMissing();return;}
@@ -979,16 +992,18 @@ public class Main extends Activity {
     // 사진 번역·글 답변을 소리로도 읽어 준다. Live 세션과 무관하게 동작하도록 Main이 직접 TTS를 가진다.
     private TextToSpeech speech;
     private volatile boolean speechReady;
+    private int readGeneration;
     void speak(String text){
         if(text==null)return;
         String raw=text.trim();if(raw.isEmpty())return;
         final String out=raw.length()>1000?raw.substring(0,1000):raw;
         runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
+            int generation=++readGeneration;
             if(speech==null){
                 speech=new TextToSpeech(this,status->{
                     speechReady=status==TextToSpeech.SUCCESS;
-                    if(speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
+                    if(generation==readGeneration&&speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
                 });
                 return;
             }
@@ -1008,7 +1023,7 @@ public class Main extends Activity {
     }
     void speaking(boolean on){runOnUiThread(()->js("typeof Phone!=='undefined'&&Phone.speaking&&Phone.speaking("+on+")"));}
     static void speakingUi(boolean on){Main m=ui==null?null:ui.get();if(m!=null)m.speaking(on);}
-    void stopSpeaking(){runOnUiThread(()->{if(speech!=null&&speechReady)speech.stop();speaking(false);});}
+    void stopSpeaking(){runOnUiThread(()->{readGeneration++;if(speech!=null&&speechReady)speech.stop();speaking(false);});}
     // 음성 대화의 질문과 답변도 대화 탭에 남긴다. Listen/Realtime 스레드에서 부른다.
     static volatile java.lang.ref.WeakReference<Main> ui;
     static void echo(String heard,String said){
@@ -1024,13 +1039,13 @@ public class Main extends Activity {
         boolean target=change?data.getBoolean("on"):live;
         boolean once=action.equals("once");
         // Gemini 음성(Live)이 꺼져 있거나 엔진을 로컬로 고르면 무조건 로컬로 동작한다.
-        boolean stream=target&&!local&&!once;
+        boolean stream=target&&!local&&!once&&!action.equals("auto")&&!(change&&Listen.automatic);
         boolean useLocal=!stream;
         if(!change&&!missingPermissions(false).isEmpty()){
             Listen.state="권한 필요 · "+missingPermissions(false);
             requestMissing();changed();return;
         }
-        if(!useLocal&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
+        if((!useLocal||action.equals("auto")&&!local)&&key.isEmpty()){status.setText("설정에서 API 키를 먼저 연결하세요.");return;}
         if(change&&!Listen.active()){saveLive(target);return;}
         boolean auto=action.equals("auto")||(change&&Listen.automatic);
         boolean selected=glassesSelected(this);
@@ -1044,7 +1059,8 @@ public class Main extends Activity {
         String info=useLocal?"기기에서만 처리합니다.":(auto?"호출어를 감지한 뒤":"지금부터")+
             (stream?" 실시간 대화 음성을":provider==1?" 질문 음성을":" 인식한 질문을")+" 전송합니다. 요금이 발생할 수 있습니다.";
         if(camera)info+=" 화면이 꺼져 있어도 시각 질문마다 선택한 카메라의 사진 한 장을 갤러리에 저장하고 "+(provider==2?"GPT":"Gemini")+"로 전송합니다. 추가 API 비용이 발생할 수 있습니다.";
-        if(auto)info+=" 알림에서 중지할 수 있습니다.";
+        if(auto)info="호출어는 폰에서 감지합니다. 자동 대기는 알림이나 음성 종료 버튼으로 끌 때까지 계속됩니다.";
+        if(auto&&camera)info+=" 사진 질문 시 촬영한 사진은 갤러리에 저장되고 AI로 전송됩니다.";
         if(!once&&provider!=3&&!key.isEmpty())info+=" 호출어로 Live를 시작하면 음성이 서버에 전송됩니다. 라이브 중지 후에는 로컬 호출 대기로 돌아갑니다.";
         if(Listen.active())info="현재 음성을 중지하고 새 모드로 전환합니다. "+info;
         new AlertDialog.Builder(this).setTitle(useLocal?"로컬 호출":Cloud.names[stream?provider+3:provider]).setMessage(info)
@@ -1083,7 +1099,7 @@ public class Main extends Activity {
         }
         refresh();
         if(device<0){status.setText(Listen.state="기기 탭에서 통화 장치를 선택하세요.");return;}
-        boolean streaming=live&&!local&&!once;
+        boolean streaming=live&&!local&&!once&&!auto;
         if(!streaming&&backup==device){status.setText(Listen.state="예비 장치를 다르게 선택하세요.");return;}
         // Live가 꺼져 있으면 로컬(0)로 시작한다. 로컬에서 이름만 부르면 Live로 넘어간다.
         int mode=streaming?provider+3:0;

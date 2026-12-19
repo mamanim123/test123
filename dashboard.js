@@ -47,7 +47,7 @@ function settingsPage(){
  <section id="wake-controls">${voiceControls()}</section>
  <h2>Live 호출 이름 · 야/아 제외</h2>
  <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button>이름 저장</button></form>
- ${Phone?'<h2>로컬 대기 호출 이름 · 야/아 제외</h2><form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button>이름 저장</button></form><small>Live 종료 뒤에는 이 이름을 부를 때만 로컬 비서가 깨어납니다.</small>':''}
+ ${Phone?'<h2>로컬 대기 호출 이름 · 야/아 제외</h2><form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button>이름 저장</button></form><small>Live 종료 후에도 두 호출 이름을 구분합니다. 자동 대기까지 끄려면 음성 종료를 누르세요.</small>':''}
  <div id="ai-overview" aria-label="AI 연결 상태"></div>
  <article id="auth"></article>
  </section>`;
@@ -88,10 +88,10 @@ function home(){
 <small id="home-rec-note" role="status" style="grid-column:1/-1"></small>
 <div id="home-glasses" hidden style="grid-column:1/-1">
  <small id="home-gl-state" role="status"></small>
- <button type="button" id="home-gl-scan">안경 검색</button>
- <button type="button" id="home-gl-app">기본 앱 열기</button>
- <button type="button" id="home-gl-test">안경 시험 촬영</button>
- <button type="button" id="home-gl-link" style="grid-column:1/-1">다시 연결</button>
+ <button type="button" id="home-gl-scan" class="gl-btn">🔍 안경 검색</button>
+ <button type="button" id="home-gl-app" class="gl-btn">📱 기본 앱 열기</button>
+ <button type="button" id="home-gl-test" class="gl-btn">📸 시험 촬영</button>
+ <button type="button" id="home-gl-link" class="gl-main">연결</button>
  <div id="home-gl-devices"></div>
 </div>
 <button class="wide" data-page="3" style="background:#202b36">${icon(2)}　안경 연결 · 파일 받기<small>안경 검색 · Wi-Fi · 저장</small></button>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
@@ -474,7 +474,7 @@ if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
-talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">음성 중지</button></form>';
+talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
 $('main').after(talk);
 // 기기 사용 상태: 배터리 시험을 앱에서 보려고 이 탭 메모리에만 모은다.
@@ -554,12 +554,16 @@ function showGlassesChoice(){
  if(panel.hidden)return;
  const hint=$('#home-gl-state');
  const link=$('#home-gl-link');
- link.textContent=window.MyAI.glassesReady()?'안경 연결 해제':'다시 연결';
+ const ready=!!window.MyAI.glassesReady?.();
+ const name=window.MyAI.glassesName?.()||'안경';
+ panel.dataset.state=ready?'on':'off';
+ link.textContent=ready?'연결 해제':'안경 연결';
+ link.classList.toggle('on',ready);
  link.onclick=()=>{
-  if(window.MyAI.glassesReady())window.MyAI.glassesClose();
+  if(ready){window.MyAI.glassesClose();hint.textContent='연결을 해제했습니다 · 다시 켜면 자동으로 붙습니다'}
   else window.MyAI.glassesReconnect();
  };
- hint.textContent=window.MyAI.glassesReady()?'블루투스 연결됨 · 기본 앱 연결 후 시험 촬영하세요':'안경 검색 후 기기를 선택하세요. 사진 질문은 Gemini Live에서 사용할 수 있습니다.';
+ hint.textContent=ready?'● '+name+' 연결됨 · 시험 촬영을 눌러 확인하세요':'○ 연결 안 됨 · 안경 검색을 눌러 기기를 고르세요';
  $('#home-gl-scan').onclick=()=>{hint.textContent='안경 검색 중…';window.MyAI.glassesScan()};
  $('#home-gl-app').onclick=()=>window.MyAI.glassesCompanion();
  $('#home-gl-test').onclick=async()=>{
