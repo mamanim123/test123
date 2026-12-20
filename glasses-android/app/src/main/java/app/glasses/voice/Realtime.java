@@ -271,9 +271,17 @@ final class Realtime extends WebSocketListener {
     }
 
     private static JSONObject obj(Object... fields) throws JSONException {
+        if(fields.length%2!=0) throw new JSONException("obj 인자 짝이 맞지 않음 · "+fields.length);
         JSONObject o = new JSONObject();
         for (int i=0; i<fields.length; i+=2) o.put((String)fields[i], fields[i+1]);
         return o;
+    }
+    private static JSONObject prop(String type,String description) throws JSONException {
+        return new JSONObject().put("type",type).put("description",description);
+    }
+    private static JSONObject def(String name,String description,JSONObject properties,JSONArray required) throws JSONException {
+        return new JSONObject().put("name",name).put("description",description)
+            .put("parameters",new JSONObject().put("type","OBJECT").put("properties",properties).put("required",required));
     }
 
     @Override public void onOpen(WebSocket ws, Response response) {
@@ -315,9 +323,18 @@ final class Realtime extends WebSocketListener {
                 functions.put(PhoneTools.definition("pause_music","음악 또는 노래 일시정지. query는 사용자 발화"));
                 functions.put(PhoneTools.definition("go_home","앱 닫기, 홈 이동 요청. 강제 종료가 아님. query는 사용자 발화"));
                 functions.put(obj("name","play_music","description","삼성 뮤직 우선으로 음악을 실행·재생한다. query에는 곡명·가수, 없으면 빈 문자열.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));
-                functions.put(obj("name","volume","description","휴대폰 볼륨을 조절하거나 확인한다. '볼륨 올려', '소리 줄여', '음소거', '볼륨 50' 같은 요청에 사용","parameters",obj("type","OBJECT","properties",obj("action",obj("type","STRING").put("description","up=올리기, down=내리기, mute=음소거, unmute=음소거 해제, max=최대, min=최소, set=지정, get=현재 값")),obj("level",obj("type","STRING").put("description","set일 때 0~100 숫자, 그 외에는 '조금' 또는 '많이'")),"required",new JSONArray().put("action"))));
-                functions.put(obj("name","media_control","description","재생 중인 음악을 다음 곡·이전 곡·재생·일시정지·정지한다. '다음 곡', '이전 곡', '다시 틀어', '멈춰' 같은 요청에 사용","parameters",obj("type","OBJECT","properties",obj("action",obj("type","STRING").put("description","next, previous, play, pause, stop")),"required",new JSONArray().put("action"))));
-                functions.put(obj("name","app_action","description","앱을 열거나 그 앱 안에서 검색한다. 예: 유튜브에서 '고양이' 검색, 카카오맵에서 '약국' 검색, 네이버 지도 열기, 설정의 와이파이 열기, 문자·전화·브라우저 열기","parameters",obj("type","OBJECT","properties",obj("app",obj("type","STRING").put("description","앱 이름. 예: 유튜브, 카카오맵, 네이버지도, 지도, 설정, 문자, 전화, 브라우저")),obj("action",obj("type","STRING").put("description","open 또는 search")),obj("query",obj("type","STRING").put("description","검색어. 없으면 빈 문자열")),"required",new JSONArray().put("app"))));
+                functions.put(def("volume","휴대폰 볼륨을 조절하거나 확인한다. '볼륨 올려', '소리 줄여', '음소거', '볼륨 50' 같은 요청에 사용",
+                    new JSONObject().put("action",prop("STRING","up=올리기, down=내리기, mute=음소거, unmute=음소거 해제, max=최대, min=최소, set=지정, get=현재 값"))
+                        .put("level",prop("STRING","set일 때 0~100 숫자, 그 외에는 '조금' 또는 '많이'")),
+                    new JSONArray().put("action")));
+                functions.put(def("media_control","재생 중인 음악을 다음 곡·이전 곡·재생·일시정지·정지한다. '다음 곡', '이전 곡', '다시 틀어', '멈춰' 같은 요청에 사용",
+                    new JSONObject().put("action",prop("STRING","next, previous, play, pause, stop")),
+                    new JSONArray().put("action")));
+                functions.put(def("app_action","앱을 열거나 그 앱 안에서 검색한다. 예: 유튜브에서 '고양이' 검색, 카카오맵에서 '약국' 검색, 네이버 지도 열기, 설정의 와이파이 열기, 문자·전화·브라우저 열기",
+                    new JSONObject().put("app",prop("STRING","앱 이름. 예: 유튜브, 카카오맵, 네이버지도, 지도, 설정, 문자, 전화, 브라우저"))
+                        .put("action",prop("STRING","open 또는 search"))
+                        .put("query",prop("STRING","검색어. 없으면 빈 문자열")),
+                    new JSONArray().put("app")));
                 functions.put(obj("name","get_location","description","현재 위치의 위도·경도와 주소를 확인한다. '지금 어디야', '여기가 어디', '주변 검색' 같은 요청에 사용"));
                 functions.put(obj("name","convert_currency","description","외화 금액을 원화로 환산한다. 금액(amount)과 ISO 통화 코드(currency, 예: KZT, USD, JPY)를 입력","parameters",obj("type","OBJECT","properties",obj("amount",obj("type","NUMBER"),"currency",obj("type","STRING")),"required",new JSONArray().put("amount").put("currency"))));
                 functions.put(obj("name","get_weather","description","현재 위치의 지금 기온·체감온도·하늘 상태를 조회한다. '날씨 어때', '추워', '더워' 같은 요청에 사용"));
@@ -328,7 +345,10 @@ final class Realtime extends WebSocketListener {
                 config.put("tools",new JSONArray().put(obj("functionDeclarations",functions)));
             }
             ws.send(setup.toString());
-        } catch (JSONException | RuntimeException e) { fail("Live 도구 초기화 실패 · "+e.getClass().getSimpleName()); }
+        } catch (JSONException | RuntimeException e) {
+            android.util.Log.i("LiveTools","setup 실패 · "+android.util.Log.getStackTraceString(e));
+            fail("Live 도구 초기화 실패 · "+e.getClass().getSimpleName());
+        }
     }
 
     boolean connectedOnce(){return ready;}

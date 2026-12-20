@@ -1,5 +1,38 @@
 # MaMa-AI
 
+## ★ Android V5.41 · 호출어 호출 시 Live 즉시 종료(ClassCastException) 수정
+
+2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.41** (`versionCode` 181) · 수정 파일 `Realtime.java`.
+
+### ① 증상 — 호출어를 불러도 대꾸가 없음
+| 항목 | 실측 로그 |
+|---|---|
+| 호출어 인식 | `MaMaDiag: 호출어 승인 · Live · 이름 신뢰도 1.00` (인식률 문제 아님) |
+| Live 초기화 실패 | `MaMaDiag: Live 오류 · Live 도구 초기화 실패 · ClassCastException` |
+| 결과 | 1.3초 만에 세션 종료 → `로컬 호출어 인식기 · 마이크 입력 재개` |
+
+### ② 원인 — V5.40 에서 추가한 도구 스키마의 `obj()` 인자 짝 어긋남
+`Realtime.obj(Object... fields)` 는 짝수 인덱스를 키로 캐스팅한다. V5.40 에서 추가한 `volume`·`app_action` 정의는
+`properties` 를 `obj(...)` 로 닫아 버려 `level`·`action`·`query` 가 바깥 인자로 새어 나갔고, 키 자리에 `JSONObject` 가 들어가 `ClassCastException` 이 났다.
+
+### ③ 수정
+| 변경 | 내용 |
+|---|---|
+| `obj()` 방어 | 인자 수가 홀수면 `JSONException("obj 인자 짝이 맞지 않음 · N")` 을 던져 조용한 오염 차단 |
+| 헬퍼 추가 | `prop(type, description)` · `def(name, description, properties, required)` |
+| 도구 3종 재작성 | `volume` · `media_control` · `app_action` 을 `def()` 로 명시 구성 (인자 짝 어긋남 원천 제거) |
+| 로그 보강 | setup 실패 시 `Log.getStackTraceString(e)` 를 `LiveTools` 로 남겨 다음부터 정확한 줄 확인 가능 |
+
+### ④ 검증
+- `obj(` 호출 63곳 전수 스캔 → 홀수 인자 **0건**
+- `glasses-android\build-pc.cmd update voice` → **BUILD SUCCESSFUL**, v2 서명 검증 통과, `MaMa-AI V 5.41`
+- `adb install -r` **Success** → `versionName=5.41`, `versionCode=181`, `lastUpdateTime=2026-12-20 20:16:09`
+- 아직 미검증: 실기 음성 발화로 호출어 → Live 세션 유지 확인 (다음 확인 항목)
+
+### ⑤ 남은 과제 (이번 회차 미포함)
+- 호출어 대기 중 이름이 안 잡힌 발화의 로그 공백(`MaMaDiag: 인식문 · <raw>`) → 인식률 실측 필요
+- 통화 오디오 라우팅: 안경 `SKY AI Glasses A1` HFP 연결 거부, 활성 통화 장치가 폰 스피커 → 호출어 입력이 폰 마이크로 잡힘
+
 ## ★ Android V5.40 · 음성 볼륨·미디어·앱 제어를 Live 경로에도 추가 (이중 경로 누락 회귀 수정)
 
 2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.40** · 수정 파일 `PhoneTools.java` · `Realtime.java` · `Commands.java`.
