@@ -128,6 +128,7 @@ final class HeyCyanSdk {
         pending = false;
         main.removeCallbacks(shutterCheck);
         main.removeCallbacks(packetStall);
+        main.removeCallbacks(settlePhoto);
         var future = request;
         request = null;
         if (future != null) future.completeExceptionally(new IllegalStateException(reason));
@@ -196,6 +197,12 @@ final class HeyCyanSdk {
     private static final long PHOTO_SILENT_MS = 800;
     /** 셔터를 보낸 뒤 이 시간 안에 촬영 알림(0x02)이 안 오면 셔터부터 다시 보낸다. */
     private static final long SHUTTER_WAIT_MS = 5000;
+    /** 썸네일 응답을 기다리는 최대 시간 · 참고 구현(HEYCYAN_LIVE_PHOTO_REPAIR)과 같은 10초. */
+    private static final long PHOTO_TIMEOUT_MS = 10000;
+    /** 같은 사진을 다시 요청하는 최대 횟수 · 참고 구현은 2회 시도다. */
+    private static final int PHOTO_MAX_TRIES = 1;
+    /** 촬영 알림 뒤 썸네일 요청까지 두는 안정화 시간 · 참고 구현 기본값 250ms. */
+    private static final long PHOTO_SETTLE_MS = 250;
     private final Runnable shutterCheck = this::shutterRetry;
     /** 촬영 알림이 안 오면 비전 모드 + 셔터를 다시 보낸다. */
     private void shutterRetry() {
@@ -220,14 +227,14 @@ final class HeyCyanSdk {
         main.removeCallbacks(packetStall);
         // 썸네일 요청이 유실되는 경우가 있어(재연결 직후·스트리밍 경합) 다시 요청한다.
         // 재요청 전 800ms 무음 구간을 두어 안경 BLE 버퍼에 남은 꼬리 패킷을 비운다.
-        if (photoAsked && photoTries < 3) {
+        if (photoAsked && photoTries < PHOTO_MAX_TRIES) {
             photoTries++;
             photoAsked = false;
             photoPackets = 0;
             photoBytes = 0;
             say("썸네일 재요청 · " + photoTries + "회 · " + PHOTO_SILENT_MS + "ms 무음 뒤");
             main.removeCallbacks(timeout);
-            main.postDelayed(timeout, 12000);
+            main.postDelayed(timeout, PHOTO_TIMEOUT_MS);
             main.postDelayed(this::fetchPhoto, PHOTO_SILENT_MS);
             return;
         }
@@ -236,7 +243,10 @@ final class HeyCyanSdk {
     static HeyCyanSdk connect(Context context, String address, byte[] vision, byte[] trigger, Listener listener) {
         if (!started) init((Application) context.getApplicationContext());
         if (!started) { listener.status("카메라 SDK 초기화 실패"); return null; }
-        if (active != null) active.close();
+        if (active != null) {
+            Listen.logEvent("기존 SDK 세션 정리 후 재연결 · " + address);
+            active.close();
+        }
         HeyCyanSdk sdk = new HeyCyanSdk(context, listener);
         sdk.vision = vision;
         sdk.trigger = trigger;
@@ -259,6 +269,8 @@ final class HeyCyanSdk {
             BleOperateManager.getInstance().setNeedConnect(false);
             BleOperateManager.getInstance().setReConnectMac(address);
             registerReceivers();
+            // say() 는 active 가드에 걸려 조용히 버려질 수 있다 · 연결 단계는 logcat 에 직접 남긴다.
+            Listen.logEvent("SDK 연결 시작 · " + address);
             say("SDK 연결 시작");
             BleOperateManager.getInstance().connectDirectly(address);
             BleOperateManager.getInstance().setNeedConnect(false);
@@ -295,6 +307,7 @@ final class HeyCyanSdk {
                     listenNotify();
                     ready = true;
                     context.getSharedPreferences("cameraSource",0).edit().putString("address",deviceAddress).apply();
+                    Listen.logEvent("SDK 준비 완료 · ready=true · " + deviceAddress);
                     say("기본 앱에서 안경 연결 후 돌아와 안경 촬영을 누르세요");
                 }
                 @Override public void bleStatus(int status, int newState) {
@@ -323,7 +336,9 @@ final class HeyCyanSdk {
                 }
                 else if (kind == 0x02) {
                     say("안경 촬영 알림 수신");
-                    fetchPhoto();
+                    // 참고 구현: 촬영 알림 뒤 250ms 안정화 시간을 두고 썸네일을 요청한다.
+                    main.removeCallbacks(settlePhoto);
+                    main.postDelayed(settlePhoto, PHOTO_SETTLE_MS);
                 }
             }
         };
@@ -342,7 +357,7 @@ final class HeyCyanSdk {
             main.removeCallbacks(timeout);
             main.removeCallbacks(packetStall);
             main.removeCallbacks(shutterCheck);
-            main.postDelayed(timeout, 12000);
+            main.postDelayed(timeout, PHOTO_TIMEOUT_MS);
             main.postDelayed(shutterCheck, SHUTTER_WAIT_MS);
             photoAsked = false;
             photoTries = 0;
@@ -401,6 +416,8 @@ final class HeyCyanSdk {
                 });
     }
 
+    private final Runnable settlePhoto = this::fetchPhoto;
+
     /** 안경에 저장된 사진 썸네일을 받아 폰 갤러리 Pictures/MaMa-AI 에 넣는다. */
     private void fetchPhoto() {
         if (!pending || photoAsked || active != this) return;
@@ -440,7 +457,8 @@ final class HeyCyanSdk {
                             + " · " + dimensions.outWidth + "x" + dimensions.outHeight
                             + " · 앞 16B " + headerHex(data));
                     if (!jpeg) {
-                        failPhoto("수신한 사진 형식 오류 · JPEG 아님 · " + data.length + " bytes · 앞 16B " + headerHex(data));
+                        failPhoto("수신한 사진 형식 오류 · JPEG 아님 · " + data.length + " bytes · 앞 16B " + headerHex(data)
+                                + " · 끝 4B " + tailHex(data));
                         return;
                     }
                     String name = "MaMa-AI_glasses_" + System.currentTimeMillis() + ".jpg";
@@ -463,9 +481,20 @@ final class HeyCyanSdk {
         }
     }
 
-    /** JPEG 매직 바이트(FF D8 FF) 확인. */
+    /** JPEG 매직 바이트(FF D8 FF) + 끝마커(FF D9) 확인 · 잘린 JPEG 도 걸러낸다. */
     private static boolean isJpeg(byte[] d) {
-        return d != null && d.length > 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF;
+        if (d == null || d.length < 5) return false;
+        if ((d[0] & 0xFF) != 0xFF || (d[1] & 0xFF) != 0xD8 || (d[2] & 0xFF) != 0xFF) return false;
+        int n = d.length;
+        return (d[n - 2] & 0xFF) == 0xFF && (d[n - 1] & 0xFF) == 0xD9;
+    }
+
+    /** 끝 4바이트를 16진수로 · JPEG 끝마커(FF D9) 확인용. */
+    private static String tailHex(byte[] d) {
+        if (d == null) return "null";
+        StringBuilder b = new StringBuilder();
+        for (int i = Math.max(0, d.length - 4); i < d.length; i++) b.append(String.format("%02X ", d[i] & 0xFF));
+        return b.toString().trim();
     }
 
     /** 앞 16바이트를 16진수로 · 수신 형식을 로그로 확인하기 위한 것. */

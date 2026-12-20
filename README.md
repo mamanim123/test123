@@ -1,5 +1,81 @@
 # MaMa-AI
 
+> 🔒 **V5.39 동결 기준선** — `app.glasses.voice` **V5.39 (`versionCode` 179)** 의 동작(연결 로그 · 촬영 · 스트리밍)은 **동결**합니다. 다음부터는 브랜치 **`5.40`** 에서 **V5.40** 으로 새 기능만 추가합니다. (V5.39 기능은 손대지 않습니다)
+
+## ★ Android V5.39 · SDK 연결 로그 직행 + 촬영→썸네일 6.2배 단축 — 🔒 **동결 기준선**
+
+2026-12-20 · SM-S926N(메인폰) · `app.glasses.voice` **V5.39 (`versionCode` 179)** · 브랜치 `master` → 이후 `5.40` 분기.
+
+### ① SDK 연결 로그가 안 보이던 문제 — 이제 확실히 남습니다
+| 원인 | 내용 |
+|---|---|
+| `say()` 가드 | `say()` 는 `if (active == this) listener.status(text)` 라 **세션이 닫히거나 바뀐 뒤 호출하면 조용히 버려짐** |
+| 로그 지점 1회뿐 | `SDK 연결 시작` 은 `open()` 에서 **딱 1회** — 이미 붙은 상태로 앱을 다시 열면 찍을 로그가 없음 |
+| 로그 버퍼 유실 | 지난 테스트 덤프가 **195줄**뿐이라 연결 시각(16:47 이전)이 버퍼 밖으로 밀림 → 시험 전 `adb logcat -c` 필수 |
+
+**수정**: 연결 단계 3줄을 `say()` 대신 **`Listen.logEvent()` 로 직접** 기록 → `active` 가드와 무관하게 logcat 에 남습니다.
+
+```
+17:31:48.511  SDK 연결 시작 · 78:17:D1:4A:5D:C7          ← 신규
+17:31:48.525  SDK 상태 0 / 2
+17:31:49.030  SDK 블루투스 연결됨
+17:31:50.031  SDK 준비 완료 · ready=true · 78:17:D1:4A:5D:C7   ← 신규
+17:31:50.044  SDK 알림 리스너 등록
+```
+
+### ② 촬영 → 응답이 느리던 원인과 수정 (레퍼런스 구현 값과 1:1 정렬)
+근거: `reference/Alternative-HeyCyan-App-and-SDK-main` 의 `HEYCYAN_LIVE_PHOTO_REPAIR.md` · `HeyCyanThumbnailFrames.kt` 실측 규칙.
+
+| 항목 | 이전 | 지금 (V5.39) |
+|---|---|---|
+| 촬영 알림(0x02) → 썸네일 요청 | 즉시 | **250ms settle** (`PHOTO_SETTLE_MS`) |
+| 응답 타임아웃 | `12000` 하드코딩 2곳 | **`PHOTO_TIMEOUT_MS` 10000** |
+| 재요청 횟수 | 3회 (`photoTries < 3`) | **1회 (총 2회 시도)** (`PHOTO_MAX_TRIES`) |
+| JPEG 판정 | `FF D8 FF` 시작만 | **+ `FF D9` 끝마커** (잘린 JPEG 거부) |
+| 실패 로그 | 앞 16B | **앞 16B + 끝 4B** (`tailHex`) |
+| 세션 정리 | 조용히 close | **`기존 SDK 세션 정리 후 재연결 · <MAC>`** 로그 |
+| `close()` 정리 | — | **`settlePhoto` 콜백 제거** 추가 |
+
+### ③ 실기 결과 — 촬영 알림→썸네일 **9.3초 → 1.50초**
+```
+17:35:21.079  스트리밍 중지
+17:35:22.544  셔터 명령 전송
+17:35:29.366  안경 촬영 알림 수신
+17:35:30.862  썸네일 수신 · 13313 bytes · 14패킷 · MIME image/jpeg · 384x288
+              앞 16B FF D8 FF E0 …              ← JPEG 정상
+17:35:30.867  사진 저장 완료
+```
+| 항목 | 결과 |
+|---|---|
+| SDK 연결 로그 3줄 | ✅ `SDK 연결 시작` → `SDK 블루투스 연결됨` → `SDK 준비 완료 · ready=true` |
+| 촬영 알림 → 썸네일 | ✅ **1.50초** (직전 성공 건 9.3초 → **6.2배 단축**) |
+| 총 촬영 구간 | ✅ **9.8초** (직전 11.5초) |
+| 썸네일 JPEG | ✅ 13313 bytes · 14패킷 · 384×288 · `FF D8 FF E0` |
+| `node --test` | ✅ **61 / 63** (실패 2건은 CDP 서버 없을 때의 `ERR: fetch failed` — 코드 무관) |
+| Python 시험 | ✅ `bt_bridge_test.py` **56**, `tests/test_*.py` **18** |
+| 빌드·설치 | ✅ `build-pc.cmd` → `apksigner verify` 통과 → `adb install -r` Success |
+
+### 변경 파일 (V5.39)
+- `glasses-android/app/src/main/java/app/glasses/voice/HeyCyanSdk.java` — 연결 로그 3줄 · `PHOTO_TIMEOUT_MS`/`PHOTO_MAX_TRIES`/`PHOTO_SETTLE_MS` 상수 · `isJpeg` 끝마커 · `tailHex` · `settlePhoto`
+- `glasses-android/version-code.txt` — 176 → **179** (빌드가 자동 증가)
+
+### 테스트 방법 (재현)
+1. 앱을 **완전히 종료**하고 다시 실행 → 로그에 `SDK 연결 시작 · <MAC>` → `SDK 블루투스 연결됨` → `SDK 준비 완료 · ready=true` 순서로 보임
+2. 스트리밍 중이어도 **촬영** 버튼 → 자동으로 `사진 촬영을 위해 스트리밍 잠시 중지` → 촬영 → `촬영 끝 · 스트리밍 다시 시작`
+3. 사진 저장 위치: `Pictures/MaMa-AI/MaMa-AI_glasses_<시각>.jpg`
+```powershell
+$adb="C:\Users\123\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+& $adb -s R3CXA0PPGAK logcat -c          # ★ 시험 전 필수 (버퍼 비우기)
+# ... 촬영 후 ...
+& $adb -s R3CXA0PPGAK logcat -d -s MaMaDiag | Select-String "SDK |썸네일|사진 저장|촬영 알림"
+```
+
+### 남은 것 (V5.40 이후 과제 — V5.39 는 동결)
+1. **패킷 index/total 검증** — SDK `getPictureThumbnails()` 헬퍼가 내부에서 패킷 체인을 처리해 `index` 를 볼 수 없음. `0xFD` 핸들러를 직접 설치하는 방식으로 가야 가능(레퍼런스 규칙: 0번 시작 · 연속 인덱스 · total 불변).
+2. **분석 6.2초** (`vision.ask()` 모델 호출) — 이번 수정과 무관하게 남음. 총 응답 약 14초.
+3. **통화 오디오 HFP 거부** (`InvocationTargetException`) · `get_location` 실패.
+4. `err=1` 응답 코드 해독(성공한 이번에도 남아 있음 → 치명적이지 않음은 확정).
+
 ## ★ Android V5.37 · P2P 피어 이름 로그 + 수동 선택 조기화 — **스트리밍 성공**
 
 2026-12-20 · SM-S926N(메인폰) · `app.glasses.voice` **V5.37 (`versionCode` 177)**.
