@@ -27,6 +27,8 @@ final class GlassesVideo {
     private AlertDialog picker;
     private String peer="",ip="";
     private boolean joining,playing,connecting,asked;
+    private int wifiTries;
+    private boolean wifiPanel;
     private long since,lastPreview,lastLive,lastDiscovery;
     private int discoveryRetries;
     private volatile RtspVideo reader;
@@ -58,9 +60,19 @@ final class GlassesVideo {
     }
     private void open(){
         try{
-            if(manager==null||!activity.getSystemService(WifiManager.class).isWifiEnabled()){
-                finish("휴대폰 Wi-Fi를 켜고 다시 시작하세요");return;
+            WifiManager wifi=activity.getSystemService(WifiManager.class);
+            if(manager==null||wifi==null){finish("휴대폰 Wi-Fi를 켜고 다시 시작하세요");return;}
+            if(!wifi.isWifiEnabled()){
+                if(wifiTries==0)note("휴대폰 Wi-Fi를 켜는 중 · Wi-Fi Direct 검색을 준비합니다");
+                if(wifiTries==0)try{wifi.setWifiEnabled(true);}catch(RuntimeException ignored){}
+                if(++wifiTries==3)openWifiPanel();
+                if(wifiTries>90){finish("휴대폰 Wi-Fi를 켜고 다시 시작하세요");return;}
+                main.postDelayed(this::open,1000);return;
             }
+            if(wifiPanel){wifiPanel=false;try{
+                activity.startActivity(new android.content.Intent(activity,Main.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            }catch(RuntimeException ignored){}}
             channel=manager.initialize(activity,Looper.getMainLooper(),()->finish("Wi-Fi Direct 연결 종료"));
             if(channel==null){finish("Wi-Fi Direct 초기화 실패");return;}
             manager.requestGroupInfo(channel,g->{
@@ -70,6 +82,20 @@ final class GlassesVideo {
             });
             main.postDelayed(()->{if(!playing)finish("안경 영상 시간 초과 · 기본 앱 연결 및 Wi-Fi Direct 확인");},45000);
         }catch(RuntimeException e){finish("Wi-Fi Direct 권한 또는 설정을 확인하세요");}
+    }
+    private void openWifiPanel(){
+        if(wifiPanel)return;
+        wifiPanel=true;
+        note("휴대폰 Wi-Fi를 켜 주세요 · 켜지면 자동으로 다시 연결합니다");
+        try{
+            activity.startActivity(new android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        }catch(RuntimeException e){
+            try{
+                activity.startActivity(new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            }catch(RuntimeException ignored){}
+        }
     }
     private void discover(){
         try{

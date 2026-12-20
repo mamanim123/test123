@@ -1,5 +1,35 @@
 # MaMa-AI
 
+## ★ Android V5.36 · Wi-Fi가 꺼져 있으면 스트리밍이 시작조차 못 하던 문제 수정
+
+2026-12-20 · SM-S926N(메인폰) · `app.glasses.voice` **V5.36 (`versionCode` 176)**.
+
+### 원인
+- `GlassesVideo.open()` 이 `WifiManager.isWifiEnabled()` 가 false면 **"휴대폰 Wi-Fi를 켜고 다시 시작하세요"로 즉시 종료**했습니다. Wi-Fi를 켜지도 않고 포기 → P2P 검색이 한 번도 시작되지 않음.
+- `setWifiEnabled(true)` 는 **Android 13+ 에서 앱에 허용되지 않습니다** — 실기 로그 `WifiService: setWifiEnabled not allowed for uid=10478`.
+- LTE가 켜져 있어도 무관합니다. 안경 영상은 **폰↔안경 직결 Wi-Fi Direct(P2P)** 로만 흐르고 LTE를 쓰지 않습니다.
+
+### 수정 (`GlassesVideo.java`)
+| 변경 | 내용 |
+|---|---|
+| `open()` | Wi-Fi가 꺼져 있으면 **1초 간격으로 다시 확인**하며 스스로 기다림(즉시 포기 안 함). 3초 뒤에도 꺼져 있으면 `Settings.Panel.ACTION_WIFI` 패널을 열어 사용자에게 켜 달라고 요청 |
+| `openWifiPanel()` | 패널(실패 시 `ACTION_WIFI_SETTINGS`)을 열고 `휴대폰 Wi-Fi를 켜 주세요 · 켜지면 자동으로 다시 연결합니다` 안내 |
+| Wi-Fi 켜짐 감지 | 패널을 열어둔 상태였다면 앱으로 **자동 복귀**(`FLAG_ACTIVITY_REORDER_TO_FRONT`) 후 검색 재개. 최대 90초 대기 후 실패 처리 |
+
+### 실기 결과 (SM-S926N)
+| 항목 | 결과 |
+|---|---|
+| Wi-Fi 꺼진 상태에서 스트리밍 시작 | ✅ 로그 `휴대폰 Wi-Fi를 켜는 중 · Wi-Fi Direct 검색을 준비합니다` → 패널 표시 |
+| Wi-Fi 켠 뒤 P2P | ✅ `mDiscoveryStarted true` (P2P 살아남) |
+| P2P 검색 결과 | ⚠️ **0건 유지** — `Wi-Fi Direct 검색 결과 없음 · 재검색 N`, `dumpsys wifip2p` 피어 목록 비어 있음 |
+| 안경 제어 응답 | ⚠️ 계속 `err=1` (안경이 Wi-Fi Direct 광고를 안 하는 상태로 추정) |
+
+### 남은 것 (다음 회차)
+1. **P2P 검색 0건** — Wi-Fi가 켜져 있고 `mDiscoveryStarted true` 인데도 안경이 안 잡힘. 안경이 **다른 폰(Y30)에 물려 있거나** 이전 P2P 그룹이 안 풀린 상태로 의심 → 안경 전원 재시작·다른 폰 연결 해제 후 재시험 필요.
+2. `err=1` 응답 코드 해독 로그 추가.
+3. 검색 실패 시 STA를 잠깐 끊고 P2P 스캔하는 폴백.
+4. **빌드 주의**: F: 드라이브 여유가 0.17GB까지 줄어 `build.gradle` 의 APK 복사 단계가 `not enough space` 로 실패했습니다. `version-code.txt` 는 수동으로 맞췄습니다(175→176).
+
 ## ★ Android V5.34 · 안경 카메라 선택 보존(폴백이 선택을 덮어쓰던 문제) + 기기 탭 카메라 목록 통일 (최신)
 
 2026-12-20 · SM-G977N · `app.glasses.voice` **V5.34 (`versionCode` 174)**.
