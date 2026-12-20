@@ -65,7 +65,7 @@ public class Main extends Activity {
         }
         if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy()){
             // 안경이 실제로 붙어 있지 않은데 세션만 남아 있으면(전원 꺼짐·블루투스 재시작) 정리하고 다시 시도한다.
-            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()||!glassesAlreadyConnected(saved))){
+            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()||!glassesGattConnected(saved))){
                 if(glasses!=null)glasses.close();
                 else{HeyCyanSdk stale=HeyCyanSdk.active();if(stale!=null)stale.close();}
                 android.util.Log.i("MaMaDiag","안경 이전 세션 정리 · 다시 연결 시도");
@@ -80,6 +80,16 @@ public class Main extends Activity {
     // 카메라 SDK 는 BLE(GATT)로 붙는다. 오디오(BR/EDR)만 붙은 상태를 "연결됨"으로 보면
     // 끊긴 세션을 정리하지 못해 자동 재연결이 막힌다. GATT 연결만 기준으로 본다.
     private boolean glassesAlreadyConnected(String address){
+        if(glassesGattConnected(address))return true;
+        if(address.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return false;
+        try{
+            for(var d:getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+                if(address.equalsIgnoreCase(d.getAddress()))return true;
+        }catch(SecurityException ignored){}
+        return false;
+    }
+    // 카메라 SDK 는 BLE(GATT)로 붙는다. 오디오만 붙은 상태와 구분하려고 GATT 만 따로 본다.
+    private boolean glassesGattConnected(String address){
         if(address.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return false;
         try{
             for(var d:getSystemService(android.bluetooth.BluetoothManager.class)
@@ -138,7 +148,7 @@ public class Main extends Activity {
                     var p=getSharedPreferences("cameraSource",0);
                     String a=p.getString("address","");
                     if(glassesSelected(Main.this)&&p.getBoolean("enabled",false)&&!a.isEmpty()&&glassesAlreadyConnected(a)
-                            &&(!HeyCyanSdk.readyNow()||HeyCyanSdk.active()==null)){
+                            &&(!HeyCyanSdk.readyNow()||HeyCyanSdk.active()==null||!glassesGattConnected(a))){
                         if(p.getBoolean("paused",false))p.edit().putBoolean("paused",false).apply();
                         android.util.Log.i("MaMaDiag","안경 연결 감지 · 카메라 자동 재연결 시도");
                         resumeGlasses(false);
@@ -441,6 +451,7 @@ public class Main extends Activity {
                 }
                 if(allowed){
                 var bluetooth=batteries.connected(roles);
+                batteries.audioConnect(bluetooth);
                 for(var entry:roles.entrySet()){
                     String address=entry.getKey();
                     connected.add(address);
@@ -468,6 +479,10 @@ public class Main extends Activity {
             if(!userRouteKey.isEmpty())userRoute=restoredOut;
             if(userRoute>=0&&ids.contains(userRoute))device=userRoute;
             else if(!userRouteKey.isEmpty()&&backup>=0)device=backup;
+            // 고른 장치가 끊겼을 때를 대비해 지금 붙어 있는 다른 장치를 예비로 기억한다.
+            else if(!userRouteKey.isEmpty()&&backup<0&&!headsets.isEmpty()){
+                for(int h:headsets)if(h!=userRoute&&h!=systemRoute){backup=h;backupKey=deviceKey(routeList.stream().filter(d->d.getId()==h).findFirst().orElse(null));getPreferences(0).edit().putString("backupKey",backupKey).apply();break;}
+            }
             else if(!Listen.active()||!ids.contains(device)){
                 device=AudioChoice.select(headsets,phoneRoute,userRoute,systemRoute,device);
             }
@@ -870,11 +885,17 @@ public class Main extends Activity {
         }
     }
 
+    // 키·모델에 섞인 공백/줄바꿈/제로폭 문자를 제거한다. 그대로 두면 Gemini가 401을 돌려준다.
+    private static String clean(String value){
+        if(value==null)return "";
+        return value.replaceAll("[\\s\\u200B-\\u200D\\uFEFF]","");
+    }
+
     private void test(JSONObject data)throws JSONException{
         final int ticket=data.getInt("ticket"),id=data.getInt("provider");
         if(id!=provider)return;
         final boolean stream=data.optBoolean("liveTest"),enableLive=data.optBoolean("enableLive");
-        final String target=stream?LIVE[id]:data.getString("model"),entered=data.getString("key");
+        final String target=stream?LIVE[id]:clean(data.getString("model")),entered=clean(data.getString("key"));
         final String secret=entered.isEmpty()&&id==provider?key:entered;
         if(testing||Listen.active()){tested(ticket,false,"진행 중인 시험이나 음성을 먼저 종료하세요.");return;}
         if((id<1||id>3)||!target.matches("[a-zA-Z0-9._-]+")||secret.isEmpty()){

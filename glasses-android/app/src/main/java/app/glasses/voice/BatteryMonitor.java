@@ -48,6 +48,48 @@ final class BatteryMonitor extends BroadcastReceiver {
             try{adapter.getProfileProxy(host,profiles,id);}catch(RuntimeException ignored){}
         }
     }
+    // 본딩된 안경이 BLE로만 붙어 있고 클래식 오디오(HFP/A2DP)가 안 붙었으면 앱이 직접 connect()를 건다.
+    // 예전에는 getProfileProxy 조회만 해서, 블루투스 설정 화면을 열어야만 오디오가 붙었다.
+    private final Map<String,Long> connectAsked=new HashMap<>();
+    private static final String[] GLASSES_WORDS={"안경","glasses","heycyan","sky ai"};
+    void audioConnect(Map<String,BluetoothDevice> connected){
+        if(adapter==null||host.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=0)return;
+        Set<String> audioNow=new HashSet<>();
+        try{
+            BluetoothManager manager=host.getSystemService(BluetoothManager.class);
+            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.HEADSET))audioNow.add(d.getAddress());
+            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.A2DP))audioNow.add(d.getAddress());
+        }catch(RuntimeException ignored){}
+        long now=SystemClock.elapsedRealtime();
+        try{
+            for(BluetoothDevice device:adapter.getBondedDevices()){
+                String address=device.getAddress();
+                if(audioNow.contains(address))continue;
+                boolean ble=connected!=null&&connected.containsKey(address);
+                String name=device.getName()==null?"":device.getName().toLowerCase(Locale.ROOT);
+                boolean looks=false;
+                for(String w:GLASSES_WORDS)if(name.contains(w)){looks=true;break;}
+                // BLE로 붙은 안경이거나 이름이 안경이면 오디오 연결을 요청한다. 일반 이어폰은 건드리지 않는다.
+                if(!ble&&!looks)continue;
+                if(now-connectAsked.getOrDefault(address,-60000L)<30000)continue;
+                connectAsked.put(address,now);
+                if(ask(proxies.get(BluetoothProfile.HEADSET),device,"통화"))android.util.Log.i("MaMaDiag","통화 오디오 연결 요청 · "+name);
+                if(ask(proxies.get(BluetoothProfile.A2DP),device,"미디어"))android.util.Log.i("MaMaDiag","미디어 오디오 연결 요청 · "+name);
+            }
+        }catch(RuntimeException ignored){}
+    }
+    // BluetoothHeadset.connect / BluetoothA2dp.connect 는 공개 API가 아니라 숨김 메서드다.
+    private static boolean ask(BluetoothProfile proxy,BluetoothDevice device,String tag){
+        if(proxy==null){android.util.Log.i("MaMaDiag","오디오 프로파일 없음 · "+tag);return false;}
+        try{
+            java.lang.reflect.Method m=proxy.getClass().getMethod("connect",BluetoothDevice.class);
+            Object r=m.invoke(proxy,device);
+            return !(r instanceof Boolean)||(Boolean)r;
+        }catch(Throwable t){
+            android.util.Log.i("MaMaDiag","오디오 연결 요청 실패 · "+tag+" · "+t);
+            return false;
+        }
+    }
     Map<String,BluetoothDevice> connected(Map<String,Set<String>> roles){
         Map<String,BluetoothDevice> result=new LinkedHashMap<>();
         for(var entry:proxies.entrySet()){
