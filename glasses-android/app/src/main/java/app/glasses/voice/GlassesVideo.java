@@ -129,14 +129,15 @@ final class GlassesVideo {
                 long now=SystemClock.elapsedRealtime();
                 if(!matched&&now-lastDiscovery>=8000){
                     lastDiscovery=now;discoveryRetries++;
+                    String names=devices.stream().map(d->String.valueOf(d.deviceName)+"/"+d.deviceAddress).collect(java.util.stream.Collectors.joining(","));
                     note(devices.isEmpty()?"Wi-Fi Direct 검색 결과 없음 · 재검색 "+discoveryRetries:
-                        "안경 Wi-Fi Direct 기기 미확인 · 주변 기기 "+devices.size()+"개 · 재검색 "+discoveryRetries);
+                        "안경 Wi-Fi Direct 기기 미확인 · 주변 기기 "+devices.size()+"개 ["+names+"] · 재검색 "+discoveryRetries);
                     try{manager.discoverPeers(channel,new WifiP2pManager.ActionListener(){
                         public void onSuccess(){}
                         public void onFailure(int code){if(code!=2&&current==GlassesVideo.this)note("Wi-Fi Direct 재검색 실패 · "+code);}
                     });}catch(RuntimeException e){note("Wi-Fi Direct 재검색 예외 · "+e.getClass().getSimpleName());}
                 }
-                if(!asked&&!devices.isEmpty()&&SystemClock.elapsedRealtime()-since>12000&&Realtime.visible.get()==activity){
+                if(!asked&&!devices.isEmpty()&&SystemClock.elapsedRealtime()-since>6000&&Realtime.visible.get()==activity){
                     asked=true;
                     String[] labels=devices.stream().map(d->d.deviceName).toArray(String[]::new);
                     picker=new AlertDialog.Builder(activity).setTitle("안경의 Wi-Fi Direct 기기만 선택하세요")
