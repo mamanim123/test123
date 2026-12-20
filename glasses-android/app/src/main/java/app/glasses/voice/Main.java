@@ -332,7 +332,9 @@ public class Main extends Activity {
         routeHandler.removeCallbacksAndMessages(null);
         if(Realtime.visible.get()==this)Realtime.visible.clear();
         audioProbe.cancel=true;
-        batteries.stop();super.onPause();
+        // 예전에는 onPause 에서 배터리 폴을 멈춰서, 앱이 뒤로 가면 오디오 재연결을 아예 안 했다.
+        // (Y30 이 끊긴 뒤 5분 넘게 안 돌아왔다) 60초 폴을 유지해 백그라운드에서도 다시 붙게 한다.
+        super.onPause();
     }
     // 촬영 요청은 포커스와 무관하게 전달한다. 화면이 꺼져 있거나 알림이 떠 있으면 hasWindowFocus가 false가 되어
     // 8초 타임아웃 후 "사진을 받지 못했습니다"로 끝났다. 대화 중에는 항상 포커스가 있다고 볼 수 없다.
@@ -445,6 +447,10 @@ public class Main extends Activity {
                     int t=d.getType();
                     boolean wireless=t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST;
                     if(!wireless||!allowed||ids.contains(d.getId()))continue;
+                    // 같은 기기가 통화(SCO)로 이미 목록에 있으면 두 줄로 넣지 않는다.
+                    boolean dupName=false;
+                    for(int i=0;i<devices.length();i++)if(d.getProductName().toString().equals(devices.optJSONObject(i).optString("name"))){dupName=true;break;}
+                    if(dupName)continue;
                     ids.add(d.getId());routeList.add(d);headsets.add(d.getId());
                     devices.put(new JSONObject().put("id",d.getId()).put("bluetooth",true)
                         .put("name",d.getProductName().toString()));
@@ -456,6 +462,11 @@ public class Main extends Activity {
                     boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE;
                     if(!bt&&!wired&&d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC)continue;
                     if(bt&&!allowed)continue;
+                    // 휴대폰 마이크가 두 줄로 나오지 않게 한 개만, 같은 이름의 BT 마이크도 한 줄만 넣는다.
+                    if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC&&phoneMic>=0)continue;
+                    boolean dupMic=false;
+                    for(int i=0;i<mics.length();i++)if(d.getProductName().toString().equals(mics.optJSONObject(i).optString("name"))){dupMic=true;break;}
+                    if(dupMic)continue;
                     micList.add(d);
                     if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC&&phoneMic<0)phoneMic=d.getId();
                     mics.put(new JSONObject().put("id",d.getId()).put("bluetooth",bt)

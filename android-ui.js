@@ -169,7 +169,7 @@ const Phone = window.MyAI ? (() => {
    if(page===1){const y=$('main').scrollTop;render();$('main').scrollTop=y;return}
    if($('#wake-input'))$('#wake-input').innerHTML=options(state.devices.map(d=>[d.id,d.name]),state.device);
   }
-  if($('#wake-mic'))$('#wake-mic').textContent='선택한 마이크 · '+(state.devices.find(d=>d.id===state.device)?.name||'미선택');
+  if($('#wake-mic'))$('#wake-mic').textContent='선택한 마이크 · '+(state.mics.find(d=>d.id===state.micDevice)?.name||'미선택');
   const badge=$('#ai-badge');
   $('#subtitle').textContent=state.local?'로컬 호출':state.live?state.liveModel:state.model;
   const ver=$('#app-version');
@@ -187,15 +187,16 @@ const Phone = window.MyAI ? (() => {
    $('[data-native="update"]').disabled=!!state.updating;
   }
   const active=state.active;
-  $('#listen').textContent=active?'음성 중지':'음성 시작';
-  // streaming 은 늦게 서기 때문에, 켜져 있는데 "꺼짐"으로 보이던 문제를 active 기준으로 바로잡는다.
-  const liveOn=state.streaming||(state.active&&(state.provider>=4||state.live));
-  const mode=state.waitingWake?'로컬 호출 대기':liveOn?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':names[state.provider]+(state.live&&!active?(state.provider===2?' Realtime':' Live'):'');
+  $('#listen').textContent=active?'음성 종료':'음성 시작';
   const phase=state.status||'대기';
-  const trouble=/실패|끊김|오류|불일치|복구/.test(phase);
-  const waiting=active&&state.waitingWake&&!state.streaming&&!state.switching&&!trouble;
-  const title=state.streaming||(!state.local&&state.configured&&waiting)?names[state.provider]+(state.provider===2?' Realtime':' Live'):state.local?'로컬':mode;
-  const detail=trouble?phase:!active&&!state.switching?'음성 꺼짐':waiting?alias+'야 · 호출 대기':phase.replace(/^대화 중 · /,'');
+  const trouble=/실패|끊김|오류|불일치|복구|불가|권한 필요/.test(phase);
+  const liveOn=active&&state.streaming;
+  const waiting=active&&state.waitingWake&&!liveOn&&!state.switching&&!trouble;
+  const mode=state.switching?'전환 중':!active?'음성 꺼짐':phase==='음성 종료 중'?phase:
+    liveOn?names[state.provider]+(state.provider===2?' Realtime':' Live'):waiting?'호출 대기':'음성 서비스';
+  const title=mode;
+  const detail=trouble||state.switching?phase:!active?'마이크 꺼짐':waiting&&phase!=='음성 종료 중'?
+    ((state.configured&&state.provider!==3?alias+'야 · Live / ':'')+(state.localAlias||'비서')+'야 · 로컬'):phase.replace(/^대화 중 · /,'');
   const label='● '+title+'\n'+detail;
   if(badge.textContent!==label){
    badge.textContent=label;
@@ -204,14 +205,15 @@ const Phone = window.MyAI ? (() => {
   $('#wake-status').style.display='none';
   const indicator=$('#home-state');
   if(indicator)indicator.style.display='none';
-  const status=mode+' · '+(phase==='대기'?'음성 꺼짐 · 대기':phase);
+  const status=mode+' · '+detail;
   if(indicator)indicator.dataset.active=active?'true':'false';
   if($('#wake-status').textContent!==status)$('#wake-status').textContent=status;
   if(last!==status){history.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+status);history.length=Math.min(history.length,60);last=status}
   const ev=Array.isArray(state.events)?state.events:[];
+  const voiceEvents=Array.isArray(state.voiceEvents)?state.voiceEvents:[];
   const panel=$('#diag-lines');
-  if(panel)panel.textContent=ev.join('\n')||'기록 없음 · 진단 실행을 눌러 주세요.';
-  if($('#wake-log-body'))$('#wake-log-body').textContent=[...ev,...history].slice(0,80).join('\n');
+  if(panel)panel.textContent=(voiceEvents.length?['[음성 진단]',...voiceEvents,'[전체 진단]',...ev]:ev).join('\n')||'기록 없음 · 진단 실행을 눌러 주세요.';
+  if($('#wake-log-body'))$('#wake-log-body').textContent=[...voiceEvents,...ev,...history].slice(0,80).join('\n');
   if(indicator&&indicator.textContent!==status)indicator.textContent=status;
   battRows=state.connected??state.devices.filter(d=>d.bluetooth);
   const info=$('#connection-note');
@@ -223,7 +225,7 @@ const Phone = window.MyAI ? (() => {
    lastSample=sample;battAt=Date.now();recordBattery(battRows);
   }
   const hero=$('[data-voice] span');
-  if(hero)hero.innerHTML=active?'음성 중지<small>'+escapeText(mode)+' · '+(state.auto?'자동 대기 켜짐':'마이크 사용 중')+'</small>':'말로 대화하기<small>'+(state.live&&!state.local?'눌러서 실시간 대화 시작':'“'+escapeText(alias)+'야” · 눌러서 질문')+'</small>';
+  if(hero)hero.innerHTML=active?'음성 종료<small>'+escapeText(mode)+' · '+escapeText(detail)+'</small>':'말로 대화하기<small>'+(state.live&&!state.local?'눌러서 실시간 대화 시작':'“'+escapeText(alias)+'야” · 눌러서 질문')+'</small>';
  }
  function setAudio(device=state.device,backup=state.backup,mic=state.micDevice){
   if(state.audioTesting)return;
@@ -249,7 +251,7 @@ const Phone = window.MyAI ? (() => {
    }
   }
   $('#listen').onclick=voice;
-  const stop=$('#speak-stop');if(stop)stop.onclick=()=>{send('speakStop');speaking(false)};
+  const stop=$('#speak-stop');if(stop)stop.onclick=()=>{send('speakStop')};
   const dict=$('#dictate');if(dict)dict.onclick=()=>{dict.disabled=true;$('#msg').textContent='말씀하세요…';send('dictate')};
   $('#ask').onsubmit=e=>{
    e.preventDefault();
@@ -300,7 +302,7 @@ const Phone = window.MyAI ? (() => {
  }
  function action(name,enableLive=false){
   if(name==='test'||name==='liveTest'){
-   const provider=state.provider,model=$('#model').value.trim(),key=$('#secret').value.trim();
+   const provider=state.provider,model=$('#model').value.trim(),key=String($('#secret').value??'').replace(/[\s\u200B-\u200D\uFEFF]/g,'');
    const ticket=++testTicket;
    if(!model||(!key&&!state.configured))return tested(ticket,false,'모델 ID와 API 키를 입력하세요.');
    if(name==='liveTest'&&(key||!state.configured))return tested(ticket,false,'먼저 일반 연결 시험으로 키를 저장하세요.');

@@ -59,17 +59,35 @@ final class BatteryMonitor extends BroadcastReceiver {
     // preferred: 사용자가 스피커/마이크로 직접 고른 기기 주소(있으면 먼저 요청한다).
     void audioConnect(Map<String,BluetoothDevice> connected,Set<String> preferred){
         if(adapter==null||host.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=0)return;
-        Set<String> audioNow=new HashSet<>();
+        Set<String> headsetNow=new HashSet<>(),a2dpNow=new HashSet<>();
         try{
             BluetoothManager manager=host.getSystemService(BluetoothManager.class);
-            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.HEADSET))audioNow.add(d.getAddress());
-            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.A2DP))audioNow.add(d.getAddress());
+            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.HEADSET))headsetNow.add(d.getAddress());
+            for(BluetoothDevice d:manager.getConnectedDevices(BluetoothProfile.A2DP))a2dpNow.add(d.getAddress());
         }catch(RuntimeException ignored){}
+        // Android 는 HFP(통화) 연결을 한 번에 1대만 유지한다. 삼성 HeadsetService 는 자리가 차면
+        // "Reach to max size, disconnect" 로 기존 연결을 끊는다. 그래서 통화 연결은 한 번에 1대에만 건다.
+        // 1순위: 사용자가 고른 기기, 2순위: 통화가 비어 있을 때 오디오가 전혀 안 붙은 기기 1대.
+        String hfpWant=null;
+        if(preferred!=null)for(String a:preferred){
+            if(a==null||a.length()!=17||headsetNow.contains(a))continue;
+            hfpWant=a;break;
+        }
+        if(hfpWant==null&&headsetNow.isEmpty()){
+            try{
+                for(BluetoothDevice device:adapter.getBondedDevices()){
+                    String a=device.getAddress();
+                    if(!headsetNow.contains(a)&&!a2dpNow.contains(a)){hfpWant=a;break;}
+                }
+            }catch(RuntimeException ignored){}
+        }
         long now=SystemClock.elapsedRealtime();
         try{
             for(BluetoothDevice device:adapter.getBondedDevices()){
                 String address=device.getAddress();
-                if(audioNow.contains(address)){connectTries.remove(address);connectAsked.remove(address);continue;}
+                boolean needHeadset=!headsetNow.contains(address)&&address.equals(hfpWant);
+                boolean needA2dp=!a2dpNow.contains(address);
+                if(!needHeadset&&!needA2dp){connectTries.remove(address);connectAsked.remove(address);continue;}
                 // 한 번 실패할수록 간격을 늘려서(20초→40초→…→최대 5분) 연결이 겹치지 않게 한다.
                 int tries=connectTries.getOrDefault(address,0);
                 long wait=Math.min(300000L,20000L<<Math.min(tries,4));
@@ -77,10 +95,14 @@ final class BatteryMonitor extends BroadcastReceiver {
                 connectAsked.put(address,now);
                 connectTries.put(address,tries+1);
                 String name=device.getName()==null?address:device.getName();
-                if(ask(proxies.get(BluetoothProfile.HEADSET),device,"통화"))android.util.Log.i("MaMaDiag","통화 오디오 연결 요청 · "+name);
-                else android.util.Log.i("MaMaDiag","통화 오디오 연결 거부 · "+name);
-                if(ask(proxies.get(BluetoothProfile.A2DP),device,"미디어"))android.util.Log.i("MaMaDiag","미디어 오디오 연결 요청 · "+name);
-                else android.util.Log.i("MaMaDiag","미디어 오디오 연결 거부 · "+name);
+                if(needHeadset){
+                    if(ask(proxies.get(BluetoothProfile.HEADSET),device,"통화"))android.util.Log.i("MaMaDiag","통화 오디오 연결 요청 · "+name);
+                    else android.util.Log.i("MaMaDiag","통화 오디오 연결 거부 · "+name);
+                }
+                if(needA2dp){
+                    if(ask(proxies.get(BluetoothProfile.A2DP),device,"미디어"))android.util.Log.i("MaMaDiag","미디어 오디오 연결 요청 · "+name);
+                    else android.util.Log.i("MaMaDiag","미디어 오디오 연결 거부 · "+name);
+                }
             }
         }catch(RuntimeException ignored){}
     }

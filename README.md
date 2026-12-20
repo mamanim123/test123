@@ -1,6 +1,75 @@
 # MaMa-AI
 
-## ★ Android V5.25~V5.31 · 안경 오디오 자동 연결 + 무선이어폰 목록 (최신)
+## ★ Android V5.32 · HFP 1대 원칙 + 목록 중복 제거 + 백그라운드 재연결 (최신)
+
+2026-12-20 · SM-G977N · `app.glasses.voice` **V5.32 (`versionCode` 172)**.
+**"스피커에 나오면 마이크에 안 나오고, 마이크에 나오면 스피커에 안 나오고"(목록 엇갈림)의 원인을 잡고, Y30 이 계속 끊기던 문제를 고쳤다.**
+
+### ★ 원인 (실측 로그)
+
+```
+11:19:18.771 HeadsetService: Reach to max size, disconnect 7817D1_7   ← 안경
+11:19:18.771 HeadsetService: disconnect: device=7817D1_7, uid/pid=10320/21347   ← pid 21347 = 우리 앱
+11:19:18.880 HeadsetService: Reach to max size, disconnect C434E5_5   ← Y30
+```
+
+- **Android 는 HFP(통화) 연결을 한 번에 1대만 유지한다.** (공식 문서: *"Android only supports one connected Bluetooth Headset at a time"*)
+- 그런데 `audioConnect()` 가 본딩된 **모든 기기(Staria·Y30·안경)에 매 주기 HFP connect** 를 걸어서, 하나가 붙으면 삼성 `HeadsetService` 가 **"Reach to max size, disconnect" 로 기존 연결을 끊었다.**
+  → `Reach to max size` **6건** = 우리 앱의 `disconnect` **6건** (숫자 일치). 연결 자체가 계속 뒤집혔다.
+- 목록이 엇갈린 나머지 원인 3가지:
+  1. 같은 기기가 **두 번** 나옴 — `getAvailableCommunicationDevices()`(SCO) 와 `GET_DEVICES_OUTPUTS`(A2DP) 를 둘 다 훑어서 Y30 이 `204`, `207` 두 줄, `BUILTIN_MIC` 도 `11`, `13` 두 줄.
+  2. 장치 id 가 재연결마다 새로 발급(`198→210→219`) → 화면 선택이 수시로 풀림.
+  3. **`onPause()` 에서 `batteries.stop()`** → 앱이 뒤로 가면 재연결을 아예 안 함(로그가 11:20:46 에 멈춰 Y30 이 5분 넘게 안 돌아옴).
+- UI 버그 1건: `android-ui.js:172` 의 `#wake-mic` 라벨이 "선택한 마이크"인데 **`state.devices`(스피커 목록)** 를 봤다.
+
+### ★ 수정 (3파일, 최소)
+
+| 파일 | 내용 |
+|---|---|
+| `BatteryMonitor.java` | **HFP connect 는 한 번에 1대에만.** 1순위 = 사용자가 고른 기기(`preferred`), 2순위 = 통화가 비어 있을 때 오디오가 전혀 안 붙은 기기 1대. A2DP 는 기존대로 모두. `headsetNow`/`a2dpNow` 를 분리해 계산 |
+| `Main.java` | ① 스피커 목록 **이름 중복 제거** ② `BUILTIN_MIC` 한 개만 + 마이크 이름 중복 제거 ③ `onPause()` 에서 `batteries.stop()` 제거 → **60초 폴이 백그라운드에서도 계속** |
+| `android-ui.js` | `#wake-mic` 라벨이 `state.mics` / `state.micDevice` 를 보게 수정 |
+
+### ★ 테스트 방식 (실기, 이 순서)
+
+1. `cd glasses-android; .\build-pc.cmd update` → `BUILD SUCCESSFUL` + `Verified using v2 scheme: true` + `Streamed Install Success`
+2. `adb shell dumpsys package app.glasses.voice | Select-String versionName` 으로 버전 확인
+3. **블루투스만** 껐다 켜기 (폰 전원 재부팅 아님):
+   ```powershell
+   & $adb logcat -c
+   & $adb shell svc bluetooth disable ; Start-Sleep 8 ; & $adb shell svc bluetooth enable
+   ```
+   ⚠️ `cmd bluetooth_manager` 는 이 폰에서 `No shell command implementation.` 로 실패한다 — **`svc bluetooth` 를 쓴다.**
+4. 앱 실행: `adb shell monkey -p app.glasses.voice -c android.intent.category.LAUNCHER 1` → 45초 대기
+5. `adb logcat -d -s MaMaDiag | Select-String "오디오"` → `통화 오디오 연결 요청 · <이름>` 이 **한 기기에만** 나오는지 확인
+6. `adb shell dumpsys bluetooth_manager | Select-String "mActiveDevice"` → Headset·A2dp 활성 장치 확인
+7. 앱 목록(CDP): `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` 후
+   `node cdp-eval.cjs "(function(){var s=JSON.parse(MyAI.snapshot());return s.devices.map(d=>d.id+':'+d.name).join(', ')+' | '+s.mics.map(d=>d.id+':'+d.name).join(', ')})()"`
+8. 스트리밍: `node cdp-eval.cjs "MyAI.glassesStream(true),'on'"` → 40초 뒤 `MyAI.glassesStreaming()`
+9. 촬영: `node cdp-eval.cjs "MyAI.glassesCapture(),'shot'"` → `adb logcat -d -s MaMaDiag | Select-Object -Last 25`
+10. 끊김 재발 확인: `adb logcat -d | Select-String "Reach to max size" | Measure-Object` → **0건**이어야 정상
+
+### ★ 실기 결과 (2026-12-20 11:35~11:41)
+
+| 확인 | 결과 |
+|---|---|
+| 블루투스 OFF/ON 후 앱 목록 | ✅ `devices: 3:휴대폰 스피커, 252:Y30, 249:SKY AI Glasses A1` / `mics: 11:휴대폰 마이크, 253:Y30` — **중복 0건** |
+| Y30 자동 재연결 | ✅ `(Connected) C4:34:E5:F8:DA:45 Y30` · `mActiveDevice` Y30+안경 |
+| `Reach to max size` | ✅ **0건** (수정 전 6건) |
+| Y30 선택 상태 **스트리밍** | ✅ `streaming=true` · `안경 영상 첫 프레임 1600×1200` · `안경 RTSP 재생 시작` |
+| Y30 선택 상태 **촬영** | ✅ `썸네일 수신 · 15699 bytes · 16패킷 · image/jpeg · 384x288` → `Pictures/MaMa-AI/MaMa-AI_glasses_1797734349419.jpg` (실파일 15699B 확인) |
+| 백그라운드 재연결 | ✅ 11:40:34 폴 로그 계속 (`미디어 오디오 연결 요청 · Y30`) |
+| 연결 유지 | ✅ 2분 이상 Y30·안경 동시 `(Connected)` 유지 |
+
+### ★ 아직 확인 못 한 것
+
+- 이어폰을 **실제로 끄거나 배터리를 소진**시켜 `Listen.failoverRoute` / `Main.lowBattery` 자동 전환이 동작하는지 (코드상 존재, 실기 미시험)
+- `BOOT_COMPLETED` 리시버가 없어 **폰 전원 재부팅 후에는 앱을 한 번 열어야** 자동 연결 로직이 돈다
+- HFP 활성 장치가 **Y30 ↔ 안경** 사이에서 바뀔 수 있음(1대 원칙 때문에 발생, 끊김은 아님)
+
+---
+
+## ★ Android V5.25~V5.31 · 안경 오디오 자동 연결 + 무선이어폰 목록
 
 2026-12-20 · SM-G977N · `app.glasses.voice` **V5.31 (`versionCode` 171)**.
 **"이미 페어링된 안경인데 왜 오디오(HFP/A2DP)가 자동으로 안 붙나" + "무선이어폰이 앱 목록에 안 나온다"를 고쳤고, 무선이어폰 + 안경 카메라 조합을 실기로 확인했다.**
