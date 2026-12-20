@@ -146,6 +146,11 @@ final class BatteryMonitor extends BroadcastReceiver {
     // 잔량이 이 값 이하로 떨어지면 다른 출력 장치로 미리 넘긴다.
     static final int LOW=15;
     private final Set<String> lowWarned=new HashSet<>();
+    /** 안경 SDK 가 알려준 잔량(전용 알림 0x05)을 저장한다. GATT 조회로는 안 잡히는 기기용. */
+    void sdkReport(String address,int value){
+        if(address==null||value<0||value>100)return;
+        main.post(()->remember(address.toUpperCase(Locale.ROOT),value,false));
+    }
     private void remember(String address,int value,boolean system){
         levels.put(address,value);measured.put(address,System.currentTimeMillis());
         if(system)systemReports.add(address);else systemReports.remove(address);

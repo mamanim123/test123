@@ -617,6 +617,21 @@ public class Main extends Activity {
     static boolean glassesSelected(android.content.Context context){
         return context!=null&&context.getSharedPreferences("cameraSource",0).getBoolean("glasses",false);
     }
+    /** 안경 SDK 가 알려준 배터리 잔량을 기기 목록에 반영한다. */
+    static void glassesBattery(String address,int pct){
+        Main m=ui==null?null:ui.get();
+        if(m!=null)m.batteries.sdkReport(address,pct);
+    }
+    /** 음성 명령(로컬·Live 공용)으로 안경 스트리밍을 켜고 끈다. */
+    static void streamVoice(boolean start){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return;
+        m.runOnUiThread(()->{
+            if(start&&!glassesSelected(m)){Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");return;}
+            android.util.Log.i("MaMaCmd","voice stream -> "+(start?"on":"off"));
+            m.bridge.link().stream(m,start);
+        });
+    }
     private final class Bridge {
         @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
         @JavascriptInterface public String glassesName(){return glassesLabel();}

@@ -317,8 +317,10 @@ final class HeyCyanSdk {
                 if (data == null || data.length < 7) return;
                 if(video!=null)video.notifyFrame(data);
                 int kind = data[6] & 0xff;
-                if (kind == 0x05 && data.length > 8)
+                if (kind == 0x05 && data.length > 8) {
                     say("안경 배터리 " + (data[7] & 0xff) + "%" + ((data[8] & 0xff) != 0 ? " 충전중" : ""));
+                    Main.glassesBattery(address(), data[7] & 0xff);
+                }
                 else if (kind == 0x02) {
                     say("안경 촬영 알림 수신");
                     fetchPhoto();

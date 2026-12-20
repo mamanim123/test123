@@ -1,6 +1,59 @@
 # MaMa-AI
 
-## ★ Android V5.32 · HFP 1대 원칙 + 목록 중복 제거 + 백그라운드 재연결 (최신)
+## ★ Android V5.33 · 카메라 목록 자동 채움 + 음성 스트리밍 + 안경 배터리 표시 (최신)
+
+2026-12-20 · SM-G977N · `app.glasses.voice` **V5.33 (`versionCode` 173)**.
+**기기 탭의 카메라 목록이 비어 보이던 문제, 음성으로 스트리밍을 못 켜던 문제, 안경 배터리가 안 뜨던 문제를 한 번에 정리했다.**
+
+### ★ 원인 (실측)
+
+| 증상 | 원인 |
+|---|---|
+| 기기 탭 예비 카메라에 아무것도 없음 | Android WebView 는 캡처를 한 번도 열지 않으면 `enumerateDevices()` 의 `label`·`deviceId` 를 빈 값으로 준다. 첫 진입이 `loadMedia(false)` 라 4개 카메라가 필터(`d.deviceId && d.label`)에서 전부 걸러졌다. “장치 목록 읽기”를 누르면 정상 4개가 나왔다 |
+| 예비 카메라 첫 항목이 “사용 안 함” | 실제 `camera.js` 동작은 빈 값 = 폰 기본 카메라인데 라벨만 거짓이었다 |
+| 안경 배터리가 “기기 잔량 정보 대기” | `HeyCyanSdk` 0x05 알림으로 값(68%·65%…)은 오는데 `say()` 로그만 찍고 저장하지 않았다. `BatteryMonitor` 는 GATT 0x180F 만 읽고, 클래식으로 잡힌 안경은 조회를 건너뛴다 |
+| 음성으로 스트리밍 시작 불가 | 시작 경로가 JS(`MyAI.glassesStream`) 전용이었다 |
+
+### ★ 수정 (5파일)
+
+| 파일 | 내용 |
+|---|---|
+| `dashboard.js` | `loadMedia(!mediaList.length&&!!Phone)` — 폰에서 목록이 비었을 때만 권한을 열어 label 채움. 예비 카메라 첫 항목 `사용 안 함` → **`기본 카메라(휴대폰)`** |
+| `BatteryMonitor.java` | `sdkReport(address,value)` 추가 — SDK 알림 잔량을 `remember()` 로 저장 |
+| `HeyCyanSdk.java` | 0x05 수신 시 `Main.glassesBattery(address(), data[7]&0xff)` 호출 |
+| `Main.java` | `glassesBattery()`, **`streamVoice(boolean)`** 정적 진입점 추가 (로컬·Live 공용) |
+| `Commands.java` | 로컬 음성 분기 — `스트리밍`, `(영상\|안경카메라\|안경화면)+(켜\|틀어\|시작\|보여\|꺼\|끄\|중지\|정지\|종료\|멈춰)`. 로그 `MaMaCmd: local stream -> on/off` |
+| `Realtime.java` | 도구 `start_stream` / `stop_stream` 선언 + 디스패치 + systemInstruction 한 문장 |
+
+### ★ 테스트 방식 (실기)
+
+1. `cd glasses-android` → `build-pc.cmd update` (V5.33 설치)
+2. 앱 실행 → **기기** 탭 → 첫 진입에서 `카메라`·`예비 카메라`에 **카메라 4개**가 뜨는지 확인 (예비 첫 항목은 `기본 카메라(휴대폰)`)
+3. 안경을 BLE 로 붙이고 30~60초 기다림 → 기기 목록의 안경 항목이 `BLE HH:mm` + `battery: 61` 로 바뀌는지 확인
+4. 음성: **“마마야, 스트리밍 켜줘”** / **“영상 켜줘”** → `streaming=true`, `안경 영상 첫 프레임`
+5. 음성 끄기: **“스트리밍 꺼줘”** / **“영상 멈춰”**
+6. 로그: `adb logcat -d -s MaMaDiag | Select-String "안경 배터리"`, `adb logcat -d | Select-String "MaMaCmd.*stream"`
+
+### ★ 실기 결과
+
+| 확인 | 결과 |
+|---|---|
+| 카메라 목록 (새로고침 후 첫 진입) | ✅ `camera 0~3` 4개 + `안경 카메라` |
+| 예비 카메라 | ✅ `기본 카메라(휴대폰)` + 카메라 4개 |
+| 마이크 | ✅ `휴대폰 마이크`, `Y30` (중복 없음) |
+| 안경 배터리 | ✅ `battery: 61`, `batteryInfo: "BLE 12:18"` (logcat `안경 배터리 62% → 61%`) |
+| 스트리밍 | ✅ `streaming=true` · `안경 영상 첫 프레임 1600×1200` · `안경 RTSP 재생 시작` |
+| 음성 분기 정규식 | ✅ 12개 문장 검증 (`영상켜줘`=ON, `영상멈춰`=OFF, `날씨`·`사진찍어줘`·`음악틀어줘`=no match) |
+
+### ★ 아직 확인 못 한 것
+
+- **실제 발화로** `스트리밍 켜줘` 를 넣은 시험은 아직이다(정규식·정적 진입점만 확인). 호출어 인식 후 발화 시험 필요
+- Live 경로(`start_stream`) 실발화 시험
+- Y30 이 통화를 잡고 안경이 미디어를 잡는 조합에서의 배터리·스트리밍 동시 확인
+
+---
+
+## ★ Android V5.32 · HFP 1대 원칙 + 목록 중복 제거 + 백그라운드 재연결
 
 2026-12-20 · SM-G977N · `app.glasses.voice` **V5.32 (`versionCode` 172)**.
 **"스피커에 나오면 마이크에 안 나오고, 마이크에 나오면 스피커에 안 나오고"(목록 엇갈림)의 원인을 잡고, Y30 이 계속 끊기던 문제를 고쳤다.**

@@ -198,7 +198,7 @@ function rolePanel(){
  ${row('스피커 · Live 대화 음성',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
  ${Phone?`<small id="audio-actual" role="status"></small><button data-native="micCheck">마이크 테스트</button> <button data-native="speakerCheck">스피커 테스트</button><small>음성을 중지하고 테스트하세요. 마이크는 5초간 음량만 측정하고 저장·전송하지 않습니다. 스피커는 짧은 확인음을 냅니다.</small>`:''}
  ${row('카메라',pick('cam','videoinput',cam,'기본 카메라'))}
- ${row('예비 카메라 · 위 카메라가 안 열릴 때',pick('cam2','videoinput',roles.cam2,'사용 안 함'))}
+ ${row('예비 카메라 · 위 카메라가 안 열릴 때',pick('cam2','videoinput',roles.cam2,'기본 카메라(휴대폰)'))}
  <button data-roles="1" style="padding:9px 14px">장치 목록 읽기</button></article>`;
 }
 document.addEventListener('change',e=>{
@@ -544,7 +544,7 @@ function render(){
  if(page===4)paintUsage();
  if(Phone){$('main').scrollTop=0;Phone.mount();return}
  if(page===3)mountUpdater();
- $('main').scrollTop=0;mountAudioTest();window.mountWake?.();window.mountAI?.();if(page===1){pollAudio();pollBatt();loadMedia(false)}if(page===0){paintBatt();pollBatt()}
+ $('main').scrollTop=0;mountAudioTest();window.mountWake?.();window.mountAI?.();if(page===1){pollAudio();pollBatt();loadMedia(!mediaList.length&&!!Phone)}if(page===0){paintBatt();pollBatt()}
 }
 // 홈 화면 카메라 목록: 지금 붙어 있는 카메라를 자동으로 보여 주고, 고르면 그 카메라로 바로 스트리밍·녹화한다.
 function showGlassesChoice(){

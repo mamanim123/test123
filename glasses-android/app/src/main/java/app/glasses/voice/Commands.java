@@ -153,6 +153,12 @@ final class Commands {
    int pct=level<0?-1:(level*100/Math.max(1,scale));
    return pct<0?"배터리 정보를 확인할 수 없습니다.":"현재 배터리는 "+pct+"퍼센트입니다.";
   }
+  if(q.contains("스트리밍")||q.matches(".*(영상|안경카메라|안경화면).*(켜|틀어|시작|보여|꺼|끄|중지|정지|종료|멈춰).*")){
+   boolean off=q.contains("꺼")||q.contains("끄")||q.contains("중지")||q.contains("정지")||q.contains("종료")||q.contains("멈춰");
+   android.util.Log.i("MaMaCmd","local stream -> "+(off?"off":"on"));
+   Main.streamVoice(!off);
+   return off?"안경 영상 스트리밍을 멈췄습니다.":"안경 영상 스트리밍을 시작합니다.";
+  }
   if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
    android.util.Log.i("MaMaCmd","local weather");
    return PhoneTools.weather(service);
