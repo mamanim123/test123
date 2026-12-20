@@ -347,4 +347,118 @@ final class PhoneTools {
         }finally{ex.shutdownNow();}
     }
     private static boolean valid(String n){return n!=null&&n.matches("[+]?[0-9]{7,15}");}
+
+    // ---- 볼륨·미디어 제어: Live 경로와 로컬 경로가 모두 이 함수를 쓴다 ----
+    static String volume(Context c,String action,String level){
+        android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
+        if(am==null)return "볼륨을 제어할 수 없습니다.";
+        String a=action==null?"":action.trim().toLowerCase(Locale.ROOT);
+        String lv=level==null?"":level.trim();
+        int steps=(lv.contains("많이")||lv.contains("크게")||lv.contains("확"))?3:1;
+        int[] streams=am.getMode()==android.media.AudioManager.MODE_IN_COMMUNICATION
+            ?new int[]{android.media.AudioManager.STREAM_MUSIC,android.media.AudioManager.STREAM_VOICE_CALL}
+            :new int[]{android.media.AudioManager.STREAM_MUSIC};
+        int stream=android.media.AudioManager.STREAM_MUSIC;
+        int now=am.getStreamVolume(stream),max=Math.max(1,am.getStreamMaxVolume(stream));
+        int target;
+        if(a.equals("mute")||a.contains("음소거")&&!a.contains("해제")&&!a.contains("풀")){
+            for(int s:streams)am.adjustStreamVolume(s,android.media.AudioManager.ADJUST_MUTE,0);
+            android.util.Log.i("LiveTools","volume -> mute");
+            return "음소거했습니다.";
+        }
+        if(a.contains("해제")||a.contains("풀")||a.equals("unmute")){
+            for(int s:streams)am.adjustStreamVolume(s,android.media.AudioManager.ADJUST_UNMUTE,0);
+            android.util.Log.i("LiveTools","volume -> unmute");
+            return "음소거를 풀었습니다.";
+        }
+        if(a.equals("up")||a.equals("raise")||a.contains("올")||a.contains("높")||a.contains("키"))target=Math.min(max,now+steps);
+        else if(a.equals("down")||a.equals("lower")||a.contains("내")||a.contains("줄")||a.contains("낮"))target=Math.max(0,now-steps);
+        else if(a.equals("max")||a.contains("최대"))target=max;
+        else if(a.equals("min")||a.contains("최소")||a.contains("꺼"))target=0;
+        else if(a.equals("set")||a.matches("[0-9]{1,3}")){
+            int want=a.equals("set")&&lv.matches("[0-9]{1,3}")?Integer.parseInt(lv):(a.matches("[0-9]{1,3}")?Integer.parseInt(a):-1);
+            target=want<0?now:Math.max(0,Math.min(max,Math.round(want*max/100f)));
+        }else{
+            android.util.Log.i("LiveTools","volume -> get");
+            return "현재 볼륨은 "+Math.round(now*100f/max)+"퍼센트입니다.";
+        }
+        for(int s:streams)am.setStreamVolume(s,target,0);
+        android.util.Log.i("LiveTools","volume -> "+target+"/"+max);
+        return "볼륨을 "+Math.round(target*100f/max)+"퍼센트로 조절했습니다.";
+    }
+    static String mediaAction(Context c,String action){
+        String a=action==null?"":action.trim().toLowerCase(Locale.ROOT);
+        int code;
+        if(a.equals("next")||a.contains("다음"))code=android.view.KeyEvent.KEYCODE_MEDIA_NEXT;
+        else if(a.equals("previous")||a.equals("prev")||a.contains("이전"))code=android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+        else if(a.equals("pause")||a.contains("일시정지")||a.contains("멈"))code=android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;
+        else if(a.equals("stop")||a.contains("정지"))code=android.view.KeyEvent.KEYCODE_MEDIA_STOP;
+        else code=android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
+        if(code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)forgetMusic();
+        if(code==android.view.KeyEvent.KEYCODE_MEDIA_PLAY)musicWanted=true;
+        if(!mediaKey(c,code))return "음악을 제어할 수 없습니다.";
+        android.util.Log.i("LiveTools","media -> "+a);
+        return code==android.view.KeyEvent.KEYCODE_MEDIA_NEXT?"다음 곡으로 넘겼습니다."
+            :code==android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS?"이전 곡으로 돌렸습니다."
+            :code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE?"음악을 일시정지했습니다."
+            :code==android.view.KeyEvent.KEYCODE_MEDIA_STOP?"음악을 정지했습니다.":"음악을 재생했습니다.";
+    }
+    // 앱별 딥링크 실행. 앱 이름 + 동작(검색·열기) + 검색어.
+    static String appAction(Context c,String app,String action,String query){
+        String name=Commands.normalized(app==null?"":app);
+        String q=query==null?"":query.trim();
+        String act=action==null?"":action.trim().toLowerCase(Locale.ROOT);
+        String enc=Uri.encode(q);
+        Intent i=null;String label=null;
+        if(name.contains("유튜브")||name.contains("youtube")){
+            if(hasApp(c,"com.google.android.youtube")){
+                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"https://www.youtube.com/":"https://www.youtube.com/results?search_query="+enc)).setPackage("com.google.android.youtube");
+                label=q.isEmpty()?"유튜브":"유튜브 '"+q+"' 검색";
+            }
+        }else if(name.contains("카카오맵")||name.contains("kakaomap")){
+            if(hasApp(c,"net.daum.android.map")){
+                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"kakaomap://open":"kakaomap://search?q="+enc)).setPackage("net.daum.android.map");
+                label=q.isEmpty()?"카카오맵":"카카오맵 '"+q+"' 검색";
+            }
+        }else if(name.contains("네이버지도")||name.contains("네이버맵")||name.contains("nmap")){
+            if(hasApp(c,"com.nhn.android.nmap")){
+                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"nmap://open":"nmap://search?query="+enc)).setPackage("com.nhn.android.nmap");
+                label=q.isEmpty()?"네이버 지도":"네이버 지도 '"+q+"' 검색";
+            }
+        }else if(name.contains("지도")||name.contains("구글맵")||name.contains("maps")){
+            if(hasApp(c,"com.google.android.apps.maps")){
+                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"https://www.google.com/maps/":"https://www.google.com/maps/search/?api=1&query="+enc)).setPackage("com.google.android.apps.maps");
+                label=q.isEmpty()?"지도":"지도 '"+q+"' 검색";
+            }
+        }else if(name.contains("설정")||name.contains("세팅")||name.contains("setting")){
+            String key=name+q;
+            String a=key.contains("와이파이")||key.contains("wifi")?android.provider.Settings.ACTION_WIFI_SETTINGS
+                :key.contains("블루투스")||key.contains("bluetooth")?android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                :key.contains("소리")||key.contains("볼륨")?android.provider.Settings.ACTION_SOUND_SETTINGS
+                :key.contains("접근성")?android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                :key.contains("배터리")?android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+                :android.provider.Settings.ACTION_SETTINGS;
+            i=new Intent(a);label="설정";
+        }else if(name.contains("문자")||name.contains("메시지")||name.contains("sms")){
+            i=new Intent(Intent.ACTION_SENDTO,Uri.parse("smsto:"));label="문자";
+        }else if(name.contains("전화")||name.contains("다이얼")){
+            i=new Intent(Intent.ACTION_DIAL);label="전화";
+        }else if(name.contains("인터넷")||name.contains("브라우저")||name.contains("크롬")||name.contains("chrome")){
+            i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.startsWith("http")?q:"https://www.google.com/search?q="+enc));
+            label="브라우저";
+        }
+        if(i==null){
+            android.util.Log.w("LiveTools","app_action unresolved -> "+(app==null?"":app));
+            return "그 앱을 찾지 못했습니다. 앱 이름을 짧게 말해 주세요.";
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{
+            c.startActivity(i);
+            android.util.Log.i("LiveTools","app_action -> "+name+" "+(act.isEmpty()?"open":act));
+            return label+" 요청을 보냈습니다.";
+        }catch(RuntimeException e){
+            android.util.Log.w("LiveTools","app_action failed");
+            return "앱을 열지 못했습니다.";
+        }
+    }
 }

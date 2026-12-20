@@ -183,13 +183,9 @@ final class Commands {
    android.util.Log.i("MaMaCmd","local convert_currency -> "+amount+" "+code);
    return PhoneTools.convertCurrency(service,amount,code);
   }
-  if(q.contains("볼륨")||q.contains("소리")){
-   var am=(android.media.AudioManager)service.getSystemService(Context.AUDIO_SERVICE);
-   if(am!=null){
-    if(q.contains("올려")||q.contains("높여")||q.contains("키워")){am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,android.media.AudioManager.ADJUST_RAISE,android.media.AudioManager.FLAG_SHOW_UI);return "볼륨을 올렸습니다.";}
-    if(q.contains("내려")||q.contains("줄여")||q.contains("낮춰")){am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,android.media.AudioManager.ADJUST_LOWER,android.media.AudioManager.FLAG_SHOW_UI);return "볼륨을 내렸습니다.";}
-    if(q.contains("음소거")||q.contains("꺼")){am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,android.media.AudioManager.ADJUST_MUTE,android.media.AudioManager.FLAG_SHOW_UI);return "음소거했습니다.";}
-   }
+  if(q.contains("볼륨")||q.contains("소리")||q.contains("음량")){
+   android.util.Log.i("MaMaCmd","local volume");
+   return PhoneTools.volume(service,q,"");
   }
   if(q.contains("손전등")||q.contains("플래시")){
    try{
@@ -200,8 +196,14 @@ final class Commands {
   }
   if(StopWord.pauseMusic(q)||q.equals("일시정지"))return PhoneTools.pauseMusic(service);
   if(q.contains("다음곡")||q.contains("이전곡")||q.contains("음악멈춰")||q.contains("일시정지")||q.contains("음악재생")||q.contains("음악재개")){
-   int code=q.contains("다음곡")?android.view.KeyEvent.KEYCODE_MEDIA_NEXT:q.contains("이전곡")?android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS:(q.contains("멈춰")||q.contains("일시정지"))?android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
-   if(PhoneTools.mediaKey(service,code))return "미디어 제어를 요청했습니다.";
+   android.util.Log.i("MaMaCmd","local media_control");
+   return PhoneTools.mediaAction(service,q);
+  }
+  if(q.matches(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*(검색|찾아).*(줘|주세요|해줘)?$")){
+   android.util.Log.i("MaMaCmd","local app_action search -> "+q);
+   String app=q.replaceFirst(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*","$1");
+   String key=q.replaceFirst(".*(검색|찾아)(줘|주세요|해줘)?$","").replaceFirst(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저)(에서|에|으로|로)?","").replaceFirst("^(에서|에|을|를|은|는)","").trim();
+   if(!key.isEmpty())return PhoneTools.appAction(service,app,"search",key);
   }
   Integer sec=LocalTimer.seconds(raw);
   if(sec!=null){

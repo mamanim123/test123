@@ -1,5 +1,37 @@
 # MaMa-AI
 
+## ★ Android V5.40 · 음성 볼륨·미디어·앱 제어를 Live 경로에도 추가 (이중 경로 누락 회귀 수정)
+
+2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.40** · 수정 파일 `PhoneTools.java` · `Realtime.java` · `Commands.java`.
+
+### ① 증상 — "음악 틀어줘"는 되는데 "볼륨 올려"는 안 됨
+| 원인 | 근거 |
+|---|---|
+| 볼륨 코드가 로컬 경로에만 존재 | `Commands.handle()` 는 `Listen.java:515` 에서만 호출됨 |
+| Live 도구 목록에 볼륨 없음 | `Realtime.java` `functionDeclarations` 에 `play_music`·`pause_music` 만 있었음 |
+| 지시문이 "도구가 없으면 안 된다고 말하라"고 지시 | `Realtime.java:282` 문구가 볼륨까지 포함해 모델이 실행을 포기 |
+| 로컬 분기에도 구멍 | "볼륨 몇이야?" → null 반환, 음소거 해제(UNMUTE) 분기 없음, 다음/이전곡은 Live 도구 없음 |
+
+### ② 수정 — 구현은 `PhoneTools` 한 곳, 노출은 두 경로
+| 위치 | 내용 |
+|---|---|
+| `PhoneTools.java` | `volume(ctx, action, level)` · `mediaAction(ctx, action)` · `appAction(ctx, app, action, query)` 신규 |
+| `Realtime.java` | 도구 3종(`volume` · `media_control` · `app_action`) 선언 + switch 처리 + 지시문 추가 |
+| `Commands.java` | 기존 볼륨 분기(186~193행)를 `PhoneTools.volume()` 호출로 교체, `mediaAction`·`appAction` 로컬 분기 추가 |
+
+- 볼륨은 `setStreamVolume` 사용(시스템 UI 토스트가 안경 화면을 가리지 않도록 `FLAG_SHOW_UI` 제거), 결과를 "볼륨을 N퍼센트로 조절했습니다"로 음성 응답.
+- Live 대화 중(`MODE_IN_COMMUNICATION`)에는 `STREAM_MUSIC` 과 `STREAM_VOICE_CALL` 을 함께 조절.
+- 로그 문구 유지: `LiveTools: volume -> <0~max>/<max>`, `LiveTools: media -> <action>`, `LiveTools: app_action -> <app> <action>`, `MaMaCmd: local volume / local media_control / local app_action search`.
+
+### ③ 앱별 제어(`app_action`)
+유튜브 검색 · 카카오맵 검색 · 네이버 지도 검색 · 구글 지도 검색 · 설정(와이파이·블루투스·소리·접근성·배터리) · 문자 · 전화 · 브라우저.
+
+### ④ 검증
+- `node --test` (루트 10개 파일): **61건 통과**
+- Python: `bt_bridge_test.py` **56건 OK**, `tests/test_*.py` **18건 OK**
+- `glasses-android/build-pc.cmd` → **BUILD SUCCESSFUL**, APK v2 서명 검증 통과 (`빌드 파일/V5.40/MaMa-AI.apk`)
+- 실기 음성 검증은 아직: `MODE_IN_COMMUNICATION` 에서 두 스트림 동시 조절이 실제로 먹는지, 삼성 뮤직의 다음곡/이전곡 키 수신 여부.
+
 > 🔒 **V5.39 동결 기준선** — `app.glasses.voice` **V5.39 (`versionCode` 179)** 의 동작(연결 로그 · 촬영 · 스트리밍)은 **동결**합니다. 다음부터는 브랜치 **`5.40`** 에서 **V5.40** 으로 새 기능만 추가합니다. (V5.39 기능은 손대지 않습니다)
 
 ## ★ Android V5.39 · SDK 연결 로그 직행 + 촬영→썸네일 6.2배 단축 — 🔒 **동결 기준선**

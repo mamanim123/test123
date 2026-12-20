@@ -225,6 +225,9 @@ final class Realtime extends WebSocketListener {
                         case "go_home" -> obj("result",PhoneTools.home(appContext));
                         case "end_live" -> obj("error","대화 종료 의도가 확인되지 않았습니다. 앱 또는 음악 명령을 확인하세요.");
                         case "play_music" -> obj("result",PhoneTools.playMusic(appContext,q));
+                        case "volume" -> obj("result",PhoneTools.volume(appContext,args==null?"":args.optString("action"),args==null?"":args.optString("level")));
+                        case "media_control" -> obj("result",PhoneTools.mediaAction(appContext,args==null?q:args.optString("action")));
+                        case "app_action" -> obj("result",PhoneTools.appAction(appContext,args==null?"":args.optString("app"),args==null?"":args.optString("action"),args==null?"":args.optString("query")));
                         case "get_location" -> obj("result",PhoneTools.location(appContext));
                         case "convert_currency" -> obj("result",PhoneTools.convertCurrency(appContext,args==null?0:args.optDouble("amount",0),args==null?"":args.optString("currency")));
                         case "get_weather" -> obj("result",PhoneTools.weather(appContext));
@@ -292,6 +295,7 @@ final class Realtime extends WebSocketListener {
                 String instructions="한국어로 짧게 답하세요. 사용자가 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 종료, 들어가처럼 대화를 끝내자고 하면 다른 말을 덧붙이지 말고 end_live를 호출하세요. 현재 휴대폰 시간 "+PhoneTools.now()+
                     ". 현재 위치·주소는 get_location, 외화 원화 환산은 convert_currency, 지금 날씨·기온은 get_weather를 반드시 사용하세요."+ 
                     " 날짜와 요일은 get_datetime, 연결 기기와 배터리는 get_devices, 앱 실행은 open_app, 전화는 dial_phone, 기억 저장('기억해', '저장해 둬')은 save_memory, 기억 검색은 search_memory 도구를 반드시 사용하세요."+
+                    " 볼륨 조절·확인은 volume, 다음 곡·이전 곡·재생·정지는 media_control, 유튜브·지도·설정 등 앱 안에서의 열기·검색은 app_action 도구를 반드시 사용하세요."+
                     " 안경 영상 스트리밍을 켜 달라고 하면 start_stream, 끄거나 멈춰 달라고 하면 stop_stream을 호출하세요."+
                     " '~찾아줘', '~어디 있어'처럼 장소·업종을 찾으면 search_place(query=검색어)를 호출해 지도에서 검색하세요. '~로 가줘', '~까지 길안내', '네비 실행'처럼 길안내를 요청하면 navigate(query=목적지)를 호출하세요. '음악 틀어줘', '노래 실행해줘'는 play_music(query=곡명·가수, 모르면 빈 문자열)을 호출하세요. 음악 정지는 pause_music, 앱 닫기나 앱 종료는 go_home을 사용하고 end_live를 부르지 마세요. 회의 종료나 예약 취소도 대화 종료가 아닙니다. 요청·알림·확인 대기를 실행 성공으로 말하지 마세요. 도구로 확인되지 않은 실행이나 종료를 완료했다고 말하지 마세요. 지도·음악·길안내는 실행 결과만 짧게 말하고, 실행 중에도 사용자 말을 계속 들어주세요."+
                     (streaming?" 지금 카메라 화면이 1초에 한 장씩 계속 전달되므로 따로 사진을 찍지 말고 이 흐름을 이어서 보고 답하세요. 화면이 바뀌면 바뀐 대로 설명하세요.":"")+
@@ -311,6 +315,9 @@ final class Realtime extends WebSocketListener {
                 functions.put(PhoneTools.definition("pause_music","음악 또는 노래 일시정지. query는 사용자 발화"));
                 functions.put(PhoneTools.definition("go_home","앱 닫기, 홈 이동 요청. 강제 종료가 아님. query는 사용자 발화"));
                 functions.put(obj("name","play_music","description","삼성 뮤직 우선으로 음악을 실행·재생한다. query에는 곡명·가수, 없으면 빈 문자열.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));
+                functions.put(obj("name","volume","description","휴대폰 볼륨을 조절하거나 확인한다. '볼륨 올려', '소리 줄여', '음소거', '볼륨 50' 같은 요청에 사용","parameters",obj("type","OBJECT","properties",obj("action",obj("type","STRING").put("description","up=올리기, down=내리기, mute=음소거, unmute=음소거 해제, max=최대, min=최소, set=지정, get=현재 값")),obj("level",obj("type","STRING").put("description","set일 때 0~100 숫자, 그 외에는 '조금' 또는 '많이'")),"required",new JSONArray().put("action"))));
+                functions.put(obj("name","media_control","description","재생 중인 음악을 다음 곡·이전 곡·재생·일시정지·정지한다. '다음 곡', '이전 곡', '다시 틀어', '멈춰' 같은 요청에 사용","parameters",obj("type","OBJECT","properties",obj("action",obj("type","STRING").put("description","next, previous, play, pause, stop")),"required",new JSONArray().put("action"))));
+                functions.put(obj("name","app_action","description","앱을 열거나 그 앱 안에서 검색한다. 예: 유튜브에서 '고양이' 검색, 카카오맵에서 '약국' 검색, 네이버 지도 열기, 설정의 와이파이 열기, 문자·전화·브라우저 열기","parameters",obj("type","OBJECT","properties",obj("app",obj("type","STRING").put("description","앱 이름. 예: 유튜브, 카카오맵, 네이버지도, 지도, 설정, 문자, 전화, 브라우저")),obj("action",obj("type","STRING").put("description","open 또는 search")),obj("query",obj("type","STRING").put("description","검색어. 없으면 빈 문자열")),"required",new JSONArray().put("app"))));
                 functions.put(obj("name","get_location","description","현재 위치의 위도·경도와 주소를 확인한다. '지금 어디야', '여기가 어디', '주변 검색' 같은 요청에 사용"));
                 functions.put(obj("name","convert_currency","description","외화 금액을 원화로 환산한다. 금액(amount)과 ISO 통화 코드(currency, 예: KZT, USD, JPY)를 입력","parameters",obj("type","OBJECT","properties",obj("amount",obj("type","NUMBER"),"currency",obj("type","STRING")),"required",new JSONArray().put("amount").put("currency"))));
                 functions.put(obj("name","get_weather","description","현재 위치의 지금 기온·체감온도·하늘 상태를 조회한다. '날씨 어때', '추워', '더워' 같은 요청에 사용"));
