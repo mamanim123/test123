@@ -1,6 +1,35 @@
 # MaMa-AI
 
-## ★ Android V5.41 · 호출어 호출 시 Live 즉시 종료(ClassCastException) 수정
+## ★ Android V5.42 · 401 원인 확정용 진단 로그(에러 본문 + 키 길이)
+
+2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.42** (`versionCode` 182) · 수정 파일 `Cloud.java`, `Main.java`.
+
+### ① 증상 — 새 API 키(`myai-test` / 무료 등급)를 넣고 연결 시험 시 401
+| 항목 | 실측 |
+|---|---|
+| 로그 | `PhoneSetup: 연결 오류 401` (`Cloud.java` 일반 `generateContent` 시험) |
+| 저장 상태 | `shared_prefs/Main.xml` 에 `key.1`·`model.1` **없음** — 시험 성공 시에만 `Keys.save()` 하므로 저장 전 탈락 |
+| 요청 구성 | `POST .../v1beta/models/{model}:generateContent` + `x-goog-api-key` — 헤더·경로 정상 |
+| 키 정제 | `clean()` 이 공백·줄바꿈·제로폭 문자 제거 — 공백 문제 아님 |
+
+### ② 원인 판정 불가 지점 (수정)
+- `Cloud.java` 가 `getResponseCode()!=200` 일 때 **에러 본문을 버리고 코드만 반환** → `API_KEY_INVALID`(키 무효) 인지 `SERVICE_DISABLED`(Generative Language API 미활성) 인지 구분 불가.
+- **수정 1**: `Cloud.java` 에서 실패 시 `getErrorStream()` 을 1200자까지 읽어 `Log.w("PhoneSetup", "연결 오류 <코드> · <본문>")` 로 남기고 `lastDetail` 에 보관.
+- **수정 2**: `Main.test()` 시작 시 `Log.i("PhoneSetup", "연결 시험 · 제공자 N · 모델 M · (입력 키|저장된 키) K자 · 앞 xxxx…")` — **키 값은 4자만**, 길이로 잘림 여부 판정.
+
+### ③ 검증
+| 항목 | 결과 |
+|---|---|
+| 빌드 | `build-pc.cmd update voice` BUILD SUCCESSFUL, v2 서명 검증 |
+| 설치 | `adb install -r` Success · `versionName=5.42` `versionCode=182` |
+| 산출물 | `빌드 파일\V5.42\MaMa-AI.apk` |
+| 401 원인 확정 | **다음 시험 로그에서 확정** (미검증) |
+
+### ④ 다음에 볼 것
+- `adb logcat -s PhoneSetup` 로 `연결 오류 401 · {…}` 본문 확인 → `API_KEY_INVALID` 이면 키 재발급, `SERVICE_DISABLED` 이면 Cloud Console 에서 Generative Language API 활성화.
+- `gemini-4-live` 무료 티어: 공식 수치는 **TPM 65,000**(RPM·RPD 공식 표기 없음), 동시 세션 3개(포럼 근거), 세션 15분 캡(압축 없음 — 코드에 compression 설정 0건).
+
+
 
 2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.41** (`versionCode` 181) · 수정 파일 `Realtime.java`.
 

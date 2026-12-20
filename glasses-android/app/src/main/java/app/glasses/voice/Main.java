@@ -953,6 +953,7 @@ public class Main extends Activity {
             tested(ticket,false,"모델 ID와 API 키를 확인하세요.");return;
         }
         testing=true;
+        android.util.Log.i("PhoneSetup","연결 시험 · 제공자 "+id+" · 모델 "+target+" · 키 "+(entered.isEmpty()?"저장된 키":"입력 키")+" "+secret.length()+"자 · 앞 "+secret.substring(0,Math.min(4,secret.length()))+"…");
         new Thread(()->{
             String result;boolean ok=false;
             try{

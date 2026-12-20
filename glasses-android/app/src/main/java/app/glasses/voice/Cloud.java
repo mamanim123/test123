@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 final class Cloud {
  static final String[] names={"로컬 호출 시험","Gemini","GPT","뮤즈","Gemini Live","GPT Realtime"};
  volatile HttpsURLConnection active;
+ static volatile String lastDetail="";
  void cancel(){var c=active;if(c!=null)c.disconnect();}
  String ask(int provider,String model,String key,String q)throws Exception{
   return ask(provider,model,key,q,null);
@@ -50,7 +51,14 @@ final class Cloud {
     body.put("model",model).put("input",input).put("store",false);
    }
    try(var out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
-   if(c.getResponseCode()!=200)return "연결 오류 "+c.getResponseCode();
+   int code=c.getResponseCode();
+   if(code!=200){
+    String detail="";
+    try(var es=c.getErrorStream()){if(es!=null){StringBuilder e=new StringBuilder();try(var r=new BufferedReader(new InputStreamReader(es,StandardCharsets.UTF_8))){String l;while((l=r.readLine())!=null&&e.length()<1200)e.append(l);}detail=e.toString();}}catch(Exception ignored){}
+    lastDetail=detail;
+    android.util.Log.w("PhoneSetup","연결 오류 "+code+" · "+detail);
+    return "연결 오류 "+code;
+   }
    StringBuilder b=new StringBuilder();try(var in=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=in.readLine())!=null)b.append(line);}
    if(provider==3)return new JSONObject(b.toString()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
    var rows=new JSONObject(b.toString()).getJSONArray(g?"candidates":"output");
