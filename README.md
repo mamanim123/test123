@@ -1,5 +1,56 @@
 # MaMa-AI
 
+## ★ Android V5.34 · 안경 카메라 선택 보존(폴백이 선택을 덮어쓰던 문제) + 기기 탭 카메라 목록 통일 (최신)
+
+2026-12-20 · SM-G977N · `app.glasses.voice` **V5.34 (`versionCode` 174)**.
+**“안경 카메라를 골랐는데 휴대폰 카메라가 열린다”의 원인을 잡아 저장된 선택을 지키게 했다.**
+
+### ★ 원인 (실측)
+
+| 증상 | 원인 |
+|---|---|
+| 안경 카메라를 골랐는데 폰 카메라가 열림 | `camera.js` `camFallback()` 이 안경 영상 종료·시간 초과·실패 문구(`streamStatus`)를 받으면 **`pickCam()` 을 불러 저장된 선택을 폰 카메라로 덮어썼다**. `glasses()` 는 `id==='native:glasses'` 만 보므로 한 번 덮이면 앱을 껐다 켜도 폰 카메라로 시작했다 |
+| 기기 탭 카메라 목록에 ‘안경 카메라’ 가 없음 | `dashboard.js` `pick()` 이 `mediaList`(=`enumerateDevices()`)만 쓰고 `Cam.cameras()` 의 `native:glasses` 를 몰랐다 → 홈은 정상, 기기 탭만 `안경 카메라 · 지금 연결 안 됨` 으로 거짓 표시 |
+
+### ★ 수정 (2파일)
+
+| 파일 | 변경 |
+|---|---|
+| `camera.js` | `fbId`(임시 폴백 카메라) 추가. `camFallback()` 은 `pickCam()` 대신 **`fbId` 만 설정**(저장된 `id`·localStorage 보존). `openCam()` 은 `want=fbId||id` 로 열고, `fbId` 일 때는 열린 카메라 id 를 저장하지 않는다. `startPreview()` 는 `glasses()&&!fbId` 일 때만 안경 분기, `stopPreview()`·`pickCam()` 은 `fbId` 초기화 |
+| `dashboard.js` | `pick()` 의 `videoinput` 목록에 `native:glasses`(안경 카메라)를 홈과 같은 순서로 추가 |
+
+### ★ 테스트 방식 (실기, CDP)
+
+1. `build-pc.cmd update` → V5.34 설치
+2. 홈에서 카메라를 **안경 카메라**로 선택(`localStorage['glasses.cam.v1']` = `native:glasses`)
+3. 안경 스트리밍 시작 → 안경 영상 확인
+4. CDP로 종료 문구를 흘려 폴백을 유도: `Cam.streamStatus(false,'안경 영상 종료 · 테스트')`
+5. `Cam.current()` 가 **`native:glasses` 그대로**인지, `localStorage` 값이 안 바뀌었는지 확인
+6. `#cam-live.srcObject` 트랙이 폰 카메라(`camera 1, facing front`)로 열렸는지 확인
+7. 기기 탭 → `#role-cam`·`#role-cam2` 에 **안경 카메라**가 들어왔는지 확인
+
+```powershell
+node cdp-eval.cjs "(async()=>{Cam.streamStatus(false,'안경 영상 종료 · 테스트');await new Promise(r=>setTimeout(r,2500));const v=document.querySelector('#cam-live');const t=v&&v.srcObject&&v.srcObject.getVideoTracks()[0];return JSON.stringify({cam:Cam.current(),saved:localStorage.getItem('glasses.cam.v1'),phoneTrack:t?t.label:null})})()"
+```
+
+### ★ 실기 결과 (V5.34)
+
+| 항목 | 결과 |
+|---|---|
+| 폴백 후 저장된 선택 | ✅ `{"id":"native:glasses","label":"안경 카메라"}` 유지 |
+| 폴백 시 실제 열린 카메라 | ✅ `camera 1, facing front` (폰 카메라, 임시) |
+| 폴백 후 문구 | ✅ `스트리밍 중 · 안경 카메라` (선택은 그대로) |
+| 기기 탭 카메라 목록 | ✅ `기본 카메라 / 안경 카메라 / 카메라 4개` |
+| 기기 탭 예비 카메라 | ✅ `기본 카메라(휴대폰) / 안경 카메라 / 카메라 4개` |
+| 안경 배터리 표시 | ✅ `SKY AI Glasses A1 · 57% (BLE 12:37)` |
+| Node 회귀 | ✅ 루트 테스트 61 pass / 0 fail |
+
+### ★ 남은 것
+
+- 폴백으로 폰 카메라가 열린 뒤 **안경이 복구되면 자동으로 안경으로 되돌리는 타이머**는 아직 없다(사용자가 다시 스트리밍을 시작해야 한다)
+- 실발화 “마마야, 스트리밍 켜줘” 시험은 아직 미실시(정규식·진입점만 검증)
+- `BOOT_COMPLETED` 부팅 자동 시작은 미적용
+
 ## ★ Android V5.33 · 카메라 목록 자동 채움 + 음성 스트리밍 + 안경 배터리 표시 (최신)
 
 2026-12-20 · SM-G977N · `app.glasses.voice` **V5.33 (`versionCode` 173)**.

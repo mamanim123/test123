@@ -113,6 +113,7 @@ function koLabel(raw,i){
 function faceOf(text){const s=String(text||'').toLowerCase();if(/facing\s*front|전면/.test(s))return 'front';if(/facing\s*back|후면/.test(s))return 'back';return ''}
 // 고른 카메라를 저장한다(고르기 칸도 함께 맞춘다).
 function pickCam(newId,newLabel){
+ fbId='';
  if(glasses()&&newId!==glassesId&&glStream)stopPreview();
  const b=q('#cam-input');
  if(newId===glassesId&&isRecording()){
@@ -224,7 +225,7 @@ function liveVideo(){
  return v;
 }
 // 휴대폰 카메라를 바로 열어 스트리밍(미리보기)한다. 안경이 없어도 폰 카메라로 동작한다.
-let pvStream=null,pvAudio=null,glStream=false;
+let pvStream=null,pvAudio=null,glStream=false,fbId='';
 function streamStatus(active,text){
  glStream=!!active;
  if(!active)q('#gl-live-image')?.remove();
@@ -244,8 +245,9 @@ async function camFallback(fromName){
   const next=list.find(c=>c.id!==cur&&c.id!==glassesId)||list.find(c=>c.id!==cur);
   if(!next){recNote('카메라 연결 끊김 · 다른 카메라가 없습니다');return}
   stopPreview();
-  pickCam(next.id,next.label);
-  recNote('카메라 전환 · '+(fromName||'이전 카메라')+' → '+next.label);
+  // 임시 전환이다. 저장된 선택(id)은 그대로 두고, 이번 미리보기만 fbId로 연다.
+  fbId=next.id;
+  recNote('카메라 전환 · '+(fromName||'이전 카메라')+' → '+next.label+' (선택은 그대로)');
   await startPreview();
  }catch(e){recNote('카메라 전환 실패 · '+e.message)}
  finally{camFallbackBusy=false}
@@ -277,10 +279,11 @@ function attachLive(){
 // 열린 카메라가 저장값과 다르면 그 id를 새로 저장한다.
 async function openCam(size){
  const base=size||{};
+ const want=fbId||id;
  const tries=[];
- if(id)tries.push(Object.assign({deviceId:{exact:id}},base));
+ if(want)tries.push(Object.assign({deviceId:{exact:want}},base));
  const alt=window.Roles?.backupCam?.();
- if(alt&&alt!==id)tries.push(Object.assign({deviceId:{exact:alt}},base));
+ if(alt&&alt!==want)tries.push(Object.assign({deviceId:{exact:alt}},base));
  if(window.MyAI)tries.push(Object.assign({facingMode:{ideal:'environment'}},base));
  tries.push(Object.assign({},base));
  let lastErr=null;
@@ -288,14 +291,14 @@ async function openCam(size){
   try{
    const s=await navigator.mediaDevices.getUserMedia({video:v});
    const t=s.getVideoTracks()[0],got=t?.getSettings?.().deviceId||'';
-   if(id&&got&&got!==id)pickCam(got,koLabel(t?.label||'',0));
+   if(!fbId&&want&&got&&got!==want)pickCam(got,koLabel(t?.label||'',0));
    return s;
   }catch(e){lastErr=e;if(e.name==='NotAllowedError')break}
  }
  throw Error(lastErr?.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다');
 }
 async function startPreview(){
- if(glasses()){
+ if(glasses()&&!fbId){
   if(!window.MyAI?.glassesStream)throw Error('이 버전의 안경은 사진 촬영만 지원합니다');
   if(!on)throw Error('카메라 사용을 켜세요');
   if(!window.MyAI.glassesReady())throw Error('안경을 연결하고 기본 앱에서 확인하세요');
@@ -319,6 +322,7 @@ async function startPreview(){
 function stopPreview(){
  if(glStream){window.MyAI?.glassesStream?.(false);streamStatus(false,'안경 스트리밍 중지');return}
  if(pvStream){pvStream.getTracks().forEach(t=>t.stop());pvStream=null}
+ fbId='';
  const v=q('#cam-live');if(v){v.srcObject=null;v.style.display='none'}
  paintLive();
  if(!isRecording())recNote('스트리밍 중지');

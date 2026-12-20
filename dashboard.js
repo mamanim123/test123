@@ -186,7 +186,9 @@ function rolePanel(){
    const opts=key==='mic'?(audio.micChoices||audio.choices):(audio.speakerChoices||audio.choices);
    return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.testing?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
   }
-  const list=mediaList.filter(d=>d.kind===kind),id=cur?.id||'';
+  let list=mediaList.filter(d=>d.kind===kind);const id=cur?.id||'';
+  // 카메라는 홈 화면과 같은 목록을 쓴다(Cam.cameras) — 안경 카메라가 빠져 '연결 안 됨'으로 보이던 문제
+  if(kind==='videoinput'&&window.Cam&&typeof window.MyAI?.glassesStream==='function')list=[{deviceId:'native:glasses',label:'안경 카메라'},...list];
   const opts=list.map(d=>`<option value="${escapeText(d.deviceId)}" ${d.deviceId===id?'selected':''}>${escapeText(d.label)}</option>`);
   if(id&&!list.some(d=>d.deviceId===id))opts.push(`<option value="${escapeText(id)}" selected>${escapeText(cur.label||'선택한 장치')} · 지금 연결 안 됨</option>`);
   return `<select id="role-${key}" data-role="${key}" style="${css}"><option value="">${first}</option>${opts.join('')}</select>`;
