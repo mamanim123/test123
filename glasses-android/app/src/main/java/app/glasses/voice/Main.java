@@ -439,6 +439,18 @@ public class Main extends Activity {
                         else connectedDevices.put(new JSONObject().put("name",d.getProductName().toString()).put("role","통화").put("batteryInfo","기기 주소 미제공"));
                     }
                 }
+                // 통화 후보 목록에는 SCO가 붙은 기기만 올라온다. A2DP만 붙은 무선이어폰도
+                // 목록에 보여야 사용자가 스피커·마이크로 고를 수 있다.
+                for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)){
+                    int t=d.getType();
+                    boolean wireless=t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST;
+                    if(!wireless||!allowed||ids.contains(d.getId()))continue;
+                    ids.add(d.getId());routeList.add(d);headsets.add(d.getId());
+                    devices.put(new JSONObject().put("id",d.getId()).put("bluetooth",true)
+                        .put("name",d.getProductName().toString()));
+                    String address=batteries.address(d.getAddress(),0);
+                    if(!address.isEmpty())roles.computeIfAbsent(address,k->new LinkedHashSet<>()).add("미디어");
+                }
                 for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
                     boolean bt=Listen.bluetooth(d);
                     boolean wired=d.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET||d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE;
@@ -451,7 +463,18 @@ public class Main extends Activity {
                 }
                 if(allowed){
                 var bluetooth=batteries.connected(roles);
-                batteries.audioConnect(bluetooth);
+                Set<String> picked=new LinkedHashSet<>();
+                for(String key:new String[]{userRouteKey,userMicKey,backupKey}){
+                    if(key==null||key.isEmpty())continue;
+                    String[] parts=key.split("\\|",-1);
+                    if(parts.length>=2&&parts[1].length()==17)picked.add(parts[1].toUpperCase(java.util.Locale.ROOT));
+                }
+                // 키가 비어 있어도 지금 고른 장치 id로 주소를 찾아 요청 대상에 넣는다.
+                for(AudioDeviceInfo d:routeList)if(d.getId()==device||d.getId()==userRoute){
+                    String a=d.getAddress();
+                    if(a!=null&&a.length()==17)picked.add(a.toUpperCase(java.util.Locale.ROOT));
+                }
+                batteries.audioConnect(bluetooth,picked);
                 for(var entry:roles.entrySet()){
                     String address=entry.getKey();
                     connected.add(address);
@@ -825,6 +848,8 @@ public class Main extends Activity {
                         int requested=data.getInt("device");
                         userRoute=requested;device=requested;
                         for(AudioDeviceInfo d:audio.getAvailableCommunicationDevices())if(d.getId()==requested){userRouteKey=deviceKey(d);break;}
+                        // A2DP로만 붙은 이어폰은 통화 후보 목록에 없다. 출력 장치 목록에서도 찾아 저장한다.
+                        if(userRouteKey.isEmpty())for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(d.getId()==requested){userRouteKey=deviceKey(d);break;}
                     }
                     if(data.has("mic")&&data.getInt("mic")>=0){
                         int reqMic=data.getInt("mic");

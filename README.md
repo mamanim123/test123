@@ -1,6 +1,54 @@
 # MaMa-AI
 
-## ★ Android V5.20 · API 키 401 재발 방지 (최신)
+## ★ Android V5.25~V5.31 · 안경 오디오 자동 연결 + 무선이어폰 목록 (최신)
+
+2026-12-20 · SM-G977N · `app.glasses.voice` **V5.31 (`versionCode` 171)**.
+**"이미 페어링된 안경인데 왜 오디오(HFP/A2DP)가 자동으로 안 붙나" + "무선이어폰이 앱 목록에 안 나온다"를 고쳤고, 무선이어폰 + 안경 카메라 조합을 실기로 확인했다.**
+
+### ★ 원인
+
+- 안경이 BLE(제어·사진)로만 붙고 **클래식 오디오 프로파일(HFP/A2DP)은 아무도 connect()를 걸지 않았다.**
+  앱 코드에 `BluetoothHeadset/A2dp.connect()` 호출이 **0건**이었고(`BatteryMonitor`는 `getProfileProxy` 조회만), 안드로이드는 본딩만으로 자동 재연결하지 않는다.
+  → 그래서 **블루투스 설정 화면을 열어야만** 설정 앱이 대신 붙여줬다(`HeadsetService connect: uid/pid=1000/28245`).
+- 앱의 통화 장치 목록은 `getAvailableCommunicationDevices()`만 읽는다. **A2DP로만 붙은 무선이어폰(Y30 등)은 이 목록에 없어서** 앱 화면에 안 떴다.
+
+### ★ 수정
+
+- `BatteryMonitor.audioConnect()` 추가: **본딩된 기기 중 오디오 프로파일이 안 붙은 모든 기기**에 `BluetoothHeadset.connect()`·`BluetoothA2dp.connect()`를 리플렉션으로 호출(숨김 API라 `getMethod("connect")`).
+  **기기 이름·제품을 하드코딩하지 않는다** — 어떤 기기를 연결하든 동작한다. 실패할수록 간격을 늘린다(20초→40초→…→최대 5분).
+- `Main.java`: `refresh()`에서 `batteries.audioConnect(bluetooth,picked)` 호출. 사용자가 고른 장치가 끊겼을 때를 대비해 붙어 있는 다른 장치를 **`backupKey`로 기억**.
+- `Main.java`: `GET_DEVICES_OUTPUTS`의 **A2DP·BLE 스피커 출력도 장치 목록에 추가**(통화 후보에 없는 이어폰을 고를 수 있게). `case "route"`에서 그런 장치도 `userRouteKey`로 저장.
+- 진단 로그 추가(태그 `MaMaDiag`): `통화 오디오 연결 요청/거부 · <이름>`, `미디어 오디오 연결 요청/거부 · <이름>`, `오디오 프로파일 없음 · <통화|미디어>`, `오디오 연결 요청 실패 · <tag> · <예외>`.
+
+### ★ 테스트 방식 (실기 · USB)
+
+1. 빌드·설치: `cd glasses-android; cmd /c "build-pc.cmd update"` → `Verified using v2 scheme: true` + `Performing Streamed Install / Success` 확인.
+2. 설치 확인:
+   `adb shell dumpsys package app.glasses.voice | Select-String "versionCode|versionName|lastUpdateTime"`
+3. 앱 실행: `adb shell monkey -p app.glasses.voice -c android.intent.category.LAUNCHER 1` → 14초 대기.
+4. **블루투스만 껐다 켜기**(전원 재부팅 대신):
+   `adb shell svc bluetooth disable` → 8초 → `adb shell svc bluetooth enable` → 45초 대기.
+   (참고: `cmd bluetooth_manager disable`는 이 폰에서 `No shell command implementation.`으로 실패한다 — `svc bluetooth`를 쓴다.)
+5. 결과 확인:
+   - `adb logcat -d -s MaMaDiag | Select-String "오디오"` → `통화/미디어 오디오 연결 요청 · <이름>`
+   - `adb shell dumpsys bluetooth_manager | Select-String "mActiveDevice"` → HeadsetService·A2dpService 둘 다 대상 주소
+   - `adb shell dumpsys bluetooth_manager | Select-String "Bonded devices" -Context 0,5` → `(Connected)` 표시
+6. 앱 화면의 장치 목록을 CDP로 확인(USB 포워딩 필요):
+   `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` →
+   `node cdp-capture-test.cjs http://127.0.0.1:9222 eval "(()=>{const s=JSON.parse(MyAI.snapshot());return JSON.stringify({devices:s.devices,mics:s.mics,device:s.device,micDevice:s.micDevice});})()"`
+7. 장치 선택: `MyAI.post(JSON.stringify({action:'route',device:<id>,mic:<id>,backup:-1}))`
+8. 안경 촬영: `node cdp-capture-test.cjs http://127.0.0.1:9222 capture-only` → `MaMaDiag`에서 `썸네일 수신 · N패킷` / `사진 저장 완료` 확인.
+
+### ★ 이번 실기 결과 (V5.31 · 블루투스만 껐다 켜기)
+
+- **성공**: 무선이어폰 Y30이 앱 목록에 나온다 — `devices: 휴대폰 스피커 · Y30`, `mics: 휴대폰 마이크 · Y30`.
+- **성공**: 앱이 스스로 연결을 걸었다 — `통화/미디어 오디오 연결 요청 · Staria / Y30 / SKY AI Glasses A1` → `Bonded devices`에 Y30 `(Connected)`.
+- **성공(핵심)**: **Y30을 마이크/스피커로 선택한 상태에서 안경 촬영 성공** — `썸네일 수신 · 15739 bytes · 16패킷` → `사진 저장 완료 · Pictures/MaMa-AI/MaMa-AI_glasses_1797732528718.jpg`. 즉 **무선이어폰(소리) + 안경(카메라)** 조합이 동작한다.
+- **미해결**: `mActiveDevice`가 Y30과 안경 사이를 오간다(11:05 Y30 → 11:07 안경). 여러 기기가 HFP 활성 자리를 다투는 현상.
+- **미해결**: 앱이 부팅 시 자동으로 뜨지 않는다(`AndroidManifest.xml`에 `BOOT_COMPLETED` 리시버 없음). 전원 재부팅 후에는 앱을 한 번 열어야 자동 연결 로직이 돈다.
+- **미확인**: 이어폰 끊김 시 자동 전환(기존 `Listen.failoverRoute` / `Main.lowBattery`)의 실기 동작.
+
+## ★ Android V5.20 · API 키 401 재발 방지
 
 2026-12-19 · SM-G977N · `app.glasses.voice` V5.20 (`versionCode` 160). **"새로 설치하면 키를 못 쓴다"의 원인을 확정하고 재발 방지 코드를 넣었다.**
 

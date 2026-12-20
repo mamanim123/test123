@@ -48,11 +48,16 @@ final class BatteryMonitor extends BroadcastReceiver {
             try{adapter.getProfileProxy(host,profiles,id);}catch(RuntimeException ignored){}
         }
     }
-    // 본딩된 안경이 BLE로만 붙어 있고 클래식 오디오(HFP/A2DP)가 안 붙었으면 앱이 직접 connect()를 건다.
+    // 붙어 있는데 오디오 프로파일(HFP/A2DP)이 빠진 기기는 앱이 직접 connect()를 건다.
+    // 기기 이름·제품을 하드코딩하지 않는다: 본딩된 기기 중 오디오가 안 붙은 모든 기기가 대상이다.
     // 예전에는 getProfileProxy 조회만 해서, 블루투스 설정 화면을 열어야만 오디오가 붙었다.
     private final Map<String,Long> connectAsked=new HashMap<>();
-    private static final String[] GLASSES_WORDS={"안경","glasses","heycyan","sky ai"};
+    private final Map<String,Integer> connectTries=new HashMap<>();
     void audioConnect(Map<String,BluetoothDevice> connected){
+        audioConnect(connected,null);
+    }
+    // preferred: 사용자가 스피커/마이크로 직접 고른 기기 주소(있으면 먼저 요청한다).
+    void audioConnect(Map<String,BluetoothDevice> connected,Set<String> preferred){
         if(adapter==null||host.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=0)return;
         Set<String> audioNow=new HashSet<>();
         try{
@@ -64,17 +69,18 @@ final class BatteryMonitor extends BroadcastReceiver {
         try{
             for(BluetoothDevice device:adapter.getBondedDevices()){
                 String address=device.getAddress();
-                if(audioNow.contains(address))continue;
-                boolean ble=connected!=null&&connected.containsKey(address);
-                String name=device.getName()==null?"":device.getName().toLowerCase(Locale.ROOT);
-                boolean looks=false;
-                for(String w:GLASSES_WORDS)if(name.contains(w)){looks=true;break;}
-                // BLE로 붙은 안경이거나 이름이 안경이면 오디오 연결을 요청한다. 일반 이어폰은 건드리지 않는다.
-                if(!ble&&!looks)continue;
-                if(now-connectAsked.getOrDefault(address,-60000L)<30000)continue;
+                if(audioNow.contains(address)){connectTries.remove(address);connectAsked.remove(address);continue;}
+                // 한 번 실패할수록 간격을 늘려서(20초→40초→…→최대 5분) 연결이 겹치지 않게 한다.
+                int tries=connectTries.getOrDefault(address,0);
+                long wait=Math.min(300000L,20000L<<Math.min(tries,4));
+                if(now-connectAsked.getOrDefault(address,-600000L)<wait)continue;
                 connectAsked.put(address,now);
+                connectTries.put(address,tries+1);
+                String name=device.getName()==null?address:device.getName();
                 if(ask(proxies.get(BluetoothProfile.HEADSET),device,"통화"))android.util.Log.i("MaMaDiag","통화 오디오 연결 요청 · "+name);
+                else android.util.Log.i("MaMaDiag","통화 오디오 연결 거부 · "+name);
                 if(ask(proxies.get(BluetoothProfile.A2DP),device,"미디어"))android.util.Log.i("MaMaDiag","미디어 오디오 연결 요청 · "+name);
+                else android.util.Log.i("MaMaDiag","미디어 오디오 연결 거부 · "+name);
             }
         }catch(RuntimeException ignored){}
     }
