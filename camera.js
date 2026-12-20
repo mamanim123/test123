@@ -21,6 +21,7 @@ function glassesPhoto(token,data,error){
 }
 function captureGlasses(){
  return new Promise((resolve,reject)=>{
+  if(requests.size)return reject(Error('안경 촬영이 이미 진행 중입니다'));
   if(!available())return reject(Error('안경 카메라에 연결해 주세요'));
   const token=crypto.randomUUID?.()||String(Date.now());
   const timer=setTimeout(()=>glassesPhoto(token,'','안경 사진 수신 시간 초과'),32000);

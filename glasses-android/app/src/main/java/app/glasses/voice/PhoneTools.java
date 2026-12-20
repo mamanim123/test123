@@ -44,10 +44,10 @@ final class PhoneTools {
             try{
                 if(screen==null||!screen.hasWindowFocus()){
                     result.complete(Commands.notifyAction(context,launch,"앱 열기 · "+name));
-                    android.util.Log.i("LiveTools","app notification path");
+                    android.util.Log.i("LiveTools","app notification path");Listen.voiceEvent("앱 실행 · 알림 경로");
                 }else{
                     screen.startActivity(launch);
-                    android.util.Log.i("LiveTools","app start requested");
+                    android.util.Log.i("LiveTools","app start requested");Listen.voiceEvent("앱 실행 요청 · 전환 미확인");
                     result.complete("앱 실행을 요청했습니다.");
                 }
             }catch(RuntimeException ex){
@@ -101,7 +101,7 @@ final class PhoneTools {
         Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(q.trim())));
         i.setPackage("com.google.android.apps.maps");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);android.util.Log.i("LiveTools","search_place -> "+q);return "Google 지도에서 '"+q+"' 검색을 열었습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","search_place failed");return "지도 앱을 열지 못했습니다.";}
+        try{c.startActivity(i);android.util.Log.i("LiveTools","search_place -> "+q);return "Google 지도에서 '"+q+"' 검색을 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","search_place failed");return "지도 앱을 열지 못했습니다.";}
     }
     private static boolean hasApp(Context c,String p){
         try{return c.getPackageManager().getLaunchIntentForPackage(p)!=null;}catch(RuntimeException e){return false;}
@@ -129,7 +129,7 @@ final class PhoneTools {
             Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q=My+Location"));
             i.setPackage("com.google.android.apps.maps");
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> current location");return "현재 위치 지도를 열었습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> current location");return "현재 위치 지도 열기를 요청했습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
         }
         double[] ll=geocode(c,dest);
         String at=ll==null?"":" ("+String.format(Locale.US,"%.5f,%.5f",ll[0],ll[1])+")";
@@ -140,18 +140,18 @@ final class PhoneTools {
             Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(u));
             i.setPackage("com.nhn.android.nmap");
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> naver"+at);return "네이버 지도에서 '"+dest+"' 길안내를 시작했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","naver nav failed");}
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> naver"+at);return "네이버 지도에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","naver nav failed");}
         }
         if(ll!=null&&hasApp(c,"net.daum.android.map")){
             Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("kakaomap://route?ep="+ll[0]+","+ll[1]+"&by=CAR"));
             i.setPackage("net.daum.android.map");
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> kakao"+at);return "카카오맵에서 '"+dest+"' 길안내를 열었습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","kakao nav failed");}
+            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> kakao"+at);return "카카오맵에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","kakao nav failed");}
         }
         Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(ll==null?"google.navigation:q="+Uri.encode(dest):"google.navigation:q="+ll[0]+","+ll[1]));
         i.setPackage("com.google.android.apps.maps");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> google"+at);return "Google 지도에서 '"+dest+"' 길안내를 시작했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
+        try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> google"+at);return "Google 지도에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
     }
     // 음악을 재생해 달라고 했던 상태인지 기억한다. Live가 닫히며 음악이 멈추면 되살린다.
     private static volatile boolean musicWanted=false;
@@ -160,6 +160,21 @@ final class PhoneTools {
         if(musicActive(c))return;
         mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
         android.util.Log.i("LiveTools","music kept playing");
+    }
+    static String pauseMusic(Context c){
+        forgetMusic();
+        if(!mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))return "음악을 제어할 수 없습니다.";
+        Listen.voiceEvent("음악 일시정지 요청");
+        return "음악 일시정지를 요청했어요.";
+    }
+    static String home(Context c){
+        Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{
+            Main screen=Realtime.visible.get();
+            if(screen==null||!screen.hasWindowFocus())return "앱을 강제 종료할 수 없어요. "+Commands.notifyAction(c,home,"홈으로 이동");
+            c.startActivity(home);
+            return "홈 화면 이동을 요청했어요. 앱은 백그라운드에 남을 수 있어요.";
+        }catch(RuntimeException e){return "홈 화면으로 이동하지 못했어요.";}
     }
     static void forgetMusic(){musicWanted=false;}
     static boolean mediaKey(Context c,int code){
@@ -184,7 +199,7 @@ final class PhoneTools {
                 c.startActivity(i);
                 mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
                 android.util.Log.i("LiveTools","music app opened -> "+p);
-                return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"을 열어 재생했습니다.";
+                return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"에 재생을 요청했습니다.";
             }catch(RuntimeException ignored){}
         }
         return "음악 앱을 찾지 못했습니다.";
@@ -199,7 +214,7 @@ final class PhoneTools {
                 try{Thread.sleep(200);}catch(InterruptedException ignored){}
                 if(musicActive(c)){
                     android.util.Log.i("LiveTools","resume existing music");
-                    return "듣던 음악을 이어서 재생했습니다.";
+                    return "음악 재생이 감지됐어요.";
                 }
             }
             android.util.Log.i("LiveTools","no resumable music -> open app");

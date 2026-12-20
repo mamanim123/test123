@@ -192,9 +192,10 @@ final class Commands {
    }catch(Exception ignored){}
    return "손전등을 제어할 수 없습니다.";
   }
+  if(StopWord.pauseMusic(q)||q.equals("일시정지"))return PhoneTools.pauseMusic(service);
   if(q.contains("다음곡")||q.contains("이전곡")||q.contains("음악멈춰")||q.contains("일시정지")||q.contains("음악재생")||q.contains("음악재개")){
    int code=q.contains("다음곡")?android.view.KeyEvent.KEYCODE_MEDIA_NEXT:q.contains("이전곡")?android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS:(q.contains("멈춰")||q.contains("일시정지"))?android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
-   if(PhoneTools.mediaKey(service,code))return "미디어를 제어했습니다.";
+   if(PhoneTools.mediaKey(service,code))return "미디어 제어를 요청했습니다.";
   }
   Integer sec=LocalTimer.seconds(raw);
   if(sec!=null){
@@ -203,10 +204,7 @@ final class Commands {
    try{service.startActivity(ti);return "시계 앱에 타이머 설정을 요청했어요.";}
    catch(RuntimeException e){return "시계 앱을 열 수 없어요. 휴대폰의 시계 앱에서 타이머를 설정해 주세요.";}
   }
-  if(q.matches(".*(닫아|종료해|홈으로|나가)(줘|주세요)?")){
-   service.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-   return "홈 화면으로 이동했습니다.";
-  }
+  if(q.matches(".*(닫아|종료해|종료|홈으로|나가)(줘|주세요)?"))return PhoneTools.home(service);
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
    String dest=q.replaceFirst(".*(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
    android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
@@ -233,19 +231,19 @@ final class Commands {
    if(n==null||a.equals(q))return "전화 별칭을 확인하세요.";
    target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
   }else return null;
-  if(target.getData() != null && target.getData().getScheme().equals("google.navigation")) {
-   android.util.Log.i("MaMaCmd","navigate start -> "+target.getData());
-   service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-   return label + "를 자동으로 시작합니다. 안내 음성과 함께 음악을 계속 즐기세요.";
+  Main screen=Realtime.visible.get();
+  boolean dial=Intent.ACTION_DIAL.equals(target.getAction());
+  if(!dial&&screen!=null&&screen.hasWindowFocus()){
+   try{
+    service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    Listen.voiceEvent("로컬 앱 실행 요청 · 전환 미확인");
+    return label+" 요청을 보냈어요.";
+   }catch(RuntimeException ignored){Listen.voiceEvent("로컬 앱 실행 요청 실패");}
   }
   String result=notifyAction(service,target,label);
-  service.finishCommand=Intent.ACTION_DIAL.equals(target.getAction())&&result.startsWith("알림을");
-  // 알림을 누르지 않아도 바로 열리면 그대로 실행한다.
-  if(result.startsWith("알림을")){
-   try{service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));result=label+" 실행";}
-   catch(RuntimeException ignored){}
-  }
-  return service.finishCommand?"호출을 종료합니다. 알림을 눌러 번호를 확인하세요.":result;
+  service.finishCommand=dial&&result.startsWith("알림을");
+  Listen.voiceEvent("로컬 앱 실행 · 알림 경로");
+  return service.finishCommand?"알림을 눌러 번호를 확인하세요.":result;
  }
  static String notifyAction(Context service,Intent target,String label){
   var nm=service.getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("action","폰 명령",NotificationManager.IMPORTANCE_DEFAULT));

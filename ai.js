@@ -12,8 +12,13 @@ function imagePart(image){
  if(typeof mimeType!=='string'||!/^image\/[a-z0-9.+-]+$/i.test(mimeType)||typeof data!=='string'||!/^[A-Za-z0-9+/=]+$/.test(data))throw Error('이미지 형식을 확인하세요.');
  return {mimeType:mimeType.toLowerCase(),data};
 }
+// API 키 정규화: 앞뒤 공백, 줄바꿈, 탭, 제로폭 문자를 모두 제거한다.
+// 붙여넣기로 키 중간에 개행/공백이 섞이면 Gemini가 401 ACCESS_TOKEN_TYPE_UNSUPPORTED를 돌려준다.
+const cleanKey=value=>String(value??'').replace(/[\s\u200B-\u200D\uFEFF]/g,'');
+if(typeof window!=='undefined')window.cleanKey=cleanKey;
 function requestFor(id,model,key,text,image){
- if(!/^[A-Za-z0-9._-]+$/.test(model)||!key.trim())throw Error('모델 ID와 API 키를 확인하세요.');
+ model=String(model??'').trim();key=cleanKey(key);
+ if(!/^[A-Za-z0-9._-]+$/.test(model)||!key)throw Error('모델 ID와 API 키를 확인하세요.');
  const img=imagePart(image);
  const headers={'Content-Type':'application/json'};
  let url,body;
@@ -36,7 +41,7 @@ function extractAI(id,json){
   return answer.trim();
  }
  const result=(id===0?json.candidates?.[0]?.content?.parts:json.output?.flatMap(x=>x.content||[]))?.filter(x=>!x.thought&&x.text).map(x=>x.text).join('\n');if(!result)throw Error('텍스트 답변이 없습니다.');return result}
-if(typeof module!=='undefined')module.exports={requestFor,extractAI,imagePart};
+if(typeof module!=='undefined')module.exports={requestFor,extractAI,imagePart,cleanKey};
 else (()=>{
  if(window.MyAI)return;
 const providers=[
@@ -253,7 +258,7 @@ window.mountAI=()=>{
   catch{status.textContent='삭제 실패 · 브리지를 확인하세요.';off.disabled=connect.disabled=false}
  };
  connect.onclick=async()=>{
-  const s={id,model:model.value.trim(),key:key.value.trim()||sessions.get(id)?.key};
+  const s={id,model:model.value.trim(),key:cleanKey(key.value)||sessions.get(id)?.key};
   if(!s.key&&!sessions.get(id)?.saved){status.textContent='API 키를 입력하세요.';return}
   key.value='';connect.disabled=off.disabled=true;
   const result=await call(s,'대한민국의 수도는 어디인가요? 한국어로 도시 이름만 답하세요.',status,null,true);

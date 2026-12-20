@@ -10,6 +10,28 @@ import java.util.Locale;
 import java.util.concurrent.*;
 public class Listen extends Service {
  static volatile boolean automatic,streaming,waitingWake;
+ private static volatile Listen current;
+ private volatile CountDownLatch reading;
+ static void stopReading(){
+  Listen owner=current;
+  if(owner==null)return;
+  CountDownLatch latch=owner.reading;
+  if(latch!=null&&owner.voice!=null){
+   owner.voice.stop();
+   latch.countDown();
+   Main.speakingUi(false);
+  }
+ }
+ private static final java.util.List<String> voiceEvents=new java.util.ArrayList<>();
+ static java.util.List<String> recentVoice(){synchronized(events){return new java.util.ArrayList<>(voiceEvents);}}
+ static void voiceEvent(String message){
+  logEvent(message);
+  synchronized(events){
+   voiceEvents.add(0,new java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+message);
+   if(voiceEvents.size()>80)voiceEvents.remove(voiceEvents.size()-1);
+   if(journal!=null)journal.edit().putString("voice",String.join("\n",voiceEvents)).apply();
+  }
+ }
  static volatile String state="대기";
  private static final java.util.List<String> events=java.util.Collections.synchronizedList(new java.util.ArrayList<>());
  private static android.content.SharedPreferences journal;
@@ -17,11 +39,13 @@ public class Listen extends Service {
   synchronized(events){
    if(journal!=null)return;
    journal=c.getApplicationContext().getSharedPreferences("diagnostics_v1",0);
+   String history=journal.getString("voice","");
+   if(!history.isEmpty())java.util.Collections.addAll(voiceEvents,history.split("\n"));
    String saved=journal.getString("lines","");
    if(!saved.isEmpty())java.util.Collections.addAll(events,saved.split("\n"));
   }
  }
- static void clearJournal(){synchronized(events){events.clear();if(journal!=null)journal.edit().clear().apply();}}
+ static void clearJournal(){synchronized(events){events.clear();voiceEvents.clear();if(journal!=null)journal.edit().clear().apply();}}
  static void logEvent(String msg){
   String line=new java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.KOREA).format(new java.util.Date())+"  "+msg;
   // 진단 기록은 앱 화면에만 남아 logcat에서 보이지 않았다. logcat에도 같이 남긴다.
@@ -34,7 +58,7 @@ public class Listen extends Service {
  private static String pending;
  static synchronized boolean reserve(String k){if(pending!=null)return false;pending=k;return true;}
  static synchronized boolean active(){return pending!=null;}
- static synchronized void release(){pending=null;automatic=false;streaming=false;waitingWake=false;}
+ static synchronized void release(){if(pending!=null)voiceEvent("음성 서비스 해제");current=null;pending=null;automatic=false;streaming=false;waitingWake=false;}
  static boolean bluetooth(AudioDeviceInfo d){return d!=null&&(d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||d.getType()==AudioDeviceInfo.TYPE_BLE_HEADSET);}
  static boolean allowedOutput(AudioDeviceInfo d){
   if(d==null)return false;
@@ -68,18 +92,16 @@ public class Listen extends Service {
  int fgsType=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE|(useCamera?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA:0);
  startForeground(18,notice(live?"실시간 연결 준비 중":"로컬 인식기 준비 중"),fgsType);
  var init=new CompletableFuture<Integer>();if(!live)voice=new TextToSpeech(this,init::complete);
- main.postDelayed(()->stopSelf(),3600000);
+ current=this;
+ voiceEvent(automatic?"자동 호출 대기 준비":"음성 시작 요청");
+ // 단발 작업만 제한한다. Live가 끝나 대기로 복귀한 경우 계속 듣는다.
+ main.postDelayed(()->{if(!automatic)stopSelf();},3600000);
  final String credential=pending;worker=new Thread(()->runLoop(intent,credential,init));worker.start();return START_NOT_STICKY;
  }
- @Override public void onDestroy(){stopped=true;if(realtime!=null)realtime.stop();main.removeCallbacksAndMessages(null);if(worker!=null){worker.interrupt();new Thread(cloud::cancel).start();}else release();super.onDestroy();}
+ @Override public void onDestroy(){stopped=true;if(current==this){waitingWake=false;stopReading();}if(realtime!=null)realtime.stop();main.removeCallbacksAndMessages(null);if(worker!=null){worker.interrupt();new Thread(cloud::cancel).start();}else release();super.onDestroy();}
  boolean finishCommand;
  boolean selected(AudioManager a,int id){var d=a.getCommunicationDevice();return d!=null&&d.getId()==id;}
  static class Lost extends Exception {}
- // 호출어 신뢰도 문턱. 평균이 낮아도(실기 0.52) 단어 하나라도 확실하거나 3초 안에 같은 후보가
- // 다시 나오면 받아 준다. 예전에는 평균 0.78 하나로 판정해서 진짜 호출이 전부 버려졌다.
- static final double WAKE_CONFIDENCE=0.55;
- static final double WAKE_WORD_CONFIDENCE=0.70;
- static final long WAKE_REPEAT_MS=3000;
  // 블루투스 경로가 끊겨도 서비스가 내려가지 않도록 재시도 여유를 둔다.
  boolean routed(AudioManager a,int id,AudioRecord rec){
   var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
@@ -169,9 +191,23 @@ public class Listen extends Service {
  }
  void say(String text,AudioManager audio,int id)throws Exception{
   if(!reselect(audio,id))throw new Lost();
-  CountDownLatch done=new CountDownLatch(1);voice.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){Main.speakingUi(true);} public void onDone(String id){done.countDown();Main.speakingUi(false);}public void onError(String id){done.countDown();Main.speakingUi(false);}});
-  if(voice.speak(text.substring(0,Math.min(1000,text.length())),TextToSpeech.QUEUE_FLUSH,null,"reply")<0)throw new Exception();
-  for(int tick=0;tick<450;tick++){if(!selected(audio,id)&&!reselect(audio,id)){voice.stop();throw new Lost();}if(done.await(100,TimeUnit.MILLISECONDS))return;}voice.stop();
+  CountDownLatch done=new CountDownLatch(1);
+  String utteranceId="reply-"+SystemClock.elapsedRealtimeNanos();
+  reading=done;
+  try{
+   voice.setOnUtteranceProgressListener(new UtteranceProgressListener(){
+    public void onStart(String id){if(utteranceId.equals(id)&&reading==done&&done.getCount()>0)Main.speakingUi(true);}
+    public void onDone(String id){if(utteranceId.equals(id))done.countDown();}
+    public void onError(String id){onDone(id);}
+    public void onStop(String id,boolean interrupted){onDone(id);}
+   });
+   if(stopped||done.getCount()==0)return;
+   if(voice.speak(text.substring(0,Math.min(1000,text.length())),TextToSpeech.QUEUE_FLUSH,null,utteranceId)<0)throw new Exception();
+   for(int tick=0;tick<450&&!stopped;tick++){
+    if(done.await(100,TimeUnit.MILLISECONDS))return;
+    if(!selected(audio,id)&&!reselect(audio,id))throw new Lost();
+   }
+  }finally{reading=null;voice.stop();Main.speakingUi(false);}
  }
  private String describeGlasses(Intent intent,String key,String question,long turnId) {
   if(!Main.glassesSelected(this)||!getSharedPreferences("cameraSource",0).getBoolean("enabled",false))
@@ -203,7 +239,12 @@ public class Listen extends Service {
  void runLoop(Intent intent,String key,CompletableFuture<Integer> init){
   var audio=getSystemService(AudioManager.class);var lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"glasses:listen");
   int old=audio.getMode();boolean changed=false;AudioRecord rec=null;String failure="음성 서비스 시작 실패";
-  try{lock.acquire(3610000L);
+  try{lock.setReferenceCounted(false);lock.acquire(3610000L);
+   main.postDelayed(new Runnable(){public void run(){
+    if(stopped||current!=Listen.this||!lock.isHeld())return;
+    lock.acquire(3610000L);
+    main.postDelayed(this,3300000L);
+   }},3300000L);
    AudioProbe.actual="장치 확인 중";
    backupOut=intent.getIntExtra("backup",-1);
    preferredMicId=intent.getIntExtra("micDevice",-1);
@@ -264,7 +305,7 @@ public class Listen extends Service {
     Recognizer stopUse=stop24;
     if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
     try{
-     logEvent("Live 연결 시도");
+     voiceEvent("Live 연결 시도");
      state=realtime.run(this,audio,id,rec,key,camera,question,stopUse);
      if(wokeForLive&&!realtime.connectedOnce()&&camera&&Main.glassesSelected(this)&&!stopped){
       sceneUntil=SystemClock.elapsedRealtime()+15000;
@@ -272,7 +313,7 @@ public class Listen extends Service {
       Cue.ready();
      }
      wokeForLive=false;
-     logEvent("라이브 중지".equals(state)?"Live 중지 명령":"대화 시간 종료".equals(state)?"Live 시간 종료":"Live 종료 · "+(state.contains("마이크")?"입력 확인":state.contains("출력")?"출력 확인":"세션 닫힘"));
+     voiceEvent("라이브 중지".equals(state)?"Live 중지 명령":"대화 시간 종료".equals(state)?"Live 시간 종료":"Live 종료 · "+(state.contains("마이크")?"입력 확인":state.contains("출력")?"출력 확인":"세션 닫힘"));
     }finally{
      // 호출어 인식기(decoder)는 계속 쓰므로 새로 만든 것만 닫는다.
      if(stopUse!=stop24&&stopUse!=decoder)try{stopUse.close();}catch(Exception ignored){}
@@ -291,7 +332,8 @@ public class Listen extends Service {
     provider=0;
     // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
     automatic=true;
-    state=stoppedLive?"라이브 중지됨 · "+localWakeName+"야 로컬 호출 대기":"라이브 종료 · "+localWakeName+"야 로컬 호출 대기";
+    state=stoppedLive?"라이브 중지 · 마이크 복귀 중":"라이브 종료 · 마이크 복귀 중";
+    voiceEvent(state);
    }
    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    // Do not block the wake listener on the availability of a Korean TTS voice.
@@ -300,7 +342,7 @@ public class Listen extends Service {
     int id=intent.getIntExtra("device",-1);String name=intent.getStringExtra("alias");String localName=intent.getStringExtra("localAlias");if(localName==null||localName.isEmpty())localName="비서";failure="안경 통화 장치 선택 실패";
     if(stopped)return;audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
     int alternate=intent.getIntExtra("backup",-1);
-    long lastWakeTry=0;String lastWakeRaw="";
+    StopWord.WakeGate wakeGate=new StopWord.WakeGate();
     while(!stopped){try{
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
@@ -323,10 +365,10 @@ public class Listen extends Service {
      if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new Lost();
      boolean firstWakeFrame=true;
      if(!routed(audio,id,rec))throw new Lost();
-     if(stopped)break;waitingWake=automatic;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+(!automatic?" · 질문을 말씀하세요":" · "+localName+"야 호출 대기")));
+     if(stopped)break;waitingWake=false;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+" · 마이크 준비 중"));
      while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
       if(!routed(audio,id,rec)){
-       decoder.reset();utterance.reset();
+       waitingWake=false;firstWakeFrame=true;decoder.reset();utterance.reset();
        for(int i=0;i<15&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
        if(!routed(audio,id,rec))throw new Lost();
        // Clear buffered samples from the interval with an unverified microphone.
@@ -341,12 +383,17 @@ public class Listen extends Service {
        if(utterance.size()+size>16000*2*12)utterance.reset();
        utterance.write(frame,0,size);
       }
-      if(firstWakeFrame&&size>0){logEvent("로컬 호출어 인식기 · 마이크 입력 재개");firstWakeFrame=false;}
+      if(firstWakeFrame&&size>0){
+       waitingWake=automatic;
+       getSystemService(NotificationManager.class).notify(18,notice(automatic?
+        (liveProvider>=4?name+"야 Live / ":"")+localName+"야 로컬 호출 대기":"질문을 말씀하세요"));
+       voiceEvent("로컬 호출어 인식기 · 마이크 입력 재개");firstWakeFrame=false;
+      }
       if(!decoder.acceptWaveForm(frame,size)){
        if(!new JSONObject(decoder.getPartialResult()).optString("partial").isEmpty())state="음성 인식 중";
        continue;
       }
-      state=automatic?localName+"야 · 로컬 호출 대기":"질문을 말씀하세요";
+      state=automatic?(liveProvider>=4?name+"야 Live / ":"")+localName+"야 로컬 호출 대기":"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
       JSONObject decoded=new JSONObject(decoder.getResult());
       String raw=decoded.optString("text").trim();
@@ -354,38 +401,32 @@ public class Listen extends Service {
       String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact,localName);
       // 제한 문법 인식기는 주변 대화를 가장 가까운 호출어로 오인할 수 있다.
       // 자동 대기에서는 호출어 후보의 단어 신뢰도를 확인해 낮은 신뢰도의 가짜 호출을 버린다.
-      // 평균만 보면 "마마" 같은 짧은 진짜 호출어가 버려지므로 단어별 최대값과 반복도 함께 본다.
-      double wakeConfidence=1.0,maxWakeConfidence=1.0;String wordLog="";
+      // 이름 뒤의 야/아나 명령어 신뢰도가 낮은 호출어 점수를 덮지 않게 한다.
+      double wakeConfidence=0,maxWakeConfidence=0;
       org.json.JSONArray words=decoded.optJSONArray("result");
       if(words!=null&&words.length()>0){
        double sum=0;int count=0;maxWakeConfidence=0;
-       StringBuilder wl=new StringBuilder();
+       String wakeToken=(called?name:localName).replace(" ","");
+       StringBuilder prefix=new StringBuilder();
        for(int wi=0;wi<words.length();wi++){
         JSONObject word=words.optJSONObject(wi);
         if(word==null)continue;
         double c=word.optDouble("conf",0);
+        if(prefix.length()>=wakeToken.length())break;
+        prefix.append(word.optString("word","").replace(" ",""));
         sum+=c;count++;
-        if(c>maxWakeConfidence)maxWakeConfidence=c;
-        if(wl.length()>0)wl.append(' ');
-        wl.append(word.optString("word","").trim()).append('(').append(String.format(Locale.US,"%.2f",c)).append(')');
+        maxWakeConfidence=Math.max(maxWakeConfidence,c);
        }
-       if(count>0)wakeConfidence=sum/count;
-       wordLog=wl.toString();
+       if(count>0&&prefix.toString().startsWith(wakeToken))wakeConfidence=sum/count;
+       else maxWakeConfidence=0;
       }
       if(automatic&&(called||localCalled)){
-       boolean confident=wakeConfidence>=WAKE_CONFIDENCE||maxWakeConfidence>=WAKE_WORD_CONFIDENCE;
-       long wakeNow=SystemClock.elapsedRealtime();
-       boolean repeat=(wakeNow-lastWakeTry<WAKE_REPEAT_MS)&&raw.equals(lastWakeRaw);
-       if(!confident&&!repeat){
-        logEvent("호출어 후보 무시 · 평균 "+String.format(Locale.US,"%.2f",wakeConfidence)
-         +" · 최대 "+String.format(Locale.US,"%.2f",maxWakeConfidence)+" · "+raw
-         +(wordLog.isEmpty()?"":" · 단어 "+wordLog));
-        lastWakeTry=wakeNow;lastWakeRaw=raw;
+       String score=String.format(Locale.US,"%.2f",wakeConfidence);
+       if(!wakeGate.accept(raw,wakeConfidence,maxWakeConfidence,SystemClock.elapsedRealtime())){
+        voiceEvent("호출어 후보 무시 · 이름 신뢰도 "+score);
         continue;
        }
-       if(!confident)logEvent("호출어 반복 인정 · 평균 "+String.format(Locale.US,"%.2f",wakeConfidence)
-        +" · 최대 "+String.format(Locale.US,"%.2f",maxWakeConfidence)+" · "+raw
-        +(wordLog.isEmpty()?"":" · 단어 "+wordLog));
+       voiceEvent("호출어 승인 · "+(called?"Live":"로컬")+" · 이름 신뢰도 "+score);
       }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       boolean followScene=SystemClock.elapsedRealtime()<sceneUntil&&SceneQuestion.needsNew(raw);
@@ -413,6 +454,11 @@ public class Listen extends Service {
        continue outer;
       }
       // 로컬 호출어가 없으면 로컬 명령으로 진입하지 않는다. 호출 한 번당 질문도 한 번만 처리한다.
+      if(called&&liveProvider<4&&!localCalled){
+       state="Live 호출 불가 · API 키 설정 또는 "+localName+"야 사용";
+       voiceEvent("Live 호출 불가 · 제공자 또는 키 확인");
+       continue;
+      }
       if(!localCalled&&!directScene)continue;
       try{rec.stop();}catch(Exception ignored){}
       rec.release();rec=null;utterance.reset();decoder.reset();
@@ -421,7 +467,7 @@ public class Listen extends Service {
       if(q.trim().isEmpty()){
        state="로컬 비서 · 질문 1회 대기";
        Cue.ready();
-       logEvent("로컬 호출어 감지 → 질문 1회 대기");
+       voiceEvent("로컬 호출어 감지 → 질문 1회 대기");
        if(init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
         voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
         say("네",audio,id);
@@ -430,7 +476,7 @@ public class Listen extends Service {
        String heardText=AndroidSpeech.listen(this);
        if(!stopped&&(heardText==null||heardText.trim().isEmpty())){
         // 한 번 실패했다고 바로 포기하지 않는다. 실패 코드를 남겨 원인을 볼 수 있게 한다.
-        logEvent("음성 인식 실패 · "+AndroidSpeech.lastError+" · 한 번 더 시도");
+        voiceEvent("음성 인식 실패 · "+AndroidSpeech.lastError+" · 한 번 더 시도");
         Thread.sleep(250);
         heardText=AndroidSpeech.listen(this);
        }
@@ -443,13 +489,13 @@ public class Listen extends Service {
       }else logEvent("로컬 호출어+명령 감지");
       if(q.isEmpty()){
        state=localName+"야 · 로컬 호출 대기";
-       waitingWake=automatic;
+       waitingWake=false;
        deadline=SystemClock.elapsedRealtime()+30000;
        break;
       }
       if(StopWord.match(q)){
        state=localName+"야 · 로컬 호출 대기";
-       waitingWake=automatic;
+       waitingWake=false;
        deadline=SystemClock.elapsedRealtime()+30000;
        break;
       }

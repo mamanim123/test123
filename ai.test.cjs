@@ -27,3 +27,12 @@ test('Meta Model API는 선택한 질문을 보내고 답변만 읽는다',()=>{
  a.equal(extractAI(2,{choices:[{message:{content:'답변'}}]}),'답변');
  a.throws(()=>extractAI(2,{choices:[]}));
 });
+
+test('붙여넣기로 섞인 공백·줄바꿈·제로폭 문자는 키에서 제거된다',()=>{
+ const dirty=' AQ.abc\u200Bdef\n ghi\tjkl \r\n';
+ const r=requestFor(0,'m',dirty,'q');
+ a.equal(r.options.headers['x-goog-api-key'],'AQ.abcdefghijkl');
+ const o=requestFor(1,'m',dirty,'q');
+ a.equal(o.options.headers.Authorization,'Bearer AQ.abcdefghijkl');
+ a.throws(()=>requestFor(0,'m',' \n\t\u200B','q'));
+});

@@ -4,24 +4,33 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * 로컬 중지 판정.
- *
- * <p>예전에는 문장 전체가 중지어와 똑같아야만 인정해서 "마마야 그만", "이제 스톱"처럼
- * 앞말이 붙으면 하나도 잡지 못했다(실기에서 중지가 한 번도 안 되던 원인).
- * 지금은 문장 끝에 중지어가 오면 받아 준다. 문장 중간의 "그만"은 "그만큼" 같은 말과
- * 구분되지 않으므로 끝일 때만 인정한다.
+ * 종료 대상이 없는 단독 중지어와 명시적인 대화 종료만 처리한다.
  */
 final class StopWord {
     private StopWord(){}
 
-    // 문장 끝에 오면 중지로 보는 말과 뒤에 붙는 어미.
-    private static final Pattern TAIL=Pattern.compile(
-        "(?:라이브|live|대화|음성|호출)?(?:를|을)?(?:좀)?"
-        +"(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|멈처|멈쳐|취소|중단|그만|종료)"
-        +"(?:해|해줘|해줄래|해주세요|해요|줘|주세요|요|좀|라|래|라고|할래)*$");
+    // 명령 전체를 확인한다. "음악 정지"나 "유튜브 종료"는 대화 종료가 아니다.
+    private static final Pattern STOP=Pattern.compile(
+        "(?:마마[야아]?|비서[야아]?)?(?:이제|자)?(?:라이브|live|대화|음성|호출)?(?:를|을)?(?:좀)?"
+        +"(?:중지|정지|스톱|스탑|stop|멈춰|멈춤|멈처|멈쳐|취소|중단|그만|종료|들어가|스탑중지|스톱중지)"
+        +"(?:해|해줘|해줄래|해주세요|해요|줘|주세요|요|좀|라|래|라고|할래)*");
 
-    // 실측한 한국어 소형 모델의 오인식 형태. 문장 끝에 왔을 때만 받아 준다.
-    private static final String[] MISHEARD={"진지","친지","중즈","주이소","말춰","멈처","멈쳐","그마","젊지","스탑"};
+    static boolean pauseMusic(String text){
+        return text!=null&&text.replace(" ","").matches("(?:음악|노래|뮤직|재생)(?:을|를)?(?:좀)?(?:멈춰|정지|일시정지|중지|꺼|그만)(?:해)?(?:줘|주세요)?[.!?]?");
+    }
+
+    // 이름 부분의 신뢰도만 사용한다. 낮은 점수는 반복해도 허용하지 않는다.
+    static final class WakeGate {
+        private String previous="";
+        private long time;
+        boolean accept(String phrase,double average,double best,long now){
+            boolean repeated=phrase.equals(previous)&&now-time<3000;
+            boolean accepted=average>=0.55||average>=0.40&&(best>=0.70||repeated);
+            previous=!accepted&&average>=0.40?phrase:"";
+            time=now;
+            return accepted;
+        }
+    }
 
     static boolean called(String compact,String name){
         return compact.equals(name)||compact.startsWith(name+"야")||compact.startsWith(name+"아");
@@ -33,12 +42,19 @@ final class StopWord {
     }
 
     static String grammar(String name,String localName) {
+        // 로컬 명령에서 "틀어 줘"가 "멈춰"가 되는 것을 막는다.
+        // Live 종료 전용 문법에 넣으면 "라이브 들어가"를 "라이브 틀어 줘"로 오인한다.
+        String base=grammarForStop(name,localName);
+        return base.substring(0,base.length()-1)+",\"음악 틀어 줘\",\"유튜브 종료 해 줘\",\"중지 하지 마\"]";
+    }
+
+    private static String grammarForStop(String name,String localName) {
         String n = name == null || name.isEmpty() ? "마마" : name;
         String l = localName == null || localName.isEmpty() ? "비서" : localName;
         StringBuilder b = new StringBuilder("[");
         // Live 호출어와 사용자 지정 로컬 호출어, 중지어, 자주 쓰는 명령어를 함께 넣는다.
         for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
-                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가", "라이브",
+                "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가", "라이브", "들어가", "회의", "노래", "음악 정지", "음악 중지", "음악 멈춰", "유튜브 종료",
                 "이게 뭐야", "이거 뭐야", "이건 뭐야", "앞에 이게 뭐야", "앞에 뭐가 보여", "앞에 있는 건 뭐야", "뭐가 보여", "다시 봐",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
                 "몇 시", "몇 시야", "시간", "날짜", "요일", "타이머", "알람", "분", "초", "시간", "후", "뒤", "알려", "알려줘", "그만큼", "어때", "뭐야", "있는", "앞에", "건", "안녕", "주세요", "줘"}) {
@@ -49,7 +65,7 @@ final class StopWord {
     }
 
     static String grammar(String name) {
-        return grammar(name,"비서");
+        return grammarForStop(name,"비서");
     }
 
     static String grammar() {
@@ -67,15 +83,7 @@ final class StopWord {
         // 한글/영문만 남긴다. 띄어쓰기와 문장부호 때문에 판정이 갈리지 않게 한다.
         String t=raw.toLowerCase(Locale.KOREAN).replaceAll("[^가-힣a-z]","");
         if(t.isEmpty())return false;
-        if(t.endsWith("들어가")&&(t.contains("라이브")||t.contains("live")||t.contains("대화")||t.contains("음성")))return true;
-        if(TAIL.matcher(t).find()){
-            // "종료"는 일상 말에도 흔히 나온다("회의 종료"). 발화가 짧을 때만 종료로 본다.
-            // "들어가"는 '음악 들어가 줘'(=음악 틀어줘 오인식) 때문에 중지어에서 뺐다.
-            if(t.endsWith("종료")&&raw.split("\\s+").length>3)return false;
-            return true;
-        }
-        for(String w:MISHEARD)if(t.endsWith(w))return true;
-        return false;
+        return STOP.matcher(t).matches();
     }
 
     static boolean loose(String text){return match(text);}
