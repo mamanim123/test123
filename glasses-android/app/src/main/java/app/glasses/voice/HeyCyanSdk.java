@@ -64,6 +64,8 @@ final class HeyCyanSdk {
         photoAsked=false;
         photoTries=0;
         main.removeCallbacks(timeout);
+        main.removeCallbacks(packetStall);
+        main.removeCallbacks(shutterCheck);
         var future=request;
         request=null;
         if(future!=null)future.completeExceptionally(new IllegalStateException("안경 스트리밍 시작"));
@@ -124,6 +126,8 @@ final class HeyCyanSdk {
     }
     private void failPhoto(String reason) {
         pending = false;
+        main.removeCallbacks(shutterCheck);
+        main.removeCallbacks(packetStall);
         var future = request;
         request = null;
         if (future != null) future.completeExceptionally(new IllegalStateException(reason));
@@ -137,6 +141,10 @@ final class HeyCyanSdk {
     private GlassesDeviceNotifyListener notifyListener;
     private boolean photoAsked;
     private int photoTries;
+    private int shutterTries;   // 촬영 알림이 안 올 때 셔터를 다시 보낸 횟수
+    private int photoPackets;   // 이번 시도에서 받은 BLE 패킷 수 · 진단용
+    private int photoBytes;     // 지금까지 모인 바이트 수
+    private int photoSession;   // 재요청 때마다 올린다 · 이전 콜백의 늦은 패킷을 버리기 위한 것
     private int visionTries;
     private int stopTries;
 
@@ -182,16 +190,45 @@ final class HeyCyanSdk {
     private volatile boolean ready;
     private volatile boolean pending;
     private final Runnable timeout = this::onTimeout;
+    /** BLE 대용량(0xFD) 패킷이 600ms 이상 끊기면 유실로 판단한다 · 참고 구현(CyanBridge)과 같은 값. */
+    private static final long PHOTO_STALL_MS = 600;
+    /** 재요청 전 무음 구간 · 안경 BLE 버퍼를 비우기 위한 것. */
+    private static final long PHOTO_SILENT_MS = 800;
+    /** 셔터를 보낸 뒤 이 시간 안에 촬영 알림(0x02)이 안 오면 셔터부터 다시 보낸다. */
+    private static final long SHUTTER_WAIT_MS = 5000;
+    private final Runnable shutterCheck = this::shutterRetry;
+    /** 촬영 알림이 안 오면 비전 모드 + 셔터를 다시 보낸다. */
+    private void shutterRetry() {
+        if (!pending || photoAsked || active != HeyCyanSdk.this) return;
+        if (shutterTries >= 2) return;
+        shutterTries++;
+        say("촬영 알림 없음 · 셔터 재시도 " + shutterTries + "회");
+        main.postDelayed(shutterCheck, SHUTTER_WAIT_MS);
+        if (vision != null && vision.length > 0) {
+            visionTries = 0;
+            sendVision();
+            main.postDelayed(this::shutter, 250);
+        } else shutter();
+    }
+    private final Runnable packetStall = () -> {
+        if (!pending || !photoAsked) return;
+        say("패킷 끊김 감지 · " + photoPackets + "패킷 / " + photoBytes + " bytes · " + PHOTO_STALL_MS + "ms 무응답");
+        onTimeout();
+    };
     private void onTimeout() {
         if (!pending) return;
-        // 썸네일 요청이 한 번 유실되는 경우가 있어(재연결 직후) 한 번 더 요청한다.
-        if (photoAsked && photoTries < 2) {
+        main.removeCallbacks(packetStall);
+        // 썸네일 요청이 유실되는 경우가 있어(재연결 직후·스트리밍 경합) 다시 요청한다.
+        // 재요청 전 800ms 무음 구간을 두어 안경 BLE 버퍼에 남은 꼬리 패킷을 비운다.
+        if (photoAsked && photoTries < 3) {
             photoTries++;
             photoAsked = false;
-            say("썸네일 재요청 · " + photoTries + "회");
+            photoPackets = 0;
+            photoBytes = 0;
+            say("썸네일 재요청 · " + photoTries + "회 · " + PHOTO_SILENT_MS + "ms 무음 뒤");
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, 12000);
-            fetchPhoto();
+            main.postDelayed(this::fetchPhoto, PHOTO_SILENT_MS);
             return;
         }
         failPhoto("사진 수신 시간 초과 · 기본 앱 연결을 확인하세요");
@@ -301,9 +338,15 @@ final class HeyCyanSdk {
             if (pending) { say("사진 수신 중"); return; }
             pending = true;
             main.removeCallbacks(timeout);
+            main.removeCallbacks(packetStall);
+            main.removeCallbacks(shutterCheck);
             main.postDelayed(timeout, 12000);
+            main.postDelayed(shutterCheck, SHUTTER_WAIT_MS);
             photoAsked = false;
             photoTries = 0;
+            shutterTries = 0;
+            photoPackets = 0;
+            photoBytes = 0;
             // 공식 앱과 같은 순서: 비전 모드(품질) 먼저 → 250ms 뒤 셔터.
             if (vision != null && vision.length > 0) {
                 visionTries = 0;
@@ -360,26 +403,38 @@ final class HeyCyanSdk {
     private void fetchPhoto() {
         if (!pending || photoAsked || active != this) return;
         photoAsked = true;
+        main.removeCallbacks(shutterCheck);
+        final int session = ++photoSession;
         try {
             LargeDataHandler.getInstance().getPictureThumbnails(new ILargeDataImageResponse() {
                 final java.io.ByteArrayOutputStream chunks = new java.io.ByteArrayOutputStream();
                 @Override public synchronized void parseData(int cmdType, boolean last, byte[] part) {
                     if (!pending || active != HeyCyanSdk.this) return;
+                    // 재요청 뒤에 뒤늦게 도착한 이전 세션 패킷은 버린다.
+                    if (session != photoSession) return;
                     if (part == null || part.length == 0 || chunks.size() + part.length > 8 * 1024 * 1024) {
                         pending = false;
+                        main.removeCallbacks(packetStall);
                         failPhoto("안경 사진 데이터 오류");
                         return;
                     }
                     chunks.write(part, 0, part.length);
+                    photoPackets++;
+                    photoBytes = chunks.size();
+                    // 패킷이 들어올 때마다 600ms 감시 타이머를 다시 건다 · 흐름이 끊기면 즉시 유실로 본다.
+                    main.removeCallbacks(packetStall);
+                    main.postDelayed(packetStall, PHOTO_STALL_MS);
                     if (!last) return;
                     pending = false;
+                    main.removeCallbacks(packetStall);
+                    main.removeCallbacks(shutterCheck);
                     byte[] data = chunks.toByteArray();
                     android.graphics.BitmapFactory.Options dimensions = new android.graphics.BitmapFactory.Options();
                     dimensions.inJustDecodeBounds = true;
                     android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, dimensions);
                     // SDK 샘플도 data 를 그대로 jpg 로 저장하라고 안내한다 · 형식은 MIME 이 아니라 매직 바이트로 판정한다.
                     boolean jpeg = isJpeg(data);
-                    say("썸네일 수신 · " + data.length + " bytes · MIME " + dimensions.outMimeType
+                    say("썸네일 수신 · " + data.length + " bytes · " + photoPackets + "패킷 · MIME " + dimensions.outMimeType
                             + " · " + dimensions.outWidth + "x" + dimensions.outHeight
                             + " · 앞 16B " + headerHex(data));
                     if (!jpeg) {

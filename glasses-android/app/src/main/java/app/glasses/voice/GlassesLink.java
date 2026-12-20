@@ -185,6 +185,8 @@ final class GlassesLink {
     private boolean useSdk;
     private boolean videoReconnectRequired;
     private Main pendingVideoActivity;
+    private boolean resumeVideoAfterPhoto;   // 사진을 위해 잠시 끈 스트리밍을 되살릴지
+    private Main videoActivity;              // 마지막으로 스트리밍을 쓴 화면
     private boolean openCamera() throws JSONException {
         if (!useSdk || protocol == null || protocol.optString("sdk").isEmpty()) return false;
         // 공식 앱은 비전 모드를 2,1,6,q,q(5바이트)로 보낸다. previewTrigger 가 6바이트면 앞 5바이트를 쓴다.
@@ -201,6 +203,7 @@ final class GlassesLink {
         camera = HeyCyanSdk.connect(context, address, vision, trigger, new HeyCyanSdk.Listener() {
             public void status(String text) {
                 say(text);
+                if (text.contains("사진 수신 시간 초과") || text.contains("사진 저장 실패") || text.contains("촬영을 거부")) resumeVideo();
                 Main waiting=pendingVideoActivity;
                 if(waiting==null)return;
                 if(HeyCyanSdk.readyNow()){
@@ -211,7 +214,7 @@ final class GlassesLink {
                     GlassesVideo.report(waiting,false,"안경 재연결 실패 · "+text);
                 }
             }
-            public void photo(String name) { say("안경 사진 수신 완료 · Pictures/MaMa-AI/" + name); }
+            public void photo(String name) { say("안경 사진 수신 완료 · Pictures/MaMa-AI/" + name); resumeVideo(); }
         });
         return true;
     }
@@ -249,6 +252,7 @@ final class GlassesLink {
     private void startVideo(Main activity){
         try{
             if(camera==null||protocol==null||!HeyCyanSdk.readyNow())throw new IllegalStateException("먼저 안경 카메라를 연결하세요");
+            videoActivity=activity;
             JSONObject live=protocol.getJSONObject("livePreview");
             GlassesVideo.begin(activity,camera,live,transferSpec().getJSONObject("frame"),
                 bytes(live.getJSONArray("start")),bytes(live.getJSONArray("stop")));
@@ -258,7 +262,26 @@ final class GlassesLink {
 
     void capture() {
         if (camera == null) { say("안경을 검색하고 카메라에 연결해 주세요"); return; }
+        // 스트리밍 중이면 사진(BLE)과 영상(Wi-Fi)이 BLE 대역에서 경합한다 · 잠시 끄고 찍은 뒤 되살린다.
+        if (GlassesVideo.running()) {
+            resumeVideoAfterPhoto = true;
+            say("사진 촬영을 위해 스트리밍 잠시 중지");
+            GlassesVideo.stop();
+            main.postDelayed(() -> camera.capture(), 1200);
+            return;
+        }
         camera.capture();
+    }
+
+    /** 사진을 위해 끈 스트리밍을 되살린다. 사진 성공·실패 어느 쪽에서도 부른다. */
+    private void resumeVideo() {
+        if (!resumeVideoAfterPhoto) return;
+        resumeVideoAfterPhoto = false;
+        if (GlassesVideo.running()) return;
+        Main activity = videoActivity != null ? videoActivity : pendingVideoActivity;
+        if (activity == null) return;
+        say("촬영 끝 · 스트리밍 다시 시작");
+        main.postDelayed(() -> { if (videoReconnectRequired) connect(address, "", true); else startVideo(activity); }, 1500);
     }
 
     void connect(String deviceAddress, String serviceUuid, boolean useSdk) {
