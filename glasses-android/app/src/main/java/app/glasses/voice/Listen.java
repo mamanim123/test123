@@ -83,8 +83,9 @@ public class Listen extends Service {
  Notification notice(String text){state=text;var intent=new Intent(this,Listen.class).setAction("stop");var action=PendingIntent.getService(this,1,intent,PendingIntent.FLAG_IMMUTABLE);
  return new Notification.Builder(this,"listen").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("MaMa-AI · 마이크 사용 중").setContentText(text).setOngoing(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_delete,"중지",action).build()).build();}
  @Override public int onStartCommand(Intent intent,int flags,int startId){
- if(intent==null||"stop".equals(intent.getAction())||pending==null){stopSelf();return START_NOT_STICKY;}
- if(worker!=null)return START_NOT_STICKY;
+ if(intent==null||"stop".equals(intent.getAction())||pending==null){android.util.Log.i("VoiceService","음성 서비스 시작 안 됨 · "+(intent==null?"인텐트 없음":"stop".equals(intent.getAction())?"중지 요청":"시작 예약 없음"));stopSelf();return START_NOT_STICKY;}
+ if(worker!=null){android.util.Log.i("VoiceService","음성 서비스 이미 실행 중");return START_NOT_STICKY;}
+ android.util.Log.i("VoiceService","음성 서비스 시작 · 자동 대기="+intent.getBooleanExtra("auto",false));
  var manager=getSystemService(NotificationManager.class);manager.createNotificationChannel(new NotificationChannel("listen","안경 호출",NotificationManager.IMPORTANCE_LOW));
  automatic=intent.getBooleanExtra("auto",false);
  boolean live=intent.getIntExtra("provider",0)>=4;
@@ -345,7 +346,7 @@ public class Listen extends Service {
     StopWord.WakeGate wakeGate=new StopWord.WakeGate();
     // 호출어 대기 중 무슨 일이 있었는지 주기적으로 요약한다.
     // 예전에는 승인/후보무시만 로그가 남아 "아예 못 들었다"와 "들었는데 버렸다"를 구분할 수 없었다.
-    int wakeAccepted=0,wakeRejected=0,wakeEmpty=0,wakeOther=0,wakeZero=0,wakeBlip=0;
+    int wakeAccepted=0,wakeRejected=0,wakeEmpty=0,wakeOther=0,wakeZero=0,wakeBlip=0,wakeZeroStreak=0,wakeRevive=0;
     long wakeReportAt=SystemClock.elapsedRealtime()+60000;
     while(!stopped){try{
     final int requested=id;
@@ -370,22 +371,14 @@ public class Listen extends Service {
      boolean firstWakeFrame=true;
      if(!routed(audio,id,rec))throw new Lost();
      if(stopped)break;waitingWake=false;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+" · 마이크 준비 중"));
-     while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
+     while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0){android.util.Log.w("VoiceService","마이크 읽기 실패 · 코드="+size);throw new Lost();}
       if(SystemClock.elapsedRealtime()>=wakeReportAt){
        wakeReportAt=SystemClock.elapsedRealtime()+60000;
-       logEvent("호출어 대기 상태 · 승인 "+wakeAccepted+" · 후보무시 "+wakeRejected+" · 텍스트없음 "+wakeEmpty+" · 비호출어 "+wakeOther+" · 입력0 "+wakeZero+" · 흔들림 "+wakeBlip);
+       logEvent("호출어 대기 상태 · 승인 "+wakeAccepted+" · 후보무시 "+wakeRejected+" · 텍스트없음 "+wakeEmpty+" · 비호출어 "+wakeOther+" · 입력0 "+wakeZero+" · 흔들림 "+wakeBlip+" · 재생성 "+wakeRevive);
       }
       if(!routed(audio,id,rec)){
-       // 라우팅이 잠깐 흔들리는 경우(Bluetooth SCO blip)에 인식기를 곧바로 리셋하면
-       // 사용자가 부르던 호출어 음성이 통째로 버려진다. 짧은 흔들림은 상태를 유지하고 흘려보낸다.
-       long blipAt=SystemClock.elapsedRealtime();
-       for(int i=0;i<3&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
-       if(routed(audio,id,rec)){
-        wakeBlip++;
-        if(wakeBlip==1||SystemClock.elapsedRealtime()-blipAt>=100)
-         logEvent("마이크 경로 짧은 흔들림 · 인식기 유지 · "+(SystemClock.elapsedRealtime()-blipAt)+"ms");
-        continue;
-       }
+       wakeBlip++;
+       android.util.Log.w("VoiceService","마이크 경로 불일치 · 입력 재확인 및 인식기 초기화");
        waitingWake=false;firstWakeFrame=true;decoder.reset();utterance.reset();
        for(int i=0;i<15&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
        if(!routed(audio,id,rec))throw new Lost();
@@ -394,7 +387,24 @@ public class Listen extends Service {
        for(int i=0;i<30&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
        if(!routed(audio,id,rec))throw new Lost();
        continue;
-      }if(size==0){wakeZero++;Thread.sleep(25);continue;}
+      }if(size==0){
+       wakeZero++;wakeZeroStreak++;
+       // 0바이트만 돌려주면 레코더가 죽은 것이다(dead IAudioRecord).
+       // 예전에는 25ms 잠만 자고 계속 읽어 60초 중 39초를 그냥 흘려보냈다.
+       if(wakeZeroStreak>=8){
+        wakeZeroStreak=0;wakeRevive++;
+        android.util.Log.w("VoiceService","호출어 마이크 무응답 · 레코더 재생성 "+wakeRevive+"회 (입력0 "+wakeZero+")");
+        try{rec.stop();}catch(Exception ignored){}
+        try{rec.release();}catch(Exception ignored){}
+        rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+        applyMic(audio,rec);rec.startRecording();
+        for(int i=0;i<30&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
+        if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new Lost();
+        decoder.reset();utterance.reset();
+       }else Thread.sleep(25);
+       continue;
+      }
+      wakeZeroStreak=0;
       if(!automatic&&SystemClock.elapsedRealtime()>deadline){state="발화 대기 시간 초과";return;}
       // 호출어 판정과 명령 판정을 같은 결과 문자열로 처리한다.
       if(provider==1){
@@ -555,6 +565,7 @@ public class Listen extends Service {
     }
     }catch(Lost lost){
      if(stopped)return;
+     android.util.Log.w("VoiceService","음성 입력 경로 실패 · "+failure);
      if(rec!=null){rec.release();rec=null;}
      if(voice!=null)voice.stop();
      if(decoder!=null)decoder.reset();
@@ -570,11 +581,14 @@ public class Listen extends Service {
      intent.putExtra("device",id).putExtra("backup",-1);
      logEvent("오디오 연결 끊김 · 예비 장치로 전환 · "+backupRoute.getProductName());
      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 · "+backupRoute.getProductName()));
-    }}
+    }
+    // 라우팅 실패로 곧바로 재시작하면 setCommunicationDevice 요청이 27ms 간격으로 폭주한다.
+    // 잠시 쉬어 시스템 오디오 서비스가 장치를 정리할 틈을 준다.
+    try{Thread.sleep(300);}catch(InterruptedException ie){if(stopped)return;}}
    }while(!stopped);
    }
    }
-  }catch(LinkageError e){if(!stopped)state="한국어 음성 라이브러리 로드 실패 · "+e.getClass().getSimpleName();}
+  }catch(LinkageError e){if(!stopped){state="한국어 음성 라이브러리 로드 실패 · "+e.getClass().getSimpleName();android.util.Log.e("VoiceService",state,e);}}
   catch(Exception e){
    if(!stopped){
     state=failure+" ("+e.getClass().getSimpleName()+")";
