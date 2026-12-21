@@ -297,6 +297,13 @@ final class Realtime extends WebSocketListener {
                     "output_modalities",new JSONArray().put("audio")))
                 : obj("setup",obj("model","models/"+model,
                     "generationConfig",obj("responseModalities",new JSONArray().put("AUDIO")),
+                    "realtimeInputConfig",obj(
+                        "automaticActivityDetection",obj("disabled",false,
+                            "startOfSpeechSensitivity","START_SENSITIVITY_HIGH",
+                            "endOfSpeechSensitivity","END_SENSITIVITY_LOW",
+                            "prefixPaddingMs",40,"silenceDurationMs",500),
+                        "activityHandling","START_OF_ACTIVITY_INTERRUPTS",
+                        "turnCoverage","TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"),
                     "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject(),
                     "systemInstruction",obj("parts",new JSONArray().put(obj("text",prompt)))));
             if(!gpt){
@@ -346,6 +353,7 @@ final class Realtime extends WebSocketListener {
                 config.put("tools",new JSONArray().put(obj("functionDeclarations",functions)));
             }
             ws.send(setup.toString());
+            if(!gpt)Listen.logEvent("Live VAD 설정 · START_SENSITIVITY_HIGH · START_OF_ACTIVITY_INTERRUPTS · silence 500ms");
         } catch (JSONException | RuntimeException e) {
             android.util.Log.i("LiveTools","setup 실패 · "+android.util.Log.getStackTraceString(e));
             fail("Live 도구 초기화 실패 · "+e.getClass().getSimpleName());
@@ -371,7 +379,9 @@ final class Realtime extends WebSocketListener {
             String type=event.optString("type");
             if(event.has("error")||type.equals("error")) { fail("API 오류 · 모델, 키와 할당량 확인"); return; }
 
-            if(event.has("setupComplete")||type.equals("session.updated")){if(!ready)Listen.logEvent("Live 연결 완료");ready=true;}
+            if(event.has("setupComplete")||type.equals("session.updated")){if(!ready)Listen.logEvent("Live 연결 완료 · 모델 "+model);ready=true;}
+            JSONObject activity=event.optJSONObject("voiceActivity");
+            if(activity!=null)Listen.logEvent("Live 발화 신호 · "+activity.optString("type")+" · 오프셋 "+activity.optString("audioOffset"));
             JSONObject cancel=event.optJSONObject("toolCallCancellation");
             if(cancel!=null){
                 JSONArray ids=cancel.optJSONArray("ids");
