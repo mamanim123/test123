@@ -343,6 +343,10 @@ public class Listen extends Service {
     if(stopped)return;audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
     int alternate=intent.getIntExtra("backup",-1);
     StopWord.WakeGate wakeGate=new StopWord.WakeGate();
+    // 호출어 대기 중 무슨 일이 있었는지 주기적으로 요약한다.
+    // 예전에는 승인/후보무시만 로그가 남아 "아예 못 들었다"와 "들었는데 버렸다"를 구분할 수 없었다.
+    int wakeAccepted=0,wakeRejected=0,wakeEmpty=0,wakeOther=0,wakeZero=0,wakeBlip=0;
+    long wakeReportAt=SystemClock.elapsedRealtime()+60000;
     while(!stopped){try{
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
@@ -367,7 +371,21 @@ public class Listen extends Service {
      if(!routed(audio,id,rec))throw new Lost();
      if(stopped)break;waitingWake=false;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+" · 마이크 준비 중"));
      while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0)throw new Lost();
+      if(SystemClock.elapsedRealtime()>=wakeReportAt){
+       wakeReportAt=SystemClock.elapsedRealtime()+60000;
+       logEvent("호출어 대기 상태 · 승인 "+wakeAccepted+" · 후보무시 "+wakeRejected+" · 텍스트없음 "+wakeEmpty+" · 비호출어 "+wakeOther+" · 입력0 "+wakeZero+" · 흔들림 "+wakeBlip);
+      }
       if(!routed(audio,id,rec)){
+       // 라우팅이 잠깐 흔들리는 경우(Bluetooth SCO blip)에 인식기를 곧바로 리셋하면
+       // 사용자가 부르던 호출어 음성이 통째로 버려진다. 짧은 흔들림은 상태를 유지하고 흘려보낸다.
+       long blipAt=SystemClock.elapsedRealtime();
+       for(int i=0;i<3&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
+       if(routed(audio,id,rec)){
+        wakeBlip++;
+        if(wakeBlip==1||SystemClock.elapsedRealtime()-blipAt>=100)
+         logEvent("마이크 경로 짧은 흔들림 · 인식기 유지 · "+(SystemClock.elapsedRealtime()-blipAt)+"ms");
+        continue;
+       }
        waitingWake=false;firstWakeFrame=true;decoder.reset();utterance.reset();
        for(int i=0;i<15&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
        if(!routed(audio,id,rec))throw new Lost();
@@ -376,7 +394,7 @@ public class Listen extends Service {
        for(int i=0;i<30&&!stopped&&!routed(audio,id,rec);i++)Thread.sleep(100);
        if(!routed(audio,id,rec))throw new Lost();
        continue;
-      }if(size==0){Thread.sleep(25);continue;}
+      }if(size==0){wakeZero++;Thread.sleep(25);continue;}
       if(!automatic&&SystemClock.elapsedRealtime()>deadline){state="발화 대기 시간 초과";return;}
       // 호출어 판정과 명령 판정을 같은 결과 문자열로 처리한다.
       if(provider==1){
@@ -397,7 +415,7 @@ public class Listen extends Service {
       byte[] pcm=utterance.toByteArray();utterance.reset();
       JSONObject decoded=new JSONObject(decoder.getResult());
       String raw=decoded.optString("text").trim();
-      if(raw.isEmpty())continue;
+      if(raw.isEmpty()){wakeEmpty++;continue;}
       String compact=raw.replace(" ","");boolean called=StopWord.called(compact,name);boolean localCalled=StopWord.calledLocal(compact,localName);
       // 제한 문법 인식기는 주변 대화를 가장 가까운 호출어로 오인할 수 있다.
       // 자동 대기에서는 호출어 후보의 단어 신뢰도를 확인해 낮은 신뢰도의 가짜 호출을 버린다.
@@ -423,14 +441,16 @@ public class Listen extends Service {
       if(automatic&&(called||localCalled)){
        String score=String.format(Locale.US,"%.2f",wakeConfidence);
        if(!wakeGate.accept(raw,wakeConfidence,maxWakeConfidence,SystemClock.elapsedRealtime())){
+        wakeRejected++;
         voiceEvent("호출어 후보 무시 · 이름 신뢰도 "+score);
         continue;
        }
+       wakeAccepted++;
        voiceEvent("호출어 승인 · "+(called?"Live":"로컬")+" · 이름 신뢰도 "+score);
       }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       boolean followScene=SystemClock.elapsedRealtime()<sceneUntil&&SceneQuestion.needsNew(raw);
-      if(automatic&&!called&&!localCalled&&!followScene&&!StopWord.match(raw))continue;
+      if(automatic&&!called&&!localCalled&&!followScene&&!StopWord.match(raw)){wakeOther++;continue;}
       String compactLocal=localName.replace(" ","");
       String q=compact.equals(name)||compact.equals(compactLocal)?"":called?raw.replaceFirst("^"+String.join(" *",name.split(""))+" *[야아] *",""):localCalled?raw.replaceFirst("^"+String.join(" *",localName.split(""))+" *[야아] *",""):raw;
       // "중지·멈춰·그만·취소"는 질문으로 보내지 않고 로컬에서 즉시 끊는다.
