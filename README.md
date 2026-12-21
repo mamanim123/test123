@@ -1,5 +1,45 @@
 # MaMa-AI
 
+## ★ Android V5.55 · 사진 수신 성공(0xFD 중복 패킷 처리) · 끼어들기 실측 확인
+
+2026-12-21 · 브랜치 `5.40` · `app.glasses.voice` **V5.55** (`versionCode` 195) · 수정 파일 `HeyCyanSdk.java`.
+
+### ① 끼어들기 — 정상 동작 확인(로그)
+| 항목 | 실측 |
+|---|---|
+| 끼어들기 신호 | `Live 끼어들기 신호 수신 · serverContent.interrupted` **4건**(14:23:33 / 14:23:39 / 14:23:50 / 14:23:56) |
+| 버퍼 비움 | `Live 버퍼 비움 처리 · 서버 끼어들기 · 출력큐/스피커 비움` 4건 — 신호 직후 12~22ms |
+| 마이크 | V5.54 무음 전환 패치 이후 피크 1077~11379 유지 |
+
+### ② 사진 수신 실패 — 원인 확정
+```
+14:20:16.128  0xFD 패킷 · index=0/18 · payload=1013 · 누적=1013 · +0ms
+14:20:16.592  0xFD 순서 어긋남 · 기대=1 실제=0 total=18   ← index 0 이 다시 옴
+14:20:16.728  패킷 끊김 감지 · 1패킷 / 1013 bytes · 600ms 무응답
+14:20:16.748  썸네일 재요청 · 1회 · 누적 1013 bytes · 다음 index 1
+```
+- 원인: `onThumbPacket` 의 `index < photoNext`(중복 패킷) 분기가 **`requestThumb(photoNext)` 를 다시 호출**했다. 앞 패킷에서 이미 다음 index 를 요청했으므로 같은 index 가 두 번씩 도착 → 중복 패킷은 `packetStall` 타이머를 갱신하지 않아 600ms 뒤 `패킷 끊김` → `PHOTO_MAX_TRIES=1` 이 소진돼 즉시 시간 초과.
+- 즉 **패킷이 끊긴 게 아니라 우리가 중복 요청을 만들어 흐름을 스스로 끊었다.**
+
+### ③ 수정 (`HeyCyanSdk.java`)
+- `index < photoNext` 분기: `requestThumb(photoNext)` 제거, 대신 `packetStall` 타이머만 600ms 재장전(다음 패킷 대기).
+- `PHOTO_STALL_MS` 600 → **1200ms** (정상 패킷 간격 최대 493ms 실측 → 여유 2.4배).
+- V5.39 동결 상수(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` FF D8 FF/FF D9)는 **손대지 않음**.
+
+### ④ 검증 (실기 SM-G977N)
+| 항목 | 결과 |
+|---|---|
+| 빌드 | BUILD SUCCESSFUL, v2 서명 검증, `빌드 파일\V5.55\MaMa-AI.apk` |
+| 설치 | Success · `versionName=5.55` `versionCode=195` |
+| **사진 수신** | `썸네일 수신 · 19706 bytes · 20패킷 · 20/20 · MIME image/jpeg · 384x288 · 앞 16B FF D8 FF E0 00 10 4A 46 49 46` → **`사진 저장 완료 · Pictures/MaMa-AI/MaMa-AI_glasses_1797831228207.jpg`** |
+| 순서 어긋남 | 20패킷 중 30여건 남음(중복 패킷 자체는 안경이 재전송하는 것) — **수신은 정상 완료** |
+| Node 시험 | **67 통과 / 0 실패** |
+| Python 시험 | `bt_bridge_test.py` **56 OK** · `tests/test_*.py` **18 OK** |
+
+### ⑤ 아직 남은 것
+- `통화 오디오 연결 거부 · SKY AI Glasses A1`(HFP `InvocationTargetException`) — 뿌리는 그대로(폰 스피커 폴백으로 동작 중).
+- 0xFD `순서 어긋남` 로그가 여전히 시끄러움 — 안경이 중복 패킷을 보내는 것 자체를 줄이는 건 다음 과제.
+
 ## ★ Android V5.42 · 401 원인 확정용 진단 로그(에러 본문 + 키 길이)
 
 2026-12-20 · 브랜치 `5.40` · `app.glasses.voice` **V5.42** (`versionCode` 182) · 수정 파일 `Cloud.java`, `Main.java`.

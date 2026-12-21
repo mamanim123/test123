@@ -24,6 +24,7 @@ import com.oudmon.ble.base.communication.LargeDataHandler;
 import com.oudmon.ble.base.communication.bigData.resp.GlassModelControlResponse;
 import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyListener;
 import com.oudmon.ble.base.communication.bigData.resp.GlassesDeviceNotifyRsp;
+import com.oudmon.ble.base.communication.bigData.resp.PictureThumbnailsResponse;
 
 /**
  * 안경 제조사 공식 SDK(glasses_sdk_20250723_v01.aar)를 그대로 쓴다.
@@ -110,6 +111,8 @@ final class HeyCyanSdk {
     }
 
     static boolean readyNow(){HeyCyanSdk sdk=active;return sdk!=null&&sdk.ready;}
+    /** SDK 연결 중(준비 완료 전)인지 · 중복 정리·재연결을 막기 위한 것. */
+    static boolean startingNow(){HeyCyanSdk sdk=active;return sdk!=null&&!sdk.ready&&sdk.openedAt>0&&android.os.SystemClock.elapsedRealtime()-sdk.openedAt<20000;}
     static java.util.concurrent.CompletableFuture<String> takeSelected() {
         var future = new java.util.concurrent.CompletableFuture<String>();
         new Handler(Looper.getMainLooper()).post(() -> {
@@ -126,6 +129,7 @@ final class HeyCyanSdk {
     }
     private void failPhoto(String reason) {
         pending = false;
+        detachThumb();
         main.removeCallbacks(shutterCheck);
         main.removeCallbacks(packetStall);
         main.removeCallbacks(settlePhoto);
@@ -145,7 +149,19 @@ final class HeyCyanSdk {
     private int shutterTries;   // 촬영 알림이 안 올 때 셔터를 다시 보낸 횟수
     private int photoPackets;   // 이번 시도에서 받은 BLE 패킷 수 · 진단용
     private int photoBytes;     // 지금까지 모인 바이트 수
-    private int photoSession;   // 재요청 때마다 올린다 · 이전 콜백의 늦은 패킷을 버리기 위한 것
+    private int photoTotal;     // 0xFD 헤더의 total(전체 패킷 수)
+    private int photoNext;      // 다음에 기대하는 index
+    private long photoLastAt;   // 직전 패킷 도착 시각 · 도착 간격 로그용
+    private final java.io.ByteArrayOutputStream photoBuf = new java.io.ByteArrayOutputStream();
+    private ILargeDataResponse<PictureThumbnailsResponse> photoHandler;
+    /** SDK 가 private 로 두는 패킷 요청 메서드 · 슬롯 -3 을 우리가 쓰면 자동 체인이 끊기므로 직접 부른다. */
+    private static java.lang.reflect.Method thumbRequest;
+    static {
+        try {
+            thumbRequest = LargeDataHandler.class.getDeclaredMethod("syncPictureThumbnails", int.class);
+            thumbRequest.setAccessible(true);
+        } catch (Throwable t) { thumbRequest = null; }
+    }
     private int visionTries;
     private int stopTries;
 
@@ -189,10 +205,11 @@ final class HeyCyanSdk {
     private byte[] vision;   // 비전 모드(품질) 명령 · protocols.json photo.previewTrigger
     private byte[] trigger;  // 셔터 명령 · protocols.json photo.trigger
     private volatile boolean ready;
+    private volatile long openedAt;
     private volatile boolean pending;
     private final Runnable timeout = this::onTimeout;
     /** BLE 대용량(0xFD) 패킷이 600ms 이상 끊기면 유실로 판단한다 · 참고 구현(CyanBridge)과 같은 값. */
-    private static final long PHOTO_STALL_MS = 600;
+    private static final long PHOTO_STALL_MS = 1200;
     /** 재요청 전 무음 구간 · 안경 BLE 버퍼를 비우기 위한 것. */
     private static final long PHOTO_SILENT_MS = 800;
     /** 셔터를 보낸 뒤 이 시간 안에 촬영 알림(0x02)이 안 오면 셔터부터 다시 보낸다. */
@@ -230,9 +247,8 @@ final class HeyCyanSdk {
         if (photoAsked && photoTries < PHOTO_MAX_TRIES) {
             photoTries++;
             photoAsked = false;
-            photoPackets = 0;
-            photoBytes = 0;
-            say("썸네일 재요청 · " + photoTries + "회 · " + PHOTO_SILENT_MS + "ms 무음 뒤");
+            // 누적 버퍼·index 를 지우지 않는다 · 지우면 앞 패킷을 스스로 버려 꼬리만 남는다.
+            say("썸네일 재요청 · " + photoTries + "회 · 누적 " + photoBytes + " bytes · 다음 index " + photoNext);
             main.removeCallbacks(timeout);
             main.postDelayed(timeout, PHOTO_TIMEOUT_MS);
             main.postDelayed(this::fetchPhoto, PHOTO_SILENT_MS);
@@ -273,6 +289,7 @@ final class HeyCyanSdk {
             Listen.logEvent("SDK 연결 시작 · " + address);
             say("SDK 연결 시작");
             BleOperateManager.getInstance().connectDirectly(address);
+            openedAt=android.os.SystemClock.elapsedRealtime();
             BleOperateManager.getInstance().setNeedConnect(false);
             main.postDelayed(()->{
                 if(active==this&&!ready)disconnectOnce("안경 연결 시간 초과 · 전원을 켠 뒤 다시 연결하세요");
@@ -327,7 +344,8 @@ final class HeyCyanSdk {
         notifyListener = new GlassesDeviceNotifyListener() {
             @Override public void parseData(int cmdType, GlassesDeviceNotifyRsp rsp) {
                 byte[] data = rsp == null ? null : rsp.getLoadData();
-                if (data == null || data.length < 7) return;
+                if (data == null || data.length < 7) { Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return; }
+                Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+data.length+" kind=0x"+Integer.toHexString(data[6]&0xff));
                 if(video!=null)video.notifyFrame(data);
                 int kind = data[6] & 0xff;
                 if (kind == 0x05 && data.length > 8) {
@@ -364,6 +382,11 @@ final class HeyCyanSdk {
             shutterTries = 0;
             photoPackets = 0;
             photoBytes = 0;
+            photoTotal = 0;
+            photoNext = 0;
+            photoLastAt = 0;
+            photoBuf.reset();
+            detachThumb();
             // 공식 앱과 같은 순서: 비전 모드(품질) 먼저 → 250ms 뒤 셔터.
             if (vision != null && vision.length > 0) {
                 visionTries = 0;
@@ -418,66 +441,140 @@ final class HeyCyanSdk {
 
     private final Runnable settlePhoto = this::fetchPhoto;
 
-    /** 안경에 저장된 사진 썸네일을 받아 폰 갤러리 Pictures/MaMa-AI 에 넣는다. */
+    /**
+     * 안경에 저장된 사진 썸네일을 받아 폰 갤러리 Pictures/MaMa-AI 에 넣는다.
+     * SDK 헬퍼(getPictureThumbnails)는 0xFD 헤더의 index/total 을 버리고 last 만 남긴다.
+     * 그래서 응답 슬롯(-3)을 우리 핸들러로 바꿔 끼워 raw subData 를 그대로 받고,
+     * 패킷 하나 받을 때마다 검증한 뒤 다음 index 를 직접 요청한다(참고 구현과 같은 방식).
+     */
     private void fetchPhoto() {
         if (!pending || photoAsked || active != this) return;
         photoAsked = true;
         main.removeCallbacks(shutterCheck);
-        final int session = ++photoSession;
         try {
-            LargeDataHandler.getInstance().getPictureThumbnails(new ILargeDataImageResponse() {
-                final java.io.ByteArrayOutputStream chunks = new java.io.ByteArrayOutputStream();
-                @Override public synchronized void parseData(int cmdType, boolean last, byte[] part) {
-                    if (!pending || active != HeyCyanSdk.this) return;
-                    // 재요청 뒤에 뒤늦게 도착한 이전 세션 패킷은 버린다.
-                    if (session != photoSession) return;
-                    if (part == null || part.length == 0 || chunks.size() + part.length > 8 * 1024 * 1024) {
-                        pending = false;
-                        main.removeCallbacks(packetStall);
-                        failPhoto("안경 사진 데이터 오류");
-                        return;
-                    }
-                    chunks.write(part, 0, part.length);
-                    photoPackets++;
-                    photoBytes = chunks.size();
-                    // 패킷이 들어올 때마다 600ms 감시 타이머를 다시 건다 · 흐름이 끊기면 즉시 유실로 본다.
-                    main.removeCallbacks(packetStall);
-                    main.postDelayed(packetStall, PHOTO_STALL_MS);
-                    if (!last) return;
-                    pending = false;
-                    main.removeCallbacks(packetStall);
-                    main.removeCallbacks(shutterCheck);
-                    byte[] data = chunks.toByteArray();
-                    android.graphics.BitmapFactory.Options dimensions = new android.graphics.BitmapFactory.Options();
-                    dimensions.inJustDecodeBounds = true;
-                    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, dimensions);
-                    // SDK 샘플도 data 를 그대로 jpg 로 저장하라고 안내한다 · 형식은 MIME 이 아니라 매직 바이트로 판정한다.
-                    boolean jpeg = isJpeg(data);
-                    say("썸네일 수신 · " + data.length + " bytes · " + photoPackets + "패킷 · MIME " + dimensions.outMimeType
-                            + " · " + dimensions.outWidth + "x" + dimensions.outHeight
-                            + " · 앞 16B " + headerHex(data));
-                    if (!jpeg) {
-                        failPhoto("수신한 사진 형식 오류 · JPEG 아님 · " + data.length + " bytes · 앞 16B " + headerHex(data)
-                                + " · 끝 4B " + tailHex(data));
-                        return;
-                    }
-                    String name = "MaMa-AI_glasses_" + System.currentTimeMillis() + ".jpg";
-                    try {
-                        savePhoto(name, data);
-                        var future = request;
-                        request = null;
-                        if (future != null) future.complete(android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP));
-                        say("사진 저장 완료 · Pictures/MaMa-AI/" + name + " (" + data.length + " bytes)");
-                        if (listener != null) main.post(() -> listener.photo(name));
-                    } catch (Exception e) {
-                        failPhoto("사진 저장 실패 · " + e);
-                        photoAsked = false;
-                    }
-                }
-            });
+            if (!attachThumb()) { failPhoto("사진 응답 슬롯(-3) 확보 실패 · 이미 사용 중"); return; }
+            requestThumb(photoNext);
         } catch (Throwable t) {
             photoAsked = false;
             failPhoto("사진 요청 실패 · " + t);
+        }
+    }
+
+    /** 0xFD 응답 슬롯(-3)을 우리 핸들러로 바꿔 끼운다 · SDK 자동 요청 체인을 끊기 위한 것. */
+    private boolean attachThumb() {
+        try {
+            LargeDataHandler h = LargeDataHandler.getInstance();
+            detachThumb();
+            photoHandler = new ILargeDataResponse<PictureThumbnailsResponse>() {
+                @Override public void parseData(int opcode, PictureThumbnailsResponse rsp) {
+                    if ((opcode & 255) != 0xFD) return;
+                    onThumbPacket(rsp == null ? null : rsp.getSubData());
+                }
+            };
+            Object prev = h.getRespMap().put(-3, photoHandler);
+            if (prev != null && prev != photoHandler) say("0xFD 슬롯 교체 · 이전 핸들러 " + prev.getClass().getSimpleName());
+            return true;
+        } catch (Throwable t) {
+            photoHandler = null;
+            say("0xFD 슬롯 부착 실패 · " + t);
+            return false;
+        }
+    }
+
+    private void detachThumb() {
+        ILargeDataResponse<PictureThumbnailsResponse> h = photoHandler;
+        photoHandler = null;
+        if (h == null) return;
+        try { LargeDataHandler.getInstance().getRespMap().remove(-3, h); } catch (Throwable t) {}
+    }
+
+    /** 다음 패킷 index 를 요청한다 · private syncPictureThumbnails(int) 리플렉션. */
+    private void requestThumb(int index) {
+        try {
+            if (thumbRequest == null) { say("0xFD 요청 메서드 없음 · syncPictureThumbnails"); return; }
+            thumbRequest.invoke(LargeDataHandler.getInstance(), index);
+        } catch (Throwable t) {
+            say("0xFD 요청 실패 · index=" + index + " · " + t);
+        }
+    }
+
+    private static int u16(byte[] d, int off) {
+        return (d[off] & 0xFF) | ((d[off + 1] & 0xFF) << 8);
+    }
+
+    /** raw 0xFD 패킷 처리 · 헤더 11B(index/total)를 로그로 남기고 순서를 검증한다. */
+    private synchronized void onThumbPacket(byte[] sub) {
+        if (!pending || active != HeyCyanSdk.this) return;
+        if (sub == null || sub.length < 11) {
+            say("0xFD 패킷 짧음 · " + (sub == null ? 0 : sub.length) + " bytes");
+            return;
+        }
+        int total = u16(sub, 7);
+        int index = u16(sub, 9);
+        int payload = sub.length - 11;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long gap = photoLastAt == 0 ? 0 : now - photoLastAt;
+        photoLastAt = now;
+        if (total <= 0 || index >= total) {
+            say("0xFD 범위 이상 · index=" + index + " total=" + total);
+            return;
+        }
+        if (photoTotal != 0 && total != photoTotal) say("0xFD total 변경 · " + photoTotal + " → " + total);
+        photoTotal = total;
+        if (index != photoNext) say("0xFD 순서 어긋남 · 기대=" + photoNext + " 실제=" + index + " total=" + total);
+        if (index < photoNext) {
+            // 이미 받은 패킷 · 다음 index 요청은 앞 패킷에서 이미 보냈으므로 다시 보내지 않는다.
+            // (여기서 또 요청하면 같은 index 가 두 번씩 도착해 흐름이 끊긴다)
+            main.removeCallbacks(packetStall);
+            main.postDelayed(packetStall, PHOTO_STALL_MS);
+            return;
+        }
+        if (photoBuf.size() + payload > 8 * 1024 * 1024) {
+            failPhoto("안경 사진 데이터 오류 · " + photoBuf.size() + " bytes");
+            return;
+        }
+        photoBuf.write(sub, 11, payload);
+        photoPackets++;
+        photoBytes = photoBuf.size();
+        photoNext = index + 1;
+        say("0xFD 패킷 · index=" + index + "/" + total + " · payload=" + payload
+                + " · 누적=" + photoBytes + " · +" + gap + "ms");
+        main.removeCallbacks(packetStall);
+        main.postDelayed(packetStall, PHOTO_STALL_MS);
+        if (photoNext >= total) { completeThumb(); return; }
+        requestThumb(photoNext);
+    }
+
+    /** 전체 패킷이 모였을 때 · JPEG 매직 바이트를 확인하고 저장한다. */
+    private void completeThumb() {
+        pending = false;
+        detachThumb();
+        main.removeCallbacks(packetStall);
+        main.removeCallbacks(shutterCheck);
+        byte[] data = photoBuf.toByteArray();
+        android.graphics.BitmapFactory.Options dimensions = new android.graphics.BitmapFactory.Options();
+        dimensions.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, dimensions);
+        boolean jpeg = isJpeg(data);
+        say("썸네일 수신 · " + data.length + " bytes · " + photoPackets + "패킷 · " + photoNext + "/" + photoTotal
+                + " · MIME " + dimensions.outMimeType + " · " + dimensions.outWidth + "x" + dimensions.outHeight
+                + " · 앞 16B " + headerHex(data));
+        if (!jpeg) {
+            failPhoto("수신한 사진 형식 오류 · JPEG 아님 · " + data.length + " bytes · 앞 16B " + headerHex(data)
+                    + " · 끝 4B " + tailHex(data));
+            return;
+        }
+        String name = "MaMa-AI_glasses_" + System.currentTimeMillis() + ".jpg";
+        try {
+            savePhoto(name, data);
+            var future = request;
+            request = null;
+            if (future != null) future.complete(android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+            say("사진 저장 완료 · Pictures/MaMa-AI/" + name + " (" + data.length + " bytes)");
+            if (listener != null) main.post(() -> listener.photo(name));
+        } catch (Exception e) {
+            failPhoto("사진 저장 실패 · " + e);
+            photoAsked = false;
         }
     }
 
@@ -530,6 +627,7 @@ final class HeyCyanSdk {
         if(video!=null)video.finish("안경 연결 종료");
         if (request != null) failPhoto("안경 연결 종료");
         ready = false;
+        openedAt = 0;
         pending = false;
         main.removeCallbacks(timeout);
         try { if (notifyListener != null) LargeDataHandler.getInstance().removeOutDeviceListener(100); } catch (Throwable ignored) {}
