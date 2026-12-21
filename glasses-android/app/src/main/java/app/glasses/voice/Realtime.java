@@ -395,7 +395,9 @@ final class Realtime extends WebSocketListener {
             }
             JSONObject content=event.optJSONObject("serverContent");
             if(type.equals("input_audio_buffer.speech_started")||content!=null&&content.optBoolean("interrupted")){
+                int queued=output.size();
                 output.clear(); interrupt=true; publish(true);
+                Listen.logEvent("Live 끼어들기 신호 수신 · "+(type.isEmpty()?"serverContent.interrupted":type)+" · 출력대기 "+queued+" · 턴 "+turn);
             }
             // 서버가 돌려주는 전사문을 대화 화면에 남긴다.
             if(content!=null){
@@ -403,6 +405,7 @@ final class Realtime extends WebSocketListener {
                 JSONObject out=content.optJSONObject("outputTranscription");
                 if(in!=null){
                     heard.append(in.optString("text"));
+                    if(!in.optString("text").isEmpty())Listen.logEvent("Live 사용자 전사 수신 · "+heard.length()+"자 · 턴 "+turn);
                     // 부분 전사 "중지" 뒤에 "하지 마"가 이어질 수 있다.
                     if(camera&&!gpt)scene.hear(interpreting.isEmpty()||SceneQuestion.visual(heard.toString())?heard.toString():"");
                 }
@@ -533,7 +536,8 @@ final class Realtime extends WebSocketListener {
                     Listen.logEvent("Live 종료 · "+(now-start>=300000?"최대 세션 시간":"무활동 "+(now-activity)+"ms"));
                     return "대화 시간 종료";
                 }
-                if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();}
+                if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();
+                    Listen.logEvent("Live 끼어들기 처리 · 출력큐/스피커 비움 · 턴 "+turn);}
                 if(playing==null){playing=output.poll();offset=0;}
                 if(playing!=null){
                     int count=speaker.write(playing,offset,playing.length-offset,AudioTrack.WRITE_NON_BLOCKING);
@@ -582,7 +586,7 @@ final class Realtime extends WebSocketListener {
                     }else if(lastSentFrame>0&&now-lastSentFrame>=2000&&!frameGapLogged){frameGapLogged=true;Listen.logEvent("Live 영상 프레임 끊김 · "+(now-lastSentFrame)+"ms");}
                 }
                 boolean voiceNow=heard>0&&now-heard<650;
-                if(voiceNow!=voiceActive){voiceActive=voiceNow;Listen.logEvent(voiceNow?"Live 입력 음량 감지":"Live 입력 음량 낮아짐");}
+                if(voiceNow!=voiceActive){voiceActive=voiceNow;Listen.logEvent((voiceNow?"Live 입력 음량 감지":"Live 입력 음량 낮아짐")+(now-spoken<350?" · 답변 재생 중":""));}
                 boolean replyNow=spoken>0&&now-spoken<350;
                 if(replyNow!=replyActive){replyActive=replyNow;Listen.logEvent(replyNow?"Live 답변 오디오 출력 시작":"Live 답변 오디오 출력 종료");}
                 Listen.state=!phase.isEmpty()?phase:now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
