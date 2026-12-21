@@ -562,7 +562,7 @@ function showGlassesChoice(){
  link.textContent=ready?'연결 해제':'안경 연결';
  link.classList.toggle('on',ready);
  link.onclick=()=>{
-  if(ready){window.MyAI.glassesClose();hint.textContent='연결을 해제했습니다 · 다시 켜면 자동으로 붙습니다'}
+  if(window.MyAI.glassesReady?.()){window.MyAI.glassesClose();hint.textContent='연결을 해제했습니다 · 다시 켜면 자동으로 붙습니다'}
   else window.MyAI.glassesReconnect();
  };
  hint.textContent=ready?'● '+name+' 연결됨 · 시험 촬영을 눌러 확인하세요':'○ 연결 안 됨 · 안경 검색을 눌러 기기를 고르세요';

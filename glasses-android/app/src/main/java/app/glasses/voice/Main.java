@@ -65,7 +65,7 @@ public class Main extends Activity {
         }
         if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy()){
             // 안경이 실제로 붙어 있지 않은데 세션만 남아 있으면(전원 꺼짐·블루투스 재시작) 정리하고 다시 시도한다.
-            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()||!glassesGattConnected(saved))){
+            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()&&!HeyCyanSdk.startingNow()||!glassesGattConnected(saved))){
                 if(glasses!=null)glasses.close();
                 else{HeyCyanSdk stale=HeyCyanSdk.active();if(stale!=null)stale.close();}
                 android.util.Log.i("MaMaDiag","안경 이전 세션 정리 · 다시 연결 시도");
@@ -709,7 +709,7 @@ public class Main extends Activity {
             if(glasses==null){
                 glasses=new GlassesLink(Main.this);
                 glasses.setListener(new GlassesLink.Listener(){
-                    public void status(String text){status.setText(text);Listen.logEvent(text);glassesNote(text);}
+                    public void status(String text){Listen.logEvent(text);glassesNote(text);}
                     public void files(String json){js("window.MamaGlasses&&window.MamaGlasses.files("+json+")");}
                 });
             }

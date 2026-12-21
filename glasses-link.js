@@ -5,22 +5,20 @@
 const q=s=>document.querySelector(s);
 let rows=[],files=[];
 function note(text){
- const link=q('#home-gl-link');
- if(link)link.textContent=window.MyAI?.glassesReady?.()?'안경 연결 해제':'다시 연결';
- const status=q('#home-gl-state');if(status)status.textContent=text;
  const el=q('#gl-note');
- if(el){el.textContent=text;return}
- // 안경 패널이 안 마운트된 화면에서도 안내가 보이게 상단 배너로 띄운다.
- let bar=q('#gl-toast');
- if(!bar){
-  bar=document.createElement('div');bar.id='gl-toast';
-  bar.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:99999;padding:12px 14px;border-radius:12px;'+
-   'background:#1f2333;color:#f1f2fa;font-size:14px;line-height:1.4;box-shadow:0 4px 16px #0008;border:1px solid #ffffff22';
-  document.body.appendChild(bar);
- }
- bar.textContent=text;bar.style.display='block';
- clearTimeout(note._t);
- note._t=setTimeout(()=>{bar.style.display='none'},20000);
+ if(el)el.textContent=text;
+ // 홈에는 연결 상태 변화와 사용자가 요청한 검색 결과만 표시한다.
+ const link=q('#home-gl-link');
+ const panel=q('#home-glasses');
+ if(!link||!panel)return;
+ const ready=!!window.MyAI?.glassesReady?.();
+ const state=ready?'on':'off';
+ if(panel.dataset.state===state)return;
+ panel.dataset.state=state;
+ link.textContent=ready?'연결 해제':'안경 연결';
+ link.classList.toggle('on',ready);
+ const status=q('#home-gl-state');
+ if(status)status.textContent=ready?'● 연결됨':'○ 연결 안 됨';
 }
 function render(){
  const home=q('#home-gl-devices');
@@ -91,7 +89,7 @@ function mount(host){
 }
 window.MamaGlasses={
  note(text){note(text)},
- devices(json){try{rows=JSON.parse(json||'[]')}catch{rows=[]}render();note(rows.length?'발견 '+rows.length+'개 · 연결할 기기를 고르세요.':'검색 결과가 없습니다. 안경을 켜고 다시 검색하세요.')},
+ devices(json){try{rows=JSON.parse(json||'[]')}catch{rows=[]}render();const hint=q('#home-gl-state');if(hint)hint.textContent=rows.length?'연결할 기기를 고르세요.':'검색 결과가 없습니다.';note(rows.length?'발견 '+rows.length+'개 · 연결할 기기를 고르세요.':'검색 결과가 없습니다. 안경을 켜고 다시 검색하세요.')},
  files(json){try{files=JSON.parse(json||'[]')}catch{files=[]}render();note(files.length?'안경 파일 '+files.length+'개':'안경에 저장된 파일이 없습니다')},
  mount
 };

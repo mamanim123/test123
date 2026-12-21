@@ -32,6 +32,24 @@ final class StopWord {
         }
     }
 
+    // 조사 '야'가 누락된 경우에는 시험에서 확인한 질문만 허용한다.
+    static String wakeQuestion(String raw,String name){
+        if(name==null||name.isEmpty())return null;
+        String n=name.replace(" ","");
+        if(n.isEmpty())return null;
+        String text=raw.replace(" ","");
+        if(text.startsWith("아니"+n+"야"))text=text.substring(2);
+        if(!text.startsWith(n))return null;
+        String rest=text.substring(n.length());
+        if(rest.isEmpty())return "";
+        if(rest.matches("(해|이)?어디있는지확인해줘"))return "어디있는지확인해줘";
+        if(rest.matches("이(게|건|거)뭐야"))return rest;
+        if(!rest.startsWith("야")&&!rest.startsWith("아"))return null;
+        rest=rest.substring(1);
+        while(rest.startsWith(n+"야")||rest.startsWith(n+"아"))rest=rest.substring(n.length()+1);
+        return rest.equals(n)?"":rest;
+    }
+
     static boolean called(String compact,String name){
         return compact.equals(name)||compact.startsWith(name+"야")||compact.startsWith(name+"아");
     }
@@ -44,7 +62,11 @@ final class StopWord {
     static String grammar(String name,String localName) {
         // 로컬 명령에서 "틀어 줘"가 "멈춰"가 되는 것을 막는다.
         // Live 종료 전용 문법에 넣으면 "라이브 들어가"를 "라이브 틀어 줘"로 오인한다.
-        String base=grammarForStop(name,localName);
+        String base=grammarForStop(name,localName).replace("이게","이 게").replace("이건","이 건");
+        String n=name==null||name.isEmpty()?"마마":name;
+        String extra=String.join("\",\"", "엄마 야","마음 이 아파","지금 어디 야","어디 있는지 확인 해 줘","내 위치 알려 줘",
+                n+" 야 이 게 뭐야",n+" 야 음악 틀어 줘",n+" 야 어디 있는지 확인 해 줘",n+" 야 "+n+" 야",n+" 야",n+" 야 안녕",n+" 야 지금 몇 시야",n+" 야 오늘 날씨");
+        base=base.substring(0,base.length()-1)+",\""+extra+"\"]";
         return base.substring(0,base.length()-1)+",\"음악 틀어 줘\",\"유튜브 종료 해 줘\",\"중지 하지 마\"]";
     }
 

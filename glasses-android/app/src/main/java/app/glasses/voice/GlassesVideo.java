@@ -225,7 +225,7 @@ final class GlassesVideo {
         main.post(()->{
             if(current!=this)return;
             if(!playing){playing=true;note("안경 영상 수신 중 · Gemini Live 대화에서 장면을 질문하세요");}
-            if(live)Realtime.pushFrame(data);
+            if(live)Realtime.pushGlassesFrame(data,now);
             if(preview&&Realtime.visible.get()==activity)
                 activity.js("window.Cam?.streamImage('"+data+"')");
         });

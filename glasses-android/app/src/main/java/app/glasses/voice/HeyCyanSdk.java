@@ -146,6 +146,7 @@ final class HeyCyanSdk {
     private GlassesDeviceNotifyListener notifyListener;
     private boolean photoAsked;
     private int photoTries;
+    private int photoResume;    // 끊긴 index 부터 이어받은 횟수
     private int shutterTries;   // 촬영 알림이 안 올 때 셔터를 다시 보낸 횟수
     private int photoPackets;   // 이번 시도에서 받은 BLE 패킷 수 · 진단용
     private int photoBytes;     // 지금까지 모인 바이트 수
@@ -218,6 +219,16 @@ final class HeyCyanSdk {
     private static final long PHOTO_TIMEOUT_MS = 10000;
     /** 같은 사진을 다시 요청하는 최대 횟수 · 참고 구현은 2회 시도다. */
     private static final int PHOTO_MAX_TRIES = 1;
+    /** 끊긴 index 부터 이어받는 최대 횟수 · 참고 구현(CyanBridge)의 RESUME_ATTEMPTS 4 와 같은 값. */
+    private static final int PHOTO_RESUME_MAX = 4;
+    /**
+     * 썸네일 수신 상한 · 고정 10초(PHOTO_TIMEOUT_MS) 대신 패킷 수에 비례해 늘린다.
+     * 안경은 한 index 를 중복 포함 4회(약 320ms 간격) 보내므로 20패킷이면 약 19초가 걸린다.
+     * 참고 구현과 같은 식: 3000 + 600 × max(total, 40) = 27000ms.
+     */
+    private long photoCap() {
+        return 3000L + 600L * Math.max(photoTotal, 40);
+    }
     /** 촬영 알림 뒤 썸네일 요청까지 두는 안정화 시간 · 참고 구현 기본값 250ms. */
     private static final long PHOTO_SETTLE_MS = 250;
     private final Runnable shutterCheck = this::shutterRetry;
@@ -250,7 +261,18 @@ final class HeyCyanSdk {
             // 누적 버퍼·index 를 지우지 않는다 · 지우면 앞 패킷을 스스로 버려 꼬리만 남는다.
             say("썸네일 재요청 · " + photoTries + "회 · 누적 " + photoBytes + " bytes · 다음 index " + photoNext);
             main.removeCallbacks(timeout);
-            main.postDelayed(timeout, PHOTO_TIMEOUT_MS);
+            main.postDelayed(timeout, photoCap());
+            main.postDelayed(this::fetchPhoto, PHOTO_SILENT_MS);
+            return;
+        }
+        // 끊긴 index 부터 이어받는다 · 참고 구현(CyanBridge)의 RESUME_ATTEMPTS 4 와 같은 방식.
+        // 앞 패킷은 버리지 않고 누적을 유지한 채 다음 index 만 다시 요청한다.
+        if (photoAsked && photoResume < PHOTO_RESUME_MAX) {
+            photoResume++;
+            photoAsked = false;
+            say("썸네일 이어받기 · " + photoResume + "회 · 누적 " + photoBytes + " bytes · 다음 index " + photoNext);
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, photoCap());
             main.postDelayed(this::fetchPhoto, PHOTO_SILENT_MS);
             return;
         }
@@ -379,6 +401,7 @@ final class HeyCyanSdk {
             main.postDelayed(shutterCheck, SHUTTER_WAIT_MS);
             photoAsked = false;
             photoTries = 0;
+            photoResume = 0;
             shutterTries = 0;
             photoPackets = 0;
             photoBytes = 0;
@@ -515,13 +538,38 @@ final class HeyCyanSdk {
         long now = android.os.SystemClock.elapsedRealtime();
         long gap = photoLastAt == 0 ? 0 : now - photoLastAt;
         photoLastAt = now;
-        if (total <= 0 || index >= total) {
+        if (total == 0) {
+            // total=0 은 "안경 사진 세션이 끊겼다"는 뜻 · 0부터 다시 시작한다(참고 구현과 같다).
+            say("0xFD 세션 종료 · total=0 · index=" + index + " · 처음부터 다시 요청");
+            photoTotal = 0;
+            photoNext = 0;
+            photoPackets = 0;
+            photoBytes = 0;
+            photoBuf.reset();
+            main.removeCallbacks(packetStall);
+            main.postDelayed(packetStall, PHOTO_STALL_MS);
+            requestThumb(0);
+            return;
+        }
+        if (index >= total) {
             say("0xFD 범위 이상 · index=" + index + " total=" + total);
             return;
         }
         if (photoTotal != 0 && total != photoTotal) say("0xFD total 변경 · " + photoTotal + " → " + total);
+        boolean firstTotal = photoTotal == 0;
         photoTotal = total;
+        if (firstTotal) {
+            // 전체 패킷 수를 알게 됐으니 상한을 패킷 수에 비례해 늘린다(고정 10초는 20패킷에 모자라다).
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, photoCap());
+        }
         if (index != photoNext) say("0xFD 순서 어긋남 · 기대=" + photoNext + " 실제=" + index + " total=" + total);
+        if (index > photoNext) {
+            // 앞 패킷이 아직 안 왔다 · 버리지 않고 기다린다(끊김 타이머만 재장전).
+            main.removeCallbacks(packetStall);
+            main.postDelayed(packetStall, PHOTO_STALL_MS);
+            return;
+        }
         if (index < photoNext) {
             // 이미 받은 패킷 · 다음 index 요청은 앞 패킷에서 이미 보냈으므로 다시 보내지 않는다.
             // (여기서 또 요청하면 같은 index 가 두 번씩 도착해 흐름이 끊긴다)

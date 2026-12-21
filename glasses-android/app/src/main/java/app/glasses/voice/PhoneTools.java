@@ -98,10 +98,46 @@ final class PhoneTools {
     }
     static String searchPlace(Context c,String q){
         if(q==null||q.trim().isEmpty())return "무엇을 찾을지 말해 주세요.";
-        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/maps/search/?api=1&query="+Uri.encode(q.trim())));
-        i.setPackage("com.google.android.apps.maps");
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);android.util.Log.i("LiveTools","search_place -> "+q);return "Google 지도에서 '"+q+"' 검색을 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","search_place failed");return "지도 앱을 열지 못했습니다.";}
+        if(VoiceRequest.here(q))return location(c);
+        String extracted=VoiceRequest.place(q);
+        String term=(extracted.isEmpty()?q:extracted).replaceFirst("^(내 주변|내주변|가까운|근처|주변|인근)(에 있는|에있는|의|에)? *","").trim();
+        if(term.isEmpty())return "어떤 장소를 찾을까요?";
+        if(!android.location.Geocoder.isPresent())return "이 휴대폰에서 장소 검색 서비스를 사용할 수 없어요.";
+        double[] origin=here(c);
+        boolean nearby=q.matches(".*(근처|주변|인근|가까운).*")||term.matches("약국|편의점|카페|병원|맛집|주유소|식당|화장실|ATM");
+        if(nearby&&origin==null)return "주변을 찾을 수 있도록 현재 위치를 확인하거나 동네 이름을 알려 주세요.";
+        var pool=Executors.newSingleThreadExecutor();
+        try{
+            return pool.submit(()->{
+                var g=new android.location.Geocoder(c,Locale.KOREAN);
+                List<android.location.Address> found=Collections.emptyList();
+                if(origin!=null){
+                    double lat=origin[0],lon=origin[1];
+                    found=g.getFromLocationName(term,8,Math.max(-90,lat-.1),Math.max(-180,lon-.15),
+                            Math.min(90,lat+.1),Math.min(180,lon+.15));
+                }
+                if(!nearby&&(found==null||found.isEmpty()))found=g.getFromLocationName(term,5);
+                var results=new TreeMap<Float,String>();
+                if(found!=null)for(var a:found){
+                    if(!a.hasLatitude()||!a.hasLongitude())continue;
+                    float[] d={0};
+                    if(origin!=null)android.location.Location.distanceBetween(origin[0],origin[1],a.getLatitude(),a.getLongitude(),d);
+                    if(nearby&&d[0]>10000)continue;
+                    String address=a.getAddressLine(0);
+                    String title=a.getFeatureName();
+                    if(address==null||address.isBlank())continue;
+                    String label=title!=null&&!title.isBlank()&&!address.contains(title)?title+" "+address:address;
+                    if(origin!=null)label+=" (직선 약 "+VoiceRequest.distance(d[0])+")";
+                    if(!results.containsValue(label))results.put(origin==null?(float)results.size():d[0],label);
+                }
+                android.util.Log.i("LiveTools","search_place -> candidates="+results.size());
+                if(results.isEmpty())return "장소를 확인하지 못했습니다. 동네나 지점 이름을 알려 주세요.";
+                return "검색 후보입니다. "+String.join(", ",new ArrayList<>(results.values()).subList(0,Math.min(2,results.size())));
+            }).get(6,TimeUnit.SECONDS);
+        }catch(Exception e){
+            android.util.Log.w("LiveTools","search_place failed "+e.getClass().getSimpleName());
+            return "장소 검색 서비스가 응답하지 않아요. 주소를 확인하지 못했습니다.";
+        }finally{pool.shutdownNow();}
     }
     private static boolean hasApp(Context c,String p){
         try{return c.getPackageManager().getLaunchIntentForPackage(p)!=null;}catch(RuntimeException e){return false;}
@@ -157,13 +193,16 @@ final class PhoneTools {
     private static volatile boolean musicWanted=false;
     static void resumeIfStopped(Context c){
         if(!musicWanted)return;
+        musicWanted=false;
         if(musicActive(c))return;
         mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
-        android.util.Log.i("LiveTools","music kept playing");
+        android.util.Log.i("LiveTools","music resume requested");
     }
     static String pauseMusic(Context c){
         forgetMusic();
+        boolean wasPlaying=musicActive(c);
         if(!mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))return "음악을 제어할 수 없습니다.";
+        if(wasPlaying&&awaitMusic(c,false,8))return "미디어 재생이 멈췄어요.";
         Listen.voiceEvent("음악 일시정지 요청");
         return "음악 일시정지를 요청했어요.";
     }
@@ -188,45 +227,60 @@ final class PhoneTools {
         android.media.AudioManager am=(android.media.AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
         return am!=null&&am.isMusicActive();
     }
-    private static String launchMusicApp(Context c){
-        String[] apps={"com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"};
-        android.content.pm.PackageManager pm=c.getPackageManager();
-        for(String p:apps){
-            Intent i=pm.getLaunchIntentForPackage(p);
-            if(i==null)continue;
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{
-                c.startActivity(i);
-                mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
-                android.util.Log.i("LiveTools","music app opened -> "+p);
-                return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"에 재생을 요청했습니다.";
-            }catch(RuntimeException ignored){}
+    private static boolean awaitMusic(Context c,boolean playing,int attempts){
+        for(int i=0;i<attempts;i++){
+            if(musicActive(c)==playing)return true;
+            try{Thread.sleep(150);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
         }
-        return "음악 앱을 찾지 못했습니다.";
+        return musicActive(c)==playing;
     }
     static String playMusic(Context c,String q){
-        String key=q==null?"":q.trim();
-        musicWanted=true;
+        String key=VoiceRequest.song(q==null?"":q);
+        musicWanted=false;
+        boolean wasPlaying=musicActive(c);
         if(key.isEmpty()){
-            // 듣던 곡이 있으면 재생키만 보내 이어 듣는다. 앱을 새로 열지 않는다.
-            mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
-            for(int i=0;i<6;i++){
-                try{Thread.sleep(200);}catch(InterruptedException ignored){}
-                if(musicActive(c)){
-                    android.util.Log.i("LiveTools","resume existing music");
-                    return "음악 재생이 감지됐어요.";
-                }
+            if(!wasPlaying)mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+            if(wasPlaying||awaitMusic(c,true,7)){
+                musicWanted=true;
+                android.util.Log.i("LiveTools","play_music -> media active");
+                return "미디어 재생이 감지됐어요.";
             }
-            android.util.Log.i("LiveTools","no resumable music -> open app");
-            return launchMusicApp(c);
         }
-        String[] apps={"com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"};
-        for(String p:apps){
-            Intent i=new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(android.app.SearchManager.QUERY,key).setPackage(p);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);return (p.contains("sec.android")?"삼성 뮤직":p.contains("youtube")?"유튜브 뮤직":"FLO")+"에서 '"+key+"' 재생을 요청했습니다.";}catch(RuntimeException ignored){}
+        if(Thread.currentThread().isInterrupted())return "재생 요청을 취소했습니다.";
+        Intent search=new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .putExtra(android.app.SearchManager.QUERY,key)
+            .putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS,"vnd.android.cursor.item/audio")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        var pm=c.getPackageManager();
+        Set<String> packages=new LinkedHashSet<>(Arrays.asList("com.sec.android.app.music","com.google.android.apps.youtube.music","skplanet.musicmate"));
+        for(var match:pm.queryIntentActivities(search,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)){
+            String pkg=match.activityInfo.packageName;
+            if(pkg.contains("music")||pkg.contains("spotify")||pkg.contains("melon"))packages.add(pkg);
         }
-        return "음악 앱을 찾지 못했습니다.";
+        for(String pkg:packages){
+            if(Thread.currentThread().isInterrupted())break;
+            Intent target=new Intent(search).setPackage(pkg);
+            boolean supportsSearch=target.resolveActivity(pm)!=null;
+            if(!supportsSearch){
+                if(!key.isEmpty())continue;
+                target=pm.getLaunchIntentForPackage(pkg);
+                if(target==null)continue;
+                target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+            try{
+                c.startActivity(target);
+                boolean active=awaitMusic(c,true,12);
+                if(!active&&key.isEmpty()&&!Thread.currentThread().isInterrupted()){
+                    mediaKey(c,android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+                    active=awaitMusic(c,true,12);
+                }
+                musicWanted=active;
+                android.util.Log.i("LiveTools","play_music -> "+pkg+" active="+active+" search="+supportsSearch);
+                if(!active)return "음악 앱에 요청했지만 재생을 확인하지 못했어요.";
+                return key.isEmpty()?"미디어 재생이 감지됐어요.":"재생 요청 뒤 미디어가 재생 중이에요. 곡 제목은 확인할 수 없어요.";
+            }catch(android.content.ActivityNotFoundException|SecurityException ignored){}
+        }
+        return "재생 요청을 받을 음악 앱을 찾지 못했어요.";
     }
     // 현재 좌표. 최근 2분 내 좌표가 있으면 그대로 쓰고, 없으면 한 번만 측위를 요청한다.
     private static double[] here(Context c){
@@ -234,12 +288,12 @@ final class PhoneTools {
             if(c.checkSelfPermission(ACCESS_FINE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED
               &&c.checkSelfPermission(ACCESS_COARSE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return null;
             android.location.LocationManager lm=(android.location.LocationManager)c.getSystemService(Context.LOCATION_SERVICE);
-            if(lm==null)return null;
+            if(lm==null||!lm.isLocationEnabled())return null;
             android.location.Location best=null;
             for(String p:new String[]{android.location.LocationManager.GPS_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER}){
                 try{android.location.Location l=lm.getLastKnownLocation(p);if(l!=null&&(best==null||l.getTime()>best.getTime()))best=l;}catch(RuntimeException ignored){}
             }
-            if(best!=null&&System.currentTimeMillis()-best.getTime()<120000)return new double[]{best.getLatitude(),best.getLongitude()};
+            if(best!=null&&android.os.SystemClock.elapsedRealtimeNanos()-best.getElapsedRealtimeNanos()<120000000000L)return new double[]{best.getLatitude(),best.getLongitude()};
             final android.location.Location[] got=new android.location.Location[1];
             final java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
             android.location.LocationListener lis=new android.location.LocationListener(){
@@ -250,10 +304,11 @@ final class PhoneTools {
             };
             boolean asked=false;
             for(String p:new String[]{android.location.LocationManager.NETWORK_PROVIDER,android.location.LocationManager.GPS_PROVIDER}){
-                try{if(lm.isProviderEnabled(p)){lm.requestSingleUpdate(p,lis,android.os.Looper.getMainLooper());asked=true;break;}}catch(RuntimeException ignored){}
+                try{if(lm.isProviderEnabled(p)){lm.requestSingleUpdate(p,lis,android.os.Looper.getMainLooper());asked=true;}}catch(RuntimeException ignored){}
             }
-            if(asked)latch.await(5,TimeUnit.SECONDS);
-            android.location.Location l=got[0]!=null?got[0]:best;
+            try{if(asked)latch.await(5,TimeUnit.SECONDS);}
+            finally{lm.removeUpdates(lis);}
+            android.location.Location l=got[0];
             if(l==null)return null;
             return new double[]{l.getLatitude(),l.getLongitude()};
         }catch(Exception e){return null;}
@@ -278,6 +333,7 @@ final class PhoneTools {
                     if(list==null||list.isEmpty())return "";
                     android.location.Address a=list.get(0);
                     StringBuilder sb=new StringBuilder();
+                    if(a.getAddressLine(0)!=null&&!a.getAddressLine(0).isBlank())return a.getAddressLine(0);
                     String[] parts={a.getAdminArea(),a.getLocality(),a.getThoroughfare()};
                     for(String s:parts)if(s!=null&&!s.trim().isEmpty())sb.append(s.trim()).append(' ');
                     return sb.toString().trim();
@@ -393,21 +449,24 @@ final class PhoneTools {
         else if(a.equals("previous")||a.equals("prev")||a.contains("이전"))code=android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS;
         else if(a.equals("pause")||a.contains("일시정지")||a.contains("멈"))code=android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;
         else if(a.equals("stop")||a.contains("정지"))code=android.view.KeyEvent.KEYCODE_MEDIA_STOP;
-        else code=android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
-        if(code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)forgetMusic();
-        if(code==android.view.KeyEvent.KEYCODE_MEDIA_PLAY)musicWanted=true;
+        else if(a.matches("play|resume|재생|재개|음악재생|음악재개|다시틀어"))return playMusic(c,"");
+        else return "재생, 일시정지, 다음 곡, 이전 곡 중 어떤 동작인가요?";
+        if(code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)return pauseMusic(c);
+        if(code==android.view.KeyEvent.KEYCODE_MEDIA_STOP)forgetMusic();
         if(!mediaKey(c,code))return "음악을 제어할 수 없습니다.";
         android.util.Log.i("LiveTools","media -> "+a);
-        return code==android.view.KeyEvent.KEYCODE_MEDIA_NEXT?"다음 곡으로 넘겼습니다."
-            :code==android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS?"이전 곡으로 돌렸습니다."
-            :code==android.view.KeyEvent.KEYCODE_MEDIA_PAUSE?"음악을 일시정지했습니다."
-            :code==android.view.KeyEvent.KEYCODE_MEDIA_STOP?"음악을 정지했습니다.":"음악을 재생했습니다.";
+        return code==android.view.KeyEvent.KEYCODE_MEDIA_NEXT?"다음 곡을 요청했어요."
+            :code==android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS?"이전 곡을 요청했어요.":"음악 정지를 요청했어요.";
     }
     // 앱별 딥링크 실행. 앱 이름 + 동작(검색·열기) + 검색어.
     static String appAction(Context c,String app,String action,String query){
         String name=Commands.normalized(app==null?"":app);
         String q=query==null?"":query.trim();
         String act=action==null?"":action.trim().toLowerCase(Locale.ROOT);
+        if(name.matches(".*(뮤직|음악|music|멜론).*")&&act.matches("play|재생"))return playMusic(c,q);
+        if(act.equals("search")&&q.isEmpty())return "검색할 내용을 알려 주세요.";
+        if((name.contains("지도")||name.contains("맵")||name.contains("maps"))&&!q.isEmpty()&&VoiceRequest.here(q))
+            return location(c);
         String enc=Uri.encode(q);
         Intent i=null;String label=null;
         if(name.contains("유튜브")||name.contains("youtube")){
@@ -446,6 +505,17 @@ final class PhoneTools {
         }else if(name.contains("인터넷")||name.contains("브라우저")||name.contains("크롬")||name.contains("chrome")){
             i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.startsWith("http")?q:"https://www.google.com/search?q="+enc));
             label="브라우저";
+        }
+        if(i==null&&!name.isEmpty()&&!q.isEmpty()&&act.equals("search")){
+            Intent launch=Commands.resolve(c,app);
+            if(launch!=null&&launch.getComponent()!=null){
+                Intent search=new Intent(Intent.ACTION_SEARCH).setPackage(launch.getComponent().getPackageName())
+                        .putExtra(android.app.SearchManager.QUERY,q);
+                if(search.resolveActivity(c.getPackageManager())!=null){
+                    i=search;
+                    label=app+" 검색";
+                }
+            }
         }
         if(i==null){
             android.util.Log.w("LiveTools","app_action unresolved -> "+(app==null?"":app));

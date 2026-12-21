@@ -163,10 +163,14 @@ final class Commands {
    android.util.Log.i("MaMaCmd","local weather");
    return PhoneTools.weather(service);
   }
-  if(q.contains("현재위치")||q.contains("내위치")||q.contains("지금위치")||q.contains("여기어디")||q.contains("지금어디")
-     ||q.matches("^(여기|지금|현재|내가)?어디(야|인지|에있어|있어|요)?(줘|요)?$")){
+  if(VoiceRequest.here(q)){
    android.util.Log.i("MaMaCmd","local location");
    return PhoneTools.location(service);
+  }
+  String place=VoiceRequest.place(raw);
+  if(!place.isEmpty()){
+   android.util.Log.i("MaMaCmd","local place search");
+   return PhoneTools.searchPlace(service,place);
   }
   if(q.contains("환율")||q.contains("환전")||q.contains("원화로")||q.contains("원으로바\uAFD4")){
    String code=null;
@@ -194,6 +198,14 @@ final class Commands {
    }catch(Exception ignored){}
    return "손전등을 제어할 수 없습니다.";
   }
+  if(q.matches("(음악|노래|뮤직|삼성뮤직)(을|를)?(좀)?(틀어|들려|재생해|시작해)(줘|주세요)?")){
+   android.util.Log.i("MaMaCmd","local music play");
+   return PhoneTools.playMusic(service,"");
+  }
+  if(q.matches(".+(노래|음악)(을|를)?(틀어|들려|재생해)(줘|주세요)?")){
+   String song=raw.replaceFirst("(노래|음악) *(을|를)? *(틀어|들려|재생해) *(줘|주세요)?$","").trim();
+   return PhoneTools.playMusic(service,song);
+  }
   if(StopWord.pauseMusic(q)||q.equals("일시정지"))return PhoneTools.pauseMusic(service);
   if(q.contains("다음곡")||q.contains("이전곡")||q.contains("음악멈춰")||q.contains("일시정지")||q.contains("음악재생")||q.contains("음악재개")){
    android.util.Log.i("MaMaCmd","local media_control");
@@ -201,10 +213,12 @@ final class Commands {
   }
   if(q.matches(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*(검색|찾아).*(줘|주세요|해줘)?$")){
    android.util.Log.i("MaMaCmd","local app_action search -> "+q);
-   String app=q.replaceFirst(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*","$1");
-   String key=q.replaceFirst(".*(검색|찾아)(줘|주세요|해줘)?$","").replaceFirst(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저)(에서|에|으로|로)?","").replaceFirst("^(에서|에|을|를|은|는)","").trim();
+   String app=q.replaceFirst("^.*?(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*","$1");
+   String key=q.substring(q.indexOf(app)+app.length()).replaceFirst("^(에서|에|으로|로)","").replaceFirst("(을|를)?(검색|찾아)(해)?(줘|주세요)?$","").trim();
    if(!key.isEmpty())return PhoneTools.appAction(service,app,"search",key);
   }
+  var inApp=java.util.regex.Pattern.compile("^(.{1,24}?)에서(.+?)(?:을|를)?검색(?:해)?(?:줘|주세요)?$").matcher(q);
+  if(inApp.matches())return PhoneTools.appAction(service,inApp.group(1),"search",inApp.group(2));
   Integer sec=LocalTimer.seconds(raw);
   if(sec!=null){
    if(sec==0)return "타이머는 1초에서 24시간 사이로 말씀해 주세요.";
@@ -214,7 +228,7 @@ final class Commands {
   }
   if(q.matches(".*(닫아|종료해|종료|홈으로|나가)(줘|주세요)?"))return PhoneTools.home(service);
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
-   String dest=q.replaceFirst(".*(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
+   String dest=q.replaceFirst("(까지|으로|로)?(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
    android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
    return PhoneTools.navigate(service,dest);
   }else if(q.matches(".*(찾아|검색해|검색)(줘|주세요)?$")){

@@ -507,7 +507,7 @@ final class GlassesLink {
 
     String address() { return address; }
 
-    boolean busy(){return gatt!=null||camera!=null&&camera==HeyCyanSdk.active();}
+    boolean busy(){return gatt!=null||HeyCyanSdk.startingNow()||camera!=null&&camera==HeyCyanSdk.active();}
     void close() {
         if(camera!=null){camera.close();camera=null;}
         main.removeCallbacksAndMessages(null);
