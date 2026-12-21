@@ -146,6 +146,10 @@ public class Listen extends Service {
   for(AudioDeviceInfo d:routes){
    if(d.getId()!=current&&d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&allowedOutput(d))return d;
   }
+  // 안경이 빠진 뒤 남은 통화 장치가 폰 스피커 하나뿐이면 그것으로 계속 듣는다.
+  for(AudioDeviceInfo d:routes){
+   if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&allowedOutput(d))return d;
+  }
   return null;
  }
  private void chooseMicFor(AudioManager audio,AudioDeviceInfo route){
@@ -279,7 +283,10 @@ public class Listen extends Service {
     waitingWake=false;
     state="통화 장치 연결 중";failure="통화 장치 연결 실패 · 기기에서 마이크를 다시 선택하세요";
     int id=intent.getIntExtra("device",-1);
-    var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==id).findFirst().orElseThrow(Lost::new);
+    AudioDeviceInfo route=null;
+    for(AudioDeviceInfo d:audio.getAvailableCommunicationDevices())if(d.getId()==id){route=d;break;}
+    // 안경이 꺼졌거나 배터리가 나가면 다른 무선 장치 → 폰 스피커/마이크로 대체한다.
+    if(route==null){AudioDeviceInfo alt=failoverRoute(audio,id,backupOut);if(alt==null)throw new Lost();id=alt.getId();route=alt;chooseMicFor(audio,alt);logEvent("Live 장치 대체 · "+alt.getProductName());}
     audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
@@ -351,7 +358,8 @@ public class Listen extends Service {
     while(!stopped){try{
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
-    if(route==null)throw new Lost();
+    // 안경이 없어도 프로그램이 멈추지 않게 다른 무선 → 폰 스피커로 대체해 계속 듣는다.
+    if(route==null){AudioDeviceInfo alt=failoverRoute(audio,requested,alternate);if(alt==null)throw new Lost();id=alt.getId();route=alt;chooseMicFor(audio,alt);logEvent("호출어 장치 대체 · "+alt.getProductName());}
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id))throw new Lost();
