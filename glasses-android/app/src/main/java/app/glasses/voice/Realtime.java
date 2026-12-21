@@ -18,6 +18,7 @@ final class Realtime extends WebSocketListener {
     private static final String GREET="안녕";
     private final BlockingQueue<byte[]> output = new ArrayBlockingQueue<>(80);
     private volatile boolean ready, done, interrupt;
+    private volatile String interruptWhy="";
     private volatile String result = "대화 종료";
     private volatile long activity;
     private volatile WebSocket socket;
@@ -389,14 +390,14 @@ final class Realtime extends WebSocketListener {
                     boolean st=streamingNow();
                     scene.tool();
                     pendingPhotos.incrementAndGet();
-                    if(!st){output.clear();interrupt=true;}
+                    if(!st){output.clear();interrupt=true;interruptWhy="촬영 대기";Listen.logEvent("Live 촬영 대기 · 출력큐 비움 · 턴 "+turn);}
                 }
                 tools.execute(()->handleTools(ws,calls,id));
             }
             JSONObject content=event.optJSONObject("serverContent");
             if(type.equals("input_audio_buffer.speech_started")||content!=null&&content.optBoolean("interrupted")){
                 int queued=output.size();
-                output.clear(); interrupt=true; publish(true);
+                output.clear(); interrupt=true; interruptWhy="서버 끼어들기"; publish(true);
                 Listen.logEvent("Live 끼어들기 신호 수신 · "+(type.isEmpty()?"serverContent.interrupted":type)+" · 출력대기 "+queued+" · 턴 "+turn);
             }
             // 서버가 돌려주는 전사문을 대화 화면에 남긴다.
@@ -537,7 +538,7 @@ final class Realtime extends WebSocketListener {
                     return "대화 시간 종료";
                 }
                 if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();
-                    Listen.logEvent("Live 끼어들기 처리 · 출력큐/스피커 비움 · 턴 "+turn);}
+                    Listen.logEvent("Live 버퍼 비움 처리 · "+interruptWhy+" · 출력큐/스피커 비움 · 턴 "+turn);}
                 if(playing==null){playing=output.poll();offset=0;}
                 if(playing!=null){
                     int count=speaker.write(playing,offset,playing.length-offset,AudioTrack.WRITE_NON_BLOCKING);
@@ -549,8 +550,12 @@ final class Realtime extends WebSocketListener {
                 int size=mic.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
                 if(size<0){Listen.logEvent("Live 녹음 오류 · 코드 "+size);return "녹음 오류";}
                 if(size>0&&firstMic==0){firstMic=now;Listen.logEvent("Live 첫 마이크 프레임 · "+(now-start)+"ms");}
-                boolean paused=pendingPhotos.get()>0;
-                if(paused&&photoPaused&&now-photoSince>60000){
+                boolean waitingPhoto=pendingPhotos.get()>0;
+                if(waitingPhoto&&photoSince==0)photoSince=now;
+                if(!waitingPhoto)photoSince=0;
+                // 촬영 응답이 없어도 음성 전송을 계속 막지 않는다 · 3초만 멈춘다.
+                boolean paused=waitingPhoto&&now-photoSince<3000;
+                if(waitingPhoto&&now-photoSince>60000){
                     Listen.logEvent("사진 처리 시간 초과 · 로컬 호출 대기로 복귀");
                     fail("사진 처리 시간 초과");break;
                 }
@@ -567,7 +572,7 @@ final class Realtime extends WebSocketListener {
                     Listen.state="라이브 중지";
                     return "라이브 중지";
                 }
-                if(size>0&&pendingPhotos.get()==0){
+                if(size>0&&!paused){
                     for(int i=1;i<size;i+=2)if(Math.abs((frame[i]<<8)|(frame[i-1]&255))>1400){heard=activity=now;break;}
                     String data=Base64.encodeToString(frame,0,size,Base64.NO_WRAP);
                     JSONObject packet=gpt?obj("type","input_audio_buffer.append","audio",data)
