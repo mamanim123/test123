@@ -50,15 +50,52 @@ bc | cmd(1) | len(2, LE) | seq(2, LE) | payload(len)
 
 ### 아직 확정 못 한 것
 
-- **안경 버튼 단독 이벤트**: 덤프의 `bc 73 kind=0x02` 2건은 모두 앱이 `02 01 01` 을 보낸 2.3초 뒤에 왔다. 앱 명령 없이 오는 버튼 알림은 이번 덤프에서 구분하지 못했다.
-- **LED 끄기·볼륨·버튼 재할당·셔터음 제거**의 정확한 바이트: `bc 48` payload `02 01/02 02/02 03` 후보만 확인(값의 뜻은 미확정, `info.settings.status: "unknown"`).
+- **안경 버튼 단독 이벤트**: 덤프의 `bc 73 kind=0x02` 5건은 모두 앱이 `02 01 01` 을 보낸 2.2~2.3초 뒤에 왔다. 앱 명령 없이 오는 버튼 알림은 이번 덤프에서 구분하지 못했다.
+- **LED 끄기·볼륨·버튼 재할당·셔터음 제거**의 정확한 바이트: `bc 48` payload `02 01/02 02/02 03` 후보만 확인(값의 뜻은 미확정, `info.settings.status: "unknown"`). 5개 세션 모두 값이 동일해 **읽기 전용 폴링**으로 보인다(값을 바꿔 쓰는 장면이 덤프에 없었다).
 - 다음 확인: ① 앱을 `am force-stop` 한 상태에서 버튼만 눌러 같은 덤프를 뜨면 앱 명령 없는 버튼 이벤트가 보인다 ② 공식 앱에서 LED/볼륨을 하나 바꿀 때 `bc 48` payload 변화를 비교한다.
+
+### ★ 촬영이 거부되는 진짜 조건을 찾았다 (촬영 10건 전수 추적)
+
+덤프의 촬영 명령 `02 01 01` **10건 중 5건만 성공**했다. 성공과 실패가 **안경 응답 바이트로 정확히 갈린다**.
+
+| 결과 | 안경 응답(payload) | 알림 kind 0x02 | JPEG |
+|---|---|---|---|
+| ✅ 성공 5건 | `02 01 06 ff ff` | +2.19~2.32초 | 73~88페이지 |
+| ❌ 실패 5건 | **`03`** (1바이트) | 없음 | 없음 |
+
+**원인: 안경 연결 핸드셰이크(`bc 72 / 71 / 43 / 42 / 51`)가 끝나기 전에는 촬영을 거부한다.**
+
+```
++273.35s  실패  응답 03            ← 핸드셰이크 이전
++278.35s  실패  응답 03
++300.23s  실패  응답 03
++305.24s  실패  응답 03
++686.12s  실패  응답 03
++697.87s ~ +698.79s   bc 72 → 71 → 43 → 42 → 51  (핸드셰이크 1초)
++726.75s  성공  응답 02 01 06 ff ff  → +2.32s 알림 → JPEG 73페이지
++799.37s  성공  (이후 4건 모두 성공)
+```
+
+- 실패 5건은 전부 핸드셰이크 **이전**(+273~+686초), 성공 5건은 전부 **이후**(+726~+3030초)다. 예외 없음.
+- 실패 시 앱은 `02 01 06 02 02`(비전 모드)를 촬영 직전에 보냈고, 안경은 촬영 명령에 **`03`** 만 돌려줬다. `bc 73` 알림도 JPEG 페이지도 하나도 오지 않았다.
+- 우리 `HeyCyanSdk.capture()` 는 `vision` → 250ms → `shutter` 순서로 보내는데, 덤프의 성공 사례도 정확히 같은 순서(`02 01 06 02 02` → 250ms → `02 01 01`)다. 즉 **명령 순서는 맞고, 핸드셰이크 완료 시점이 관건**이다.
+- 우리 코드의 `if (rsp.getDataType() == 0 && rsp.getErrorCode() == 1) failPhoto("안경이 촬영을 거부했습니다")` 는 이 `err=1` 경우다. README V5.78 절의 "스트리밍과 음성을 끈 뒤 별도 셔터 시험에서도 `err=1` 과 촬영 거부가 기록됐다" 가 **바로 이 상태**로 보인다.
+- ⚠️ **미확정**: 핸드셰이크를 누가 시작하는지(공식 앱이 연결 직후 스스로 보내는지, 안경이 요구하는지)는 이 덤프만으로 알 수 없다. `bc 72` 는 268바이트 페어링/키 교환(`02 02 08 01 …`)이고 `bc 71` 은 ASCII 타임스탬프(`179764089772723228`)다. 우리 SDK(`com.oudmon` HeyCyan SDK)가 이 핸드셰이크를 하는지는 **아직 확인하지 못했다**.
+- 재현/검증 스크립트: `snoop/apk/snoop/analyze-button2.cjs`(시간정렬·버튼 후보), `analyze-shot-pairs.cjs`(촬영 10건 전수 추적), `analyze-shot-fail.cjs`(성공·실패 조건), `analyze-fail-context.cjs`(실패 순간 원문 문맥).
 
 ### 함께 갱신한 파일
 
-- `devices/protocols.json` — `info.frame`(프레임 구조·ATT 핸들), `info.settings`(bc 48 후보), `info.photoTimeline`(촬영 타임라인) 추가. 기존 `snapshot`·`photo` 값은 그대로 두었다.
+- `devices/protocols.json` — `info.frame`(프레임 구조·ATT 핸들), `info.settings`(bc 48 후보), `info.photoTimeline`(촬영 타임라인 + **`ackOk`/`ackFail`/`needsHandshake`/`failEvidence`** 추가). 기존 `snapshot`·`photo` 값은 그대로 두었다.
 - `snoop/apk/snoop/cmd-summary.cjs` — `bc XX` 명령 집계 도구 신규.
-- 검증: `tests/test_profiles.py` 8건 통과.
+- `snoop/apk/snoop/analyze-button2.cjs` · `analyze-shot-pairs.cjs` · `analyze-shot-fail.cjs` · `analyze-fail-context.cjs` — 이번 분석 스크립트 4개 신규.
+- 검증: `tests/test_profiles.py` **8건 통과**, `devices/protocols.json` 파싱 정상.
+
+### 빌드 상태 (2026-12-22 15시 기준)
+
+- **최신 빌드는 V5.78 (`versionCode` 218)** — 오늘 14:38 산출. `빌드 파일/V5.78/MaMa-AI.apk`(240,092,312 bytes) · `MaMa-AI-Live.apk`(240,092,340 bytes) 존재.
+- 실기(SM-G977N) `app.glasses.voice.fieldtest` **versionName 5.78 / versionCode 218**, 설치 시각 14:39:08. 기본 앱 `app.glasses.voice` 는 V5.21(161) 그대로.
+- **이번 덤프 분석(15:14) 이후에는 빌드하지 않았다.** 이번 작업은 조사·문서·프로토콜 JSON만 고쳤고 앱 소스(`*.java`)는 손대지 않았다(APK 14:38 이후 수정된 java 파일 0개).
+
 
 ## Android V5.78 (218) · 마이크와 스피커 자동 전환 · 2026-12-22
 
