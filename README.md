@@ -1,5 +1,47 @@
 # MaMa-AI
 
+## ★★ 사진 인식(분석) 작업 방법 · V5.76 확인
+
+### 1. 경로 (건드리면 인식이 깨진다)
+
+| 단계 | 위치 | 확인 |
+|---|---|---|
+| 촬영·수신 | `HeyCyanSdk.takeSelected()` (BLE `0xFD` 20패킷, JPEG `FF D8 FF`+`FF D9`) | `썸네일 수신 · … 384x288` → `사진 저장 완료` |
+| Live 프레임 | `GlassesVideo.image()` → `Realtime.pushGlassesFrame(data, now)` → `LiveFrames.fresh(glasses, now)` (3초 이내만) | `안경 Wi-Fi 프레임 분석 · 수신 후 …ms` |
+| Live 분석 | `Realtime.photo()` → `captureAndAnalyze()` → `Cloud.ask(1, visionModel, secret, prompt, jpeg)` | `사진 #N 분석 …ms` |
+| 일반 사진 질문 | `PhotoQuestion.ask()` → `Cloud.ask(1, model, key, prompt, base64)` | 대화 화면 답변 |
+
+### 2. 실기 확인 결과 (V5.76, fieldTest)
+- 안경 촬영 사진(32,464자 base64, 384×288 JPEG)을 `photoAsk` 경로로 보내면 **정상 설명**: “모니터와 다양한 소품들이 놓여 있는 책상 위 풍경 … 테라(TERRA) 맥주 캔 …”
+- 즉 **이미지 자체와 Gemini 비전 분석은 정상**이다.
+- 사진 촬영·수신도 `썸네일 수신 · 24140 bytes · 24패킷 · 24/24 · MIME image/jpeg · 384x288` → 저장 완료.
+
+### 3. Live 경로에서 “사진을 인식하지 못한다”가 생기는 지점
+1. `analyzedTurn==id` 이면 `photo()`가 **이전 결과를 그대로 돌려준다**(`return analysis`). 그 턴의 촬영이 실패·취소돼 `analysis`가 `{"error":…}`로 남아 있으면, 같은 턴에서 다시 부른 `take_photo`도 **재촬영 없이 같은 오류**를 받는다. → 실패 시 `analyzedTurn`을 초기화하도록 수정.
+2. 스트리밍 중에는 `take_photo`가 촬영하지 않고 `streamingNow()&&!Main.glassesSelected(appContext)` 분기로 빠진다. 안경 선택 상태에서는 `currentFrame()`(3초 이내 프레임)을 쓰므로 **스트리밍이 끊겼거나 3초 이상 오래된 프레임이면 `snapshot==null`** → BLE 촬영으로 전환된다.
+3. `Realtime.run()`의 첫 질문은 `question`이 있을 때만 `heard/scene.hear`에 들어간다. 음성 전사가 비어 있으면 `scene.waiting()`이 false라 `recoverScene`가 돌지 않는다.
+4. `visionModel`은 `Main.java`의 `MODELS`/`visionModel` extra로 들어온다. 값이 비면 `gemini-2.5-flash` 기본값을 쓴다. Cloud가 `연결 오류 N`을 반환하면 `사진 분석 연결 오류 N`으로 실패 처리된다.
+
+### 4. 사진 인식 시험 절차 (USB 디버깅)
+```powershell
+adb shell am force-stop app.glasses.voice
+adb shell am force-stop app.glasses.voice.fieldtest
+adb shell monkey -p app.glasses.voice.fieldtest -c android.intent.category.LAUNCHER 1
+Start-Sleep -Seconds 22
+# WebView CDP 연결 후
+node cdp-eval.cjs "(async()=>{const s=await window.Cam.capture(true);window.__shot=s;return 'len='+s.data.length})()"
+node cdp-eval.cjs "(MyAI.post(JSON.stringify({action:'photoAsk',prompt:'사진에 보이는 내용을 한국어로 설명하세요.',image:window.__shot.data})),'sent')"
+# 15~20초 뒤
+node cdp-eval.cjs "document.querySelector('#answer p')?.textContent?.slice(0,200)"
+adb logcat -d | Select-String "PhoneSetup|연결 오류|사진 #|LiveTools"
+```
+
+## Android V5.76 (216) · RTSP 인터리브 파싱 보강 · 2026-12-22
+
+- `RtspVideo.read()`에서 `$`가 아닌 바이트가 오면 무조건 `response()`로 넘겨 `RTSP/1.0 200`이 아니면 즉시 `IOException`으로 스트림이 죽었다. 이제 `RTSP/`로 시작할 때만 `response()`를 호출하고 나머지 바이트는 건너뛴다.
+- 실기: 스트리밍 90초 이상 유지(`MyAI.glassesStreaming()`=true, 종료 로그 없음), 중지 정상, 사진 촬영 24/24 패킷 24,140B 저장 성공.
+- 사진 인식: 안경 JPEG을 `photoAsk`로 보내 정상 설명 확인. Live `photo()`의 `analyzedTurn` 실패 시 초기화 추가.
+
 ## ★★ 스트리밍 작업 방법 (V5.75 확정 · 건드리면 다른 기능이 깨지므로 순서 준수)
 
 스트리밍은 **Wi-Fi Direct(P2P) → 안경이 BLE `0x08` 로 영상 IP 통보 → RTSP(`:8554/ch0`) 수신 → MediaCodec 디코딩** 순서다. 아래 값을 바꾸면 촬영·호출어·Live 오디오가 같이 깨질 수 있으므로 한 번에 하나씩만 바꾸고 실기 로그로 확인한다.
