@@ -272,7 +272,7 @@ final class Realtime extends WebSocketListener {
                         }
                         case "get_location" -> obj("result",PhoneTools.location(appContext));
                         case "convert_currency" -> obj("result",PhoneTools.convertCurrency(appContext,args==null?0:args.optDouble("amount",0),args==null?"":args.optString("currency")));
-                        case "get_weather" -> obj("result",PhoneTools.weather(appContext));
+                        case "get_weather" -> obj("result",PhoneTools.weather(appContext,args==null?"":args.optString("area")));
                         case "start_stream" -> { Main.streamVoice(true); yield obj("result","안경 영상 스트리밍을 시작합니다."); }
                         case "stop_stream" -> { Main.streamVoice(false); yield obj("result","안경 영상 스트리밍을 멈췄습니다."); }
                         case "get_datetime" -> obj("local",PhoneTools.now());
@@ -350,7 +350,7 @@ final class Realtime extends WebSocketListener {
             if(!gpt){
                 JSONObject config=setup.getJSONObject("setup");
                 String instructions="한국어로 짧게 답하세요. 사용자가 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 종료, 들어가처럼 대화를 끝내자고 하면 다른 말을 덧붙이지 말고 end_live를 호출하세요. 현재 휴대폰 시간 "+PhoneTools.now()+
-                    ". 현재 위치·주소는 get_location, 외화 원화 환산은 convert_currency, 지금 날씨·기온은 get_weather를 반드시 사용하세요."+ 
+                    ". 현재 위치·주소는 get_location, 외화 원화 환산은 convert_currency, 지금 날씨·기온은 get_weather를 반드시 사용하세요. 사용자가 지정한 지역은 area에 넣고 현재 위치 요청에서는 생략하세요. 측위 실패 원인을 추측하지 마세요."+
                     " 날짜와 요일은 get_datetime, 연결 기기와 배터리는 get_devices, 앱 실행은 open_app, 전화는 dial_phone, 기억 저장('기억해', '저장해 둬')은 save_memory, 기억 검색은 search_memory 도구를 반드시 사용하세요."+
                     " 볼륨 조절·확인은 volume, 다음 곡·이전 곡·재생·정지는 media_control, 유튜브·지도·설정 등 앱 안에서의 열기·검색은 app_action 도구를 반드시 사용하세요."+
                     " 안경 영상 스트리밍을 켜 달라고 하면 start_stream, 끄거나 멈춰 달라고 하면 stop_stream을 호출하세요."+
@@ -388,7 +388,7 @@ final class Realtime extends WebSocketListener {
                     new JSONArray().put("app")));
                 functions.put(obj("name","get_location","description","현재 위치의 위도·경도와 주소를 확인한다. '지금 어디야', '여기가 어디', '어디 있는지 확인해 줘' 같은 현재 위치 요청에 사용"));
                 functions.put(obj("name","convert_currency","description","외화 금액을 원화로 환산한다. 금액(amount)과 ISO 통화 코드(currency, 예: KZT, USD, JPY)를 입력","parameters",obj("type","OBJECT","properties",obj("amount",obj("type","NUMBER"),"currency",obj("type","STRING")),"required",new JSONArray().put("amount").put("currency"))));
-                functions.put(obj("name","get_weather","description","현재 위치의 지금 기온·체감온도·하늘 상태를 조회한다. '날씨 어때', '추워', '더워' 같은 요청에 사용"));
+                functions.put(obj("name","get_weather","description","지금 날씨·기온·체감온도를 조회한다. 더워, 추워 같은 질문도 포함한다.","parameters",obj("type","OBJECT","properties",obj("area",prop("STRING","사용자가 지정한 지역명. 현 위치는 생략")))));
                 functions.put(obj("name","start_stream","description","안경 카메라 영상 스트리밍을 시작한다. '스트리밍 켜줘', '영상 보여줘', '안경 화면 켜줘' 같은 요청에 사용"));
                 functions.put(obj("name","stop_stream","description","안경 카메라 영상 스트리밍을 멈춘다. '스트리밍 꺼줘', '영상 멈춰', '영상 꺼줘' 같은 요청에 사용"));
                 functions.put(PhoneTools.definition("set_interpreter","연속 양방향 통역 전환. query에는 상대 언어명 또는 일반 대화로 돌아갈 때 off만 입력."));
@@ -586,7 +586,9 @@ final class Realtime extends WebSocketListener {
             }
             mic.startRecording();
             for(int i=0;i<30&&!service.routed(manager,id,mic);i++) Thread.sleep(100);
+            if(service.recovery.paired) speaker.setPreferredDevice(manager.getCommunicationDevice());
             speaker.play();
+            long outputMismatch=0;
             service.getSystemService(android.app.NotificationManager.class).notify(18,
                 service.notice((gpt?"GPT Realtime":"Gemini Live")+" · 음성 전송 중"));
             activity=SystemClock.elapsedRealtime();
@@ -617,24 +619,39 @@ final class Realtime extends WebSocketListener {
                     }
                 }
                 AudioDeviceInfo nextRoute=service.recovery.target(manager,id,false);
-                if(nextRoute!=null||!service.routed(manager,id,mic)){
+                var playingDevice=service.recovery.paired?speaker.getRoutedDevice():null;
+                if(playingDevice==null||playingDevice.getId()==id) outputMismatch=0;
+                else if(outputMismatch==0) outputMismatch=now;
+                if(nextRoute!=null||!service.routed(manager,id,mic)||outputMismatch!=0&&now-outputMismatch>=800){
                     Listen.logEvent("Live 오디오 경로 변경 · 복구 시도");
                     mic.stop();
+                    if(service.recovery.paired)speaker.pause();
                     boolean back=false;
                     // 안경이 빠져도 세션을 닫지 않는다 · 예비 출력 → 폰 스피커 순으로 3번까지 다시 잡는다.
                     for(int attempt=0;attempt<3&&!back&&!service.stopped;attempt++){
                         AudioDeviceInfo alt=nextRoute!=null?nextRoute:service.recovery.target(manager,id,true);
                         nextRoute=null;
-                        if(alt!=null&&service.reselect(manager,alt.getId())){
-                            service.follow(manager,alt);id=alt.getId();back=true;
-                            Listen.logEvent("Live 장치 대체 · "+alt.getProductName());break;
+                        if(alt!=null){
+                            id=alt.getId();
+                            if(service.reselect(manager,id)){
+                                service.follow(manager,alt);
+                                service.applyMic(manager,mic);mic.startRecording();
+                                for(int n=0;n<25&&!service.stopped&&!service.routed(manager,id,mic);n++)Thread.sleep(100);
+                                if(service.routed(manager,id,mic)){
+                                    if(service.recovery.paired){
+                                        speaker.setPreferredDevice(alt);
+                                        speaker.play();outputMismatch=0;
+                                    }
+                                    back=true;
+                                    Listen.logEvent("Live 장치 대체 · "+alt.getProductName());break;
+                                }
+                                mic.stop();
+                                Listen.logEvent("Live 마이크 불일치 · 다음 장치 확인");
+                            }
                         }
                         Thread.sleep(300);
                     }
                     if(!back){Listen.logEvent("Live 출력 복구 실패 · 3회 재시도");return "출력 연결 끊김";}
-                    service.applyMic(manager,mic);mic.startRecording();
-                    for(int n=0;n<25&&!service.stopped&&!service.routed(manager,id,mic);n++)Thread.sleep(100);
-                    if(!service.routed(manager,id,mic))return "마이크 불일치 · 기기 탭을 확인하세요";
                     continue;
                 }
                 if(now-start>=300000||now-activity>=120000){
@@ -652,6 +669,8 @@ final class Realtime extends WebSocketListener {
                     if(offset==playing.length)playing=null;
                 }
                 int size=mic.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
+                boolean silenced=service.silenced(mic);
+                if(silenced&&size>0)size=0;
                 if(size<0){Listen.logEvent("Live 녹음 오류 · 코드 "+size);return "녹음 오류";}
                 if(size==0)micZero++;else{micFrames++;micBytes+=size;if(now-spoken<350){micPlayFrames++;micPlayBytes+=size;}
                     for(int i=1;i<size;i+=2){int a=Math.abs((frame[i]<<8)|(frame[i-1]&255));if(a>micPeak)micPeak=a;if(now-spoken<350&&a>micPlayPeak)micPlayPeak=a;}}
@@ -698,7 +717,7 @@ final class Realtime extends WebSocketListener {
                 if(now-micReport>=5000){micReport=now;Listen.logEvent("Live 마이크 전송량 · 5초 "+micFrames+"프레임 "+micBytes+"B · 재생중 "+micPlayFrames+"프레임 "+micPlayBytes+"B · 피크 "+micPeak+" / 재생중 피크 "+micPlayPeak+" · 빈읽기 "+micZero);micFrames=0;micBytes=0;micPlayFrames=0;micPlayBytes=0;micZero=0;micPeak=0;micPlayPeak=0;
                     // 무음은 장치 이탈의 근거가 아니다. 실제 경로 변경은 routed 검사에서 처리한다.
                 }
-                Listen.state=!phase.isEmpty()?phase:now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
+                Listen.state=silenced?"마이크 무음 처리 · 다른 앱의 녹음을 종료하세요":!phase.isEmpty()?phase:now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
                 Thread.sleep(20);
             }
             return result;

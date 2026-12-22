@@ -11,6 +11,38 @@ import java.util.concurrent.*;
 public class Listen extends Service {
  static volatile boolean automatic,streaming,waitingWake;
  private static volatile Listen current;
+ private volatile int[] activePorts;
+ static JSONObject showActivePorts(JSONObject data) throws org.json.JSONException {
+  Listen owner=current;
+  int[] ports=owner==null?null:owner.activePorts;
+  if(ports!=null&&active())data.put("device",ports[0]).put("micDevice",ports[1]);
+  return data;
+ }
+ final MapPlan places=new MapPlan();
+ volatile int musicMode;
+ static boolean classicHeadset(AudioDeviceInfo d){
+  return d!=null&&d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+ }
+ private AudioRecord musicMic(AudioManager audio,int min){
+  AudioRecord r=null;
+  try{
+   for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
+    if(d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC)continue;
+    r=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,
+       AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,min*2));
+    if(!r.setPreferredDevice(d))break;
+    r.startRecording();
+    for(int i=0;i<10&&!stopped;i++){
+     if(r.getRoutedDevice()!=null&&r.getRoutedDevice().getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC)return r;
+     SystemClock.sleep(50);
+    }
+    break;
+   }
+  }catch(RuntimeException ignored){}
+  if(r!=null)r.release();
+  return null;
+ }
+
  private volatile CountDownLatch reading;
  static void stopReading(){
   Listen owner=current;
@@ -67,12 +99,45 @@ public class Listen extends Service {
    ||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST
    ||t==AudioDeviceInfo.TYPE_USB_DEVICE||t==AudioDeviceInfo.TYPE_WIRED_HEADSET||t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES||t==AudioDeviceInfo.TYPE_USB_HEADSET;
  }
- int backupOut=-1;
+ AudioRecovery recovery;
+ Intent routeIntent;
+ static final class RouteChange extends Lost {
+  final AudioDeviceInfo next;
+  RouteChange(AudioDeviceInfo next){this.next=next;}
+ }
+ void follow(AudioManager audio,AudioDeviceInfo route){
+  activePorts=null;
+  if(recovery.paired){
+   preferredMicId=recovery.inputId();
+   chosenInput=null;
+  }else{
+   chooseMicFor(audio,route);
+   int explicit=recovery.selectedMic(audio);
+   if(explicit>=0)preferredMicId=explicit;
+  }
+  routeIntent.putExtra("device",route.getId()).putExtra("micDevice",preferredMicId);
+ }
  private AudioDeviceInfo chosenInput;
  private long nextReport;
+ private boolean inputSilenced;
+ private AudioRecord checkedRecorder;
+ private long nextSilenceCheck;
+ boolean silenced(AudioRecord rec){
+  long now=SystemClock.elapsedRealtime();
+  if(checkedRecorder!=rec||now>=nextSilenceCheck){
+   checkedRecorder=rec;nextSilenceCheck=now+400;
+   var config=rec.getActiveRecordingConfiguration();
+   boolean muted=config!=null&&config.isClientSilenced();
+   if(muted!=inputSilenced)logEvent(muted?"마이크 사용 불가 · 다른 앱의 녹음 또는 시스템 설정 확인":"마이크 무음 처리 해제");
+   inputSilenced=muted;
+  }
+  return inputSilenced;
+ }
  volatile int preferredMicId=-1;
  void applyMic(AudioManager a,AudioRecord rec){
-  if(preferredMicId<0||rec==null)return;
+  if(rec==null)return;
+  if(recovery.paired&&rec.getPreferredDevice()!=null)rec.setPreferredDevice(null);
+  if(preferredMicId<0)return;
   chosenInput=AudioProbe.input(a,preferredMicId);
   if(chosenInput!=null&&!rec.setPreferredDevice(chosenInput))logEvent("마이크 선택 거부 · 실제 입력 확인 중");
  }
@@ -107,8 +172,17 @@ public class Listen extends Service {
  boolean routed(AudioManager a,int id,AudioRecord rec){
   var in=rec.getRoutedDevice();var out=a.getCommunicationDevice();
   boolean valid=preferredMicId<0?in!=null:AudioProbe.matches(chosenInput,in);
+  if(recovery.paired&&valid){
+   valid=in!=null&&out!=null&&in.getId()==preferredMicId&&
+       (bluetooth(out)?bluetooth(in)&&(!AudioPairs.valid(out.getAddress())||!AudioPairs.valid(in.getAddress())
+         ||out.getAddress().equalsIgnoreCase(in.getAddress())):in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC);
+  }
   if(SystemClock.elapsedRealtime()>=nextReport){
    nextReport=SystemClock.elapsedRealtime()+350;
+   if(valid&&in!=null&&out!=null&&out.getId()==id){
+    int[] ports=activePorts;
+    if(ports==null||ports[0]!=id||ports[1]!=in.getId())activePorts=new int[]{id,in.getId()};
+   }else activePorts=null;
    AudioProbe.actual=(valid&&out!=null&&out.getId()==id?"":"경로 불일치 · ")+"입력: "+AudioProbe.name(in)+" / 통화 출력: "+AudioProbe.name(out);
   }
   if(!valid||out==null||out.getId()!=id)return false;
@@ -131,35 +205,19 @@ public class Listen extends Service {
   else logEvent("오디오 장치 재연결 실패");
   return ok;
  }
- AudioDeviceInfo failoverRoute(AudioManager audio,int current,int configured){
-  var routes=audio.getAvailableCommunicationDevices();
-  if(configured>=0&&configured!=current){
-   for(AudioDeviceInfo d:routes)if(d.getId()==configured&&allowedOutput(d))return d;
-  }
-  for(AudioDeviceInfo d:routes){
-   int t=d.getType();
-   boolean wireless=bluetooth(d)||t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||
-    t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST;
-   if(d.getId()!=current&&wireless&&allowedOutput(d))return d;
-  }
-  // 다른 무선 장치가 없으면 폰 스피커로라도 이어서 듣는다.
-  for(AudioDeviceInfo d:routes){
-   if(d.getId()!=current&&d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&allowedOutput(d))return d;
-  }
-  // 안경이 빠진 뒤 남은 통화 장치가 폰 스피커 하나뿐이면 그것으로 계속 듣는다.
-  for(AudioDeviceInfo d:routes){
-   if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER&&allowedOutput(d))return d;
-  }
-  return null;
- }
  void chooseMicFor(AudioManager audio,AudioDeviceInfo route){
-  AudioDeviceInfo fallback=null;
+  AudioDeviceInfo fallback=null,onlyWireless=null;
+  int wirelessCount=0;
   for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
    if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC&&fallback==null)fallback=d;
+   if(bluetooth(d)){onlyWireless=d;wirelessCount++;}
    if(bluetooth(route)&&bluetooth(d)&&!route.getAddress().isEmpty()&&
       route.getAddress().equalsIgnoreCase(d.getAddress())){
     preferredMicId=d.getId();chosenInput=d;return;
    }
+  }
+  if(bluetooth(route)&&wirelessCount==1&&(route.getAddress().isEmpty()||onlyWireless.getAddress().isEmpty())){
+   preferredMicId=onlyWireless.getId();chosenInput=onlyWireless;return;
   }
   if(fallback!=null){preferredMicId=fallback.getId();chosenInput=fallback;}
   else {preferredMicId=-1;chosenInput=null;}
@@ -229,8 +287,16 @@ public class Listen extends Service {
     main.postDelayed(this,3300000L);
    }},3300000L);
    AudioProbe.actual="장치 확인 중";
-   backupOut=intent.getIntExtra("backup",-1);
+   musicMode=intent.getIntExtra("musicMode",1);
+   routeIntent=intent;
+   recovery=new AudioRecovery(this,audio,intent);
    preferredMicId=intent.getIntExtra("micDevice",-1);
+   if(recovery.paired){
+    musicMode=2;
+    var initial=recovery.initial(audio);
+    if(initial==null){state="사용 가능한 통화 장치 없음";return;}
+    follow(audio,initial);
+   }
    int provider=intent.getIntExtra("provider",0);
    boolean once=intent.getBooleanExtra("once",false);
    boolean camera=intent.getBooleanExtra("camera",false);
@@ -263,11 +329,22 @@ public class Listen extends Service {
     AudioDeviceInfo route=null;
     for(AudioDeviceInfo d:audio.getAvailableCommunicationDevices())if(d.getId()==id){route=d;break;}
     // 안경이 꺼졌거나 배터리가 나가면 다른 무선 장치 → 폰 스피커/마이크로 대체한다.
-    if(route==null){AudioDeviceInfo alt=failoverRoute(audio,id,backupOut);if(alt==null)throw new Lost();id=alt.getId();route=alt;chooseMicFor(audio,alt);logEvent("Live 장치 대체 · "+alt.getProductName());}
+    if(route==null){AudioDeviceInfo alt=recovery.target(audio,id,true);if(alt==null)throw new Lost();id=alt.getId();route=alt;follow(audio,alt);logEvent("Live 장치 대체 · "+alt.getProductName());}
     audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
-    if(!audio.setCommunicationDevice(route))throw new Lost();
-    for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
-    if(!selected(audio,id)||stopped)throw new Lost();
+    if(recovery.paired){
+     boolean connected=false;
+     for(int attempt=0;attempt<3&&!stopped;attempt++){
+      if(reselect(audio,id)){connected=true;break;}
+      var alt=recovery.target(audio,id,true);
+      if(alt==null)break;
+      id=alt.getId();follow(audio,alt);
+     }
+     if(!connected||stopped)throw new Lost();
+    }else{
+     if(!audio.setCommunicationDevice(route))throw new Lost();
+     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
+     if(!selected(audio,id)||stopped)throw new Lost();
+    }
     String question=nextQuestion==null?"":nextQuestion;
     nextQuestion="";
     failure="실시간 대화 마이크 준비 실패";
@@ -321,11 +398,13 @@ public class Listen extends Service {
 
     int id=intent.getIntExtra("device",-1);String name=intent.getStringExtra("alias");String localName=intent.getStringExtra("localAlias");if(localName==null||localName.isEmpty())localName="비서";failure="안경 통화 장치 선택 실패";
     if(stopped)return;audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
-    int alternate=intent.getIntExtra("backup",-1);
     StopWord.WakeGate wakeGate=new StopWord.WakeGate();
     // 호출어 대기 중 무슨 일이 있었는지 주기적으로 요약한다.
     // 예전에는 승인/후보무시만 로그가 남아 "아예 못 들었다"와 "들었는데 버렸다"를 구분할 수 없었다.
     int wakeAccepted=0,wakeRejected=0,wakeEmpty=0,wakeOther=0,wakeZero=0,wakeBlip=0,wakeZeroStreak=0,wakeRevive=0;
+    MusicGate gate=new MusicGate();
+    long nextMusicCheck=0;
+    boolean musicBreak=false;
     long wakeBytes=0,digitalSilence=0,lastRestart=0;
     int wakePeak=0;
     long wakeReportAt=SystemClock.elapsedRealtime()+60000;
@@ -333,7 +412,7 @@ public class Listen extends Service {
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
     // 안경이 없어도 프로그램이 멈추지 않게 다른 무선 → 폰 스피커로 대체해 계속 듣는다.
-    if(route==null){AudioDeviceInfo alt=failoverRoute(audio,requested,alternate);if(alt==null)throw new Lost();id=alt.getId();route=alt;chooseMicFor(audio,alt);logEvent("호출어 장치 대체 · "+alt.getProductName());}
+    if(route==null){AudioDeviceInfo alt=recovery.target(audio,requested,true);if(alt==null)throw new Lost();id=alt.getId();route=alt;follow(audio,alt);logEvent("호출어 장치 대체 · "+alt.getProductName());}
     if(!audio.setCommunicationDevice(route))throw new Lost();
     for(int i=0;i<100&&!stopped&&!selected(audio,id);i++)Thread.sleep(100);
     if(!selected(audio,id))throw new Lost();
@@ -359,7 +438,50 @@ public class Listen extends Service {
        logEvent("호출어 대기 상태 · 승인 "+wakeAccepted+" · 후보무시 "+wakeRejected+" · 텍스트없음 "+wakeEmpty+" · 비호출어 "+wakeOther+" · 입력0 "+wakeZero+" · 흔들림 "+wakeBlip+" · 재생성 "+wakeRevive+" · PCM "+wakeBytes+"B · 피크 "+wakePeak);
        wakeBytes=0;wakePeak=0;
       }
-      if(!routed(audio,id,rec)){
+      long checkTime=SystemClock.elapsedRealtime();
+      if(rec!=null&&!musicBreak&&silenced(rec)){
+       if(waitingWake){decoder.reset();utterance.reset();}
+       waitingWake=false;firstWakeFrame=true;activePorts=null;
+       state="마이크 무음 처리 · 다른 앱의 녹음을 종료하세요";
+       rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);
+       Thread.sleep(40);continue;
+      }
+      if(waitingWake&&!musicBreak){
+       AudioDeviceInfo next=recovery.target(audio,id,false);
+       if(next!=null)throw new RouteChange(next);
+      }
+      if(automatic&&classicHeadset(route)&&musicMode!=2&&checkTime>=nextMusicCheck){
+       nextMusicCheck=checkTime+300;
+       boolean suspend=gate.update(audio.isMusicActive(),checkTime);
+       if(suspend!=musicBreak){
+        waitingWake=false;firstWakeFrame=true;
+        rec.release();rec=null;decoder.reset();utterance.reset();
+        digitalSilence=0;wakeZeroStreak=0;
+        if(suspend){
+         audio.clearCommunicationDevice();audio.setMode(AudioManager.MODE_NORMAL);changed=false;
+         voiceEvent("음악 음질 우선 · 통화 경로 해제");
+         if(musicMode==1)rec=musicMic(audio,min);
+         musicBreak=rec!=null;
+         state=musicBreak?"음악 재생 중 · 휴대폰 마이크 호출 대기":"음악 재생 중 · 호출 일시정지";
+         AudioProbe.actual=state;
+         getSystemService(NotificationManager.class).notify(18,notice(state));
+         if(musicBreak)continue;
+         while(!stopped&&gate.update(audio.isMusicActive(),SystemClock.elapsedRealtime()))Thread.sleep(400);
+        }
+        if(stopped)return;
+        if(rec!=null){rec.release();rec=null;}
+        voiceEvent("음악 종료 · 선택 장치 호출 대기 복귀");
+        continue outer;
+       }
+      }
+      if(musicBreak){
+       AudioDeviceInfo actual=rec.getRoutedDevice();
+       if(actual==null||actual.getType()!=AudioDeviceInfo.TYPE_BUILTIN_MIC){
+        rec.release();rec=null;waitingWake=false;state="음악 재생 중 · 호출 일시정지";
+        while(!stopped&&gate.update(audio.isMusicActive(),SystemClock.elapsedRealtime()))Thread.sleep(400);
+        continue outer;
+       }
+      }else if(!routed(audio,id,rec)){
        wakeBlip++;
        android.util.Log.w("VoiceService","마이크 경로 불일치 · 입력 재확인 및 인식기 초기화");
        waitingWake=false;firstWakeFrame=true;decoder.reset();utterance.reset();
@@ -378,10 +500,11 @@ public class Listen extends Service {
        wakeBytes+=size;wakePeak=Math.max(wakePeak,peak);
        digitalSilence=peak==0?digitalSilence+size:0;
       }
-      boolean stalled=automatic&&digitalSilence>=32000*12&&SystemClock.elapsedRealtime()-lastRestart>=60000
+      boolean stalled=automatic&&!musicBreak&&digitalSilence>=32000*12&&SystemClock.elapsedRealtime()-lastRestart>=60000
         &&!audio.isMicrophoneMute()&&!audio.isMusicActive();
       if(size==0||stalled){
        if(size==0){wakeZero++;wakeZeroStreak++;}
+       if(musicBreak&&wakeZeroStreak>=8){rec.release();rec=null;continue outer;}
        if(wakeZeroStreak>=8||stalled){
         lastRestart=SystemClock.elapsedRealtime();digitalSilence=0;
         if(stalled)logEvent("호출어 디지털 무음 12초 · 같은 장치에서 마이크 재시작");
@@ -406,7 +529,7 @@ public class Listen extends Service {
       }
       if(firstWakeFrame&&size>0){
        waitingWake=automatic;
-       getSystemService(NotificationManager.class).notify(18,notice(automatic?
+       getSystemService(NotificationManager.class).notify(18,notice(musicBreak?"음악 재생 중 · 휴대폰 마이크 호출 대기":automatic?
         (liveProvider>=4?name+"야 Live / ":"")+localName+"야 로컬 호출 대기":"질문을 말씀하세요"));
        voiceEvent("로컬 호출어 인식기 · 마이크 입력 재개");firstWakeFrame=false;
       }
@@ -414,7 +537,7 @@ public class Listen extends Service {
        if(!new JSONObject(decoder.getPartialResult()).optString("partial").isEmpty())state="음성 인식 중";
        continue;
       }
-      state=automatic?(liveProvider>=4?name+"야 Live / ":"")+localName+"야 로컬 호출 대기":"질문을 말씀하세요";
+      state=musicBreak?"음악 재생 중 · 휴대폰 마이크 호출 대기":automatic?(liveProvider>=4?name+"야 Live / ":"")+localName+"야 로컬 호출 대기":"질문을 말씀하세요";
       byte[] pcm=utterance.toByteArray();utterance.reset();
       JSONObject decoded=new JSONObject(decoder.getResult());
       String raw=decoded.optString("text").trim();
@@ -483,6 +606,11 @@ public class Listen extends Service {
        continue;
       }
       if(!localCalled)continue;
+      if(musicBreak){
+       audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;
+       if(!reselect(audio,id))throw new Lost();
+       musicBreak=false;gate=new MusicGate();
+      }
       try{rec.stop();}catch(Exception ignored){}
       rec.release();rec=null;utterance.reset();decoder.reset();
       if(stopped)break;
@@ -525,7 +653,7 @@ public class Listen extends Service {
       state="로컬 명령 처리 중";
       String reply=null;
       // 음악 제어도 Commands에서 처리해 실행 확인과 재생 상태를 Live와 공유한다.
-      if(reply==null)reply=Notebook.command(this,q);
+      if(!MapPlan.wantsResultsSaved(q))reply=Notebook.command(this,q);
       if(reply==null)reply=Commands.handle(this,q);
       if(reply==null)reply=LocalAnswer.of(q);
       if(reply==null)reply=Notebook.recall(this,q);
@@ -548,21 +676,20 @@ public class Listen extends Service {
     }
     }catch(Lost lost){
      if(stopped)return;
-     android.util.Log.w("VoiceService","음성 입력 경로 실패 · "+failure);
+     waitingWake=false;
+     if(!(lost instanceof RouteChange))android.util.Log.w("VoiceService","음성 입력 경로 실패 · "+failure);
      if(rec!=null){rec.release();rec=null;}
      if(voice!=null)voice.stop();
      if(decoder!=null)decoder.reset();
-     AudioDeviceInfo backupRoute=failoverRoute(audio,id,alternate);
+     AudioDeviceInfo backupRoute=lost instanceof RouteChange change?change.next:recovery.target(audio,id,true);
      if(backupRoute==null){
       waitingWake=false;
-      state="오디오 연결 해제 · 음성 대기 종료";
-      logEvent(state);
-      return;
+      state="오디오 연결 해제 · 장치 재확인 중";
+      Thread.sleep(1000);
+      continue;
      }
-     // 예비 출력이 없으면 현재 연결 가능한 다른 블루투스 출력으로 한 번 전환한다.
-     id=backupRoute.getId();chooseMicFor(audio,backupRoute);alternate=-1;backupOut=-1;
-     intent.putExtra("device",id).putExtra("backup",-1);
-     logEvent("오디오 연결 끊김 · 예비 장치로 전환 · "+backupRoute.getProductName());
+     id=backupRoute.getId();follow(audio,backupRoute);
+     logEvent((lost instanceof RouteChange?"호출어 장치 재선택 · ":"오디오 연결 끊김 · 예비 장치로 전환 · ")+backupRoute.getProductName());
      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 · "+backupRoute.getProductName()));
     }
     // 라우팅 실패로 곧바로 재시작하면 setCommunicationDevice 요청이 27ms 간격으로 폭주한다.

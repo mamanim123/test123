@@ -13,6 +13,10 @@ class Updates(unittest.TestCase):
         with patch.object(u,"run",return_value="List of devices attached\nA\tdevice"):
             self.assertEqual(u.select_device(),"A")
 
+    def test_live_target(self):
+        self.assertEqual(u.APP, "app.glasses.voice.fieldtest")
+        self.assertEqual(u.APK.name, "app-fieldTest.apk")
+
     def test_requires_origin(self):
         handler=Mock()
         handler.path="/phone/start"
@@ -42,8 +46,8 @@ class Updates(unittest.TestCase):
         build.assert_called_once()
         calls=[c.args for c in run.call_args_list if "install" in c.args]
         self.assertEqual(len(calls),1)
-        self.assertEqual(calls[0][-3:],("install","-r",str(u.APK)))
-        self.assertTrue(any("am" in c.args for c in run.call_args_list))
+        self.assertEqual(calls[0][-4:],("install","-r","-g",str(u.APK)))
+        self.assertTrue(any(u.APP+"/app.glasses.voice.Main" in c.args for c in run.call_args_list))
 
     def test_failed_build_and_invalid_requests_never_install(self):
         for token,error in (("a"*32,RuntimeError("failed")),("idle",None),("abc",None)):

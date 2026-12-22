@@ -1,3 +1,4 @@
+const snoopTime = require('./snoop-time.cjs');
 // 버튼 단독 이벤트 / 설정값(bc 48) 상관 분석
 // 사용: node analyze-button.cjs <파일.cfa> [--gap 10]
 const fs = require('fs');
@@ -11,11 +12,10 @@ function readBtsnoop(buf) {
   while (p + 24 <= buf.length) {
     const inclLen = buf.readUInt32BE(p + 4);
     const flags = buf.readUInt32BE(p + 8);
-    const tsSec = buf.readUInt32BE(p + 16);
-    const tsUsec = buf.readUInt32BE(p + 20);
+    const ts = snoopTime(buf,p + 16);
     p += 24;
     if (p + inclLen > buf.length) break;
-    recs.push({ flags, ts: tsSec + tsUsec / 1e6, data: buf.subarray(p, p + inclLen) });
+    recs.push({ flags, ts, data: buf.subarray(p, p + inclLen) });
     p += inclLen;
   }
   return recs;
@@ -30,7 +30,7 @@ function attFromAcl(acl) {
   if (l2.length < 4 || l2.readUInt16LE(2) !== 4) return null;
   const att = l2.subarray(4);
   if (att.length < 3) return null;
-  return { handle: h, op: att[0], value: att.subarray(3) };
+  return { handle: h, attHandle: att.readUInt16LE(1), op: att[0], value: att.subarray(3) };
 }
 
 const args = process.argv.slice(2);

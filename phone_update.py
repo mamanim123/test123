@@ -5,9 +5,9 @@ import re
 import subprocess
 import threading
 
-APP = "app.glasses.voice"
+APP = "app.glasses.voice.fieldtest"
 ROOT = Path(__file__).resolve().parent / "glasses-android"
-APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+APK = ROOT / "app/build/outputs/apk/fieldTest/app-fieldTest.apk"
 
 
 def adb_path():
@@ -35,7 +35,7 @@ def build():
     log = ROOT / "build/phone-update.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as out:
-        result = subprocess.run(["cmd.exe","/d","/c","build-pc.cmd"],cwd=ROOT,stdout=out,
+        result = subprocess.run(["cmd.exe","/d","/c","build-pc.cmd","live"],cwd=ROOT,stdout=out,
                                 stderr=subprocess.STDOUT,timeout=600,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     if result.returncode or not APK.is_file():
@@ -92,11 +92,11 @@ class Session:
                     build()
                     self.message = "휴대폰 업데이트 설치 중…"
                     put("pc-status",token+" installing")
-                    result=adb("install","-r",str(APK),timeout=180)
+                    result=adb("install","-r","-g",str(APK),timeout=180)
                     if "Success" not in result:
                         raise RuntimeError("설치 실패 · 기존 앱의 서명과 저장 공간을 확인하세요.")
                     self.message = "업데이트 완료 · 다음 요청 대기 중"
-                    adb("shell","am","start","-n",APP+"/.Main")
+                    adb("shell","am","start","-n",APP+"/app.glasses.voice.Main")
                 except (OSError,RuntimeError,subprocess.TimeoutExpired) as error:
                     self.message = str(error) if isinstance(error,RuntimeError) else "업데이트 실패 · 연결을 확인하세요."
                     put("pc-status",token+" failed")

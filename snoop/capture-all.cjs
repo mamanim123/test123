@@ -45,20 +45,21 @@ function snapNow() {
   return { log, fr: frames(log) };
 }
 const sig = f => f.dir + ' ' + f.handle + ' ' + f.hex;
-function newFrames(before, after) {
-  const a = before.map(sig), b = after.map(sig);
-  const max = Math.min(a.length, b.length);
-  for (let k = max; k >= 5; k--) {
-    let ok = true;
-    for (let t = 0; t < k; t++) if (a[a.length - k + t] !== b[t]) { ok = false; break; }
-    if (ok) return after.slice(k);
-  }
-  const m = new Map();
-  for (const f of before) { const k = sig(f); m.set(k, (m.get(k) || 0) + 1); }
+// 롤링 버퍼(스누프는 최근 구간만 유지)에 안전한 방식:
+// 지금까지 한 번이라도 본 시그니처를 누적 집합에 넣고, 그 집합에 없는 것만 '새 프레임'으로 본다.
+// (before/after 겹침 맞춤은 버퍼가 굴러가면 어긋나므로 쓰지 않는다)
+function makeSeen(baseFrames) {
+  const seen = new Set();
+  for (const f of baseFrames) seen.add(sig(f));
+  return seen;
+}
+function newFrames(seen, after) {
   const out = [];
   for (const f of after) {
-    const k = sig(f), c = m.get(k) || 0;
-    if (c > 0) m.set(k, c - 1); else out.push(f);
+    const k = sig(f);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(f);
   }
   return out;
 }
@@ -89,8 +90,20 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
   } catch (e) { /* 알림 실패는 무시 */ }
   console.log('[2/3] 팝업 표시(PC 창 + 폰 알림) → ' + prompt);
 
+  const stamp0 = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const logFile = path.join(OUT, name + '-' + stamp0 + '.logcat.txt');
+  // 로그캣을 파일로 계속 적는다(버퍼가 밀려도 셔터 순간의 kind 를 잃지 않게).
+  let logStream = null, logProc = null;
+  try {
+    execSync('adb logcat -c', { stdio: 'ignore' });
+    logStream = fs.createWriteStream(logFile);
+    logProc = spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    logProc.stdout.pipe(logStream);
+  } catch (e) { /* 로그캣 실패는 무시 */ }
+
   const t0 = Date.now();
   const rows = [];
+  const seen = makeSeen(base.fr);
   let last = null, tick = 0;
   while (Date.now() - t0 < limitSec * 1000) {
     await new Promise(r => setTimeout(r, 1000));
@@ -98,22 +111,29 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
     try { cur = snapNow(); } catch (e) { continue; }
     last = cur;
     if (++tick % 10 === 0) console.log('   … ' + ((Date.now() - t0) / 1000).toFixed(0) + 's 경과 · 새 프레임 ' + rows.length + '건');
-    for (const f of newFrames(base.fr, cur.fr)) {
+    for (const f of newFrames(seen, cur.fr)) {
       const k = sig(f);
-      if (rows.some(r => r.k === k)) continue;
       rows.push({ k, f, at: ((Date.now() - t0) / 1000).toFixed(1) });
       console.log('  +' + ((Date.now() - t0) / 1000).toFixed(1) + 's  ' + k);
     }
   }
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  try { if (logProc) logProc.kill(); } catch (e) { /* ignore */ }
+  const stamp = stamp0;
   const file = path.join(OUT, name + '-' + stamp + '.txt');
   const lines = ['# 캡처(전체 핸들): ' + name + ' · ' + new Date().toISOString(),
     '# 안내문: ' + prompt,
     '# 기준 ACL=' + base.fr.length + ' · 이후 ACL=' + (last ? last.fr.length : 0) + ' · 새 프레임=' + rows.length, ''];
   rows.forEach(r => lines.push('+' + r.at + 's  ' + r.k));
+  // 로그캣에서 알림/셔터 흔적만 추려 붙인다.
+  let lc = '';
+  try { lc = fs.readFileSync(logFile, 'utf8'); } catch (e) { /* 없으면 빈 값 */ }
+  const hits = lc.split(/\r?\n/).filter(l => /kind=0x|알림 수신|촬영|shutter|camera shutter|스니핑/i.test(l));
+  lines.push('', '## 로그캣에서 추린 알림·셔터 (' + hits.length + '줄)');
+  hits.slice(0, 400).forEach(l => lines.push(l));
   lines.push('', '## 이번 스냅샷 전체 (ACL)');
   if (last) last.fr.forEach(f => lines.push('#' + f.n + ' ' + f.dir + ' ' + f.handle + ' ' + f.hex));
   fs.writeFileSync(file, lines.join('\n'), 'utf8');
   if (last) fs.writeFileSync(path.join(OUT, name + '-' + stamp + '.bin'), last.log);
-  console.log('[3/3] 새 프레임 ' + rows.length + '건 · 저장: ' + file);
+  console.log('[3/3] 새 프레임 ' + rows.length + '건 · 로그캣 알림 ' + hits.length + '줄 · 저장: ' + file);
+  console.log('    로그캣 원본: ' + logFile);
 })();

@@ -231,18 +231,17 @@ function streamStatus(active,text){
  if(!active)q('#gl-live-image')?.remove();
  paintLive();recNote(text);
  const el=q('#home-gl-state');if(el)el.textContent=text;
- // 안경 영상이 실패·종료로 끊기면 폰 카메라로 자동 전환한다.
- if(!active&&/종료|초과|실패|끊김/.test(String(text||'')))camFallback('안경 카메라');
 }
-// 지금 카메라가 끊기면 다음 카메라(안경 → 폰 카메라)로 자동 전환한다.
+// 휴대폰 카메라 사이에서만 예비 입력을 찾는다.
 let camFallbackBusy=false;
 async function camFallback(fromName){
- if(camFallbackBusy||isRecording())return;
+ if(glasses()||camFallbackBusy||isRecording())return;
  camFallbackBusy=true;
  try{
   const list=await cameras(false).catch(()=>[]);
+  if(glasses())return;
   const cur=id||'';
-  const next=list.find(c=>c.id!==cur&&c.id!==glassesId)||list.find(c=>c.id!==cur);
+  const next=list.find(c=>c.id!==cur&&c.id!==glassesId);
   if(!next){recNote('카메라 연결 끊김 · 다른 카메라가 없습니다');return}
   stopPreview();
   // 임시 전환이다. 저장된 선택(id)은 그대로 두고, 이번 미리보기만 fbId로 연다.
@@ -278,6 +277,7 @@ function attachLive(){
 // 저장해 둔 deviceId가 사라졌을 수 있으므로(재설치·기기 변경) 실패하면 방향 → 아무 카메라 순으로 다시 연다.
 // 열린 카메라가 저장값과 다르면 그 id를 새로 저장한다.
 async function openCam(size){
+ if(glasses())throw Error('안경 카메라가 선택되어 있습니다');
  const base=size||{};
  const want=fbId||id;
  const tries=[];
@@ -288,8 +288,10 @@ async function openCam(size){
  tries.push(Object.assign({},base));
  let lastErr=null;
  for(const v of tries){
+  if(glasses())throw Error('안경 카메라가 선택되어 있습니다');
   try{
    const s=await navigator.mediaDevices.getUserMedia({video:v});
+   if(glasses()){s.getTracks().forEach(t=>t.stop());throw Error('카메라 선택 변경')}
    const t=s.getVideoTracks()[0],got=t?.getSettings?.().deviceId||'';
    if(!fbId&&want&&got&&got!==want)pickCam(got,koLabel(t?.label||'',0));
    return s;
@@ -298,10 +300,9 @@ async function openCam(size){
  throw Error(lastErr?.name==='NotAllowedError'?'카메라 권한을 허용하세요':'카메라를 열지 못했습니다');
 }
 async function startPreview(){
- if(glasses()&&!fbId){
+ if(glasses()){
   if(!window.MyAI?.glassesStream)throw Error('이 버전의 안경은 사진 촬영만 지원합니다');
   if(!on)throw Error('카메라 사용을 켜세요');
-  if(!window.MyAI.glassesReady())throw Error('안경을 연결하고 기본 앱에서 확인하세요');
   if(!glStream){
    if(!window.confirm('안경 영상을 Wi-Fi Direct로 엽니다. Gemini Live 대화 중에는 화면을 꺼도 초당 약 한 장을 전송합니다. 사용 후 스트리밍 중지를 누르세요.'))return;
    streamStatus(true,'안경 Wi-Fi 연결 준비 중…');

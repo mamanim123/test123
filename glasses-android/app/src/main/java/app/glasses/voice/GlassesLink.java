@@ -420,7 +420,7 @@ final class GlassesLink {
         JSONObject info=protocol==null?null:protocol.optJSONObject("info");
         return info==null?null:info.optJSONObject("transfer");
     }
-    /** Wi-Fi Direct 피어 검색을 시작한다. 공식 앱은 검색을 켠 뒤 전송모드 명령을 보낸다. */
+    /** Wi-Fi Direct 피어 검색을 시작한다. 파일 전송용 IP 획득 여부는 별도 검증한다. */
     private void startPeerDiscovery() {
         try {
             WifiP2pManager manager = context.getSystemService(WifiP2pManager.class);
@@ -439,19 +439,20 @@ final class GlassesLink {
     }
 
     /** 공식 앱과 같은 프레임(bc 45 02 00 <seq> 04 01)을 만든다. 프로토콜 JSON 의 wire 값만 쓴다. */
-    private byte[] transferFrame(JSONObject transfer, int seq) throws JSONException {
+    private byte[] transferFrame(JSONObject transfer) throws JSONException {
         JSONObject wire = transfer.optJSONObject("wire");
         if (wire == null) return bytes(transfer.getJSONArray("command"));
-        JSONArray payload = wire.getJSONArray("payload");
-        byte[] out = new byte[6 + payload.length()];
-        out[0] = (byte) wire.optInt("magic", 0xbc);
-        out[1] = (byte) wire.optInt("cmd", 0x45);
-        out[2] = (byte) out.length;
-        out[3] = 0;
-        out[4] = (byte) seq;
-        out[5] = (byte) (seq >> 8);
-        for (int i = 0; i < payload.length(); i++) out[6 + i] = (byte) payload.getInt(i);
-        return out;
+        return GlassesFrames.encode(wire.getInt("magic"), wire.getInt("cmd"), bytes(wire.getJSONArray("payload")));
+    }
+
+    private final Runnable retryTransfer = () -> {
+        JSONObject transfer = transferSpec();
+        if (transfer != null) sendTransfer(transfer);
+    };
+
+    private void cancelTransfer() {
+        main.removeCallbacks(transferEnd);
+        main.removeCallbacks(retryTransfer);
     }
 
     void transferMode() {
@@ -460,6 +461,7 @@ final class GlassesLink {
             JSONObject transfer = transferSpec();
             if (transfer == null) { say("전송모드 명령이 프로토콜에 없습니다"); return; }
             ip = "";
+            cancelTransfer();
             transferTries = 0;
             startPeerDiscovery();
             say("전송모드 요청 · 안경 Wi-Fi 주소 대기");
@@ -469,25 +471,29 @@ final class GlassesLink {
     }
 
     private final Runnable transferEnd = () -> {
+        main.removeCallbacks(retryTransfer);
         if (ip.isEmpty()) say("안경 Wi-Fi 주소를 받지 못했습니다 · Wi-Fi Direct 상태를 확인하세요");
         stopPeerDiscovery();
     };
 
-    /** 안경이 IP 를 줄 때까지 공식 앱처럼 같은 프레임을 되풀이해 보낸다. */
+    /** 안경이 IP 를 줄 때까지 같은 프레임을 되풀이해 보낸다. */
     private void sendTransfer(JSONObject transfer) {
         if (gatt == null || writeChar == null || !ip.isEmpty()) return;
         try {
-            byte[] frame = transferFrame(transfer, transferTries);
+            byte[] frame = transferFrame(transfer);
+            int type = (writeChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                    ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
             boolean ok = Build.VERSION.SDK_INT >= 33
-                    ? gatt.writeCharacteristic(writeChar, frame, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
-                    : legacyWrite(frame);
+                    ? gatt.writeCharacteristic(writeChar, frame, type) == 0
+                    : legacyWrite(frame, type);
             if (!ok) say("명령을 보내지 못했습니다");
             transferTries++;
-            if (transferTries < TRANSFER_MAX_TRIES) main.postDelayed(() -> sendTransfer(transfer), transfer.optLong("retryMs", 2000));
+            if (transferTries < TRANSFER_MAX_TRIES) main.postDelayed(retryTransfer, transfer.optLong("retryMs", 2000));
         } catch (Exception e) { say("전송모드 실패 · " + e.getMessage()); }
     }
 
-    private boolean legacyWrite(byte[] command) {
+    private boolean legacyWrite(byte[] command, int type) {
+        writeChar.setWriteType(type);
         writeChar.setValue(command);
         return gatt.writeCharacteristic(writeChar);
     }
@@ -501,7 +507,7 @@ final class GlassesLink {
         String found = GlassesFrames.ipFromNotify(frame, tagAt, spec.optInt("tagIp", 8), spec.optInt("ipAt", 7), 4);
         if (!found.isEmpty()) {
             ip = found;
-            main.removeCallbacks(transferEnd);
+            cancelTransfer();
             stopPeerDiscovery();
             say("안경 Wi-Fi 주소 · " + ip);
             return;
@@ -595,7 +601,7 @@ final class GlassesLink {
         if(pendingVideoActivity!=null)GlassesVideo.report(pendingVideoActivity,false,"안경 BLE 연결 해제 · 영상 준비 중단");
         cancelVideoWait();
         resumeVideoAfterPhoto=false;
-        main.removeCallbacks(transferEnd);
+        cancelTransfer();
         stopPeerDiscovery();
         p2pChannel = null;
         if(camera!=null){camera.close();camera=null;}

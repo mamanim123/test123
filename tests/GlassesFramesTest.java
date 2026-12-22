@@ -5,6 +5,12 @@ import java.util.List;
 /** 안경 notify 프레임 · media.config 해석 시험. 안드로이드 없이 실행한다. */
 public class GlassesFramesTest {
     public static void main(String[] args) {
+        byte[] vector = "123456789".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] encoded = GlassesFrames.encode(1, 2, vector);
+        if (encoded[2]!=9 || encoded[3]!=0 || (encoded[4]&255)!=0x37 || (encoded[5]&255)!=0x4b)
+            throw new AssertionError("CRC-16/MODBUS");
+        if (!java.util.Arrays.equals(encoded,GlassesFrames.encode(1,2,vector))) throw new AssertionError("retry");
+        if (GlassesFrames.encode(1,2,new byte[256])[3]!=1) throw new AssertionError("length");
         // 안경 IP 프레임 · 태그 0x08, 주소는 7..10
         byte[] ipFrame = new byte[]{0, 0, 0, 0, 0, 0, 0x08, (byte) 192, (byte) 168, 49, 1};
         if (!GlassesFrames.isIpFrame(ipFrame, 6, 8)) throw new AssertionError("ip frame tag");

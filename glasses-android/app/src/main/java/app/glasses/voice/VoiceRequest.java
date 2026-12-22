@@ -9,6 +9,13 @@ final class VoiceRequest {
     private static final Pattern PLACE=Pattern.compile(
         "^(.+?)(?:은|는|이|가)?어디(?:야|인지|에?있(?:어|는지))"
         +"(?:확인해|알려|말해)?(?:줘|주세요|요)?$");
+    static String weatherPlace(String raw){
+        String prefix=raw.trim().replaceFirst("^(오늘|지금|현재) *","")
+            .replaceFirst("(날씨|기온|더워|추워|춥).*$","").trim()
+            .replaceFirst("(에서|의|은|는|에)? *(지금|오늘|현재)?$","").trim();
+        if(prefix.matches("(여기|거기|주변|근처|우리|내 |지금|현재|오늘|내일|모레|어제|이번|주말|밖|내가|현지|내위치|이곳|우리동네|이 동네|많이|얼마나|너무|좀).*"))return "";
+        return prefix.matches("[가-힣]{2,12}( +[가-힣]{2,12}){0,2}")?prefix:"";
+    }
     static boolean here(String q){
         return HERE.matcher(q.replaceAll("[ ?!.,]","")).matches();
     }

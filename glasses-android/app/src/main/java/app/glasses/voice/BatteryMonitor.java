@@ -152,6 +152,7 @@ final class BatteryMonitor extends BroadcastReceiver {
         main.post(()->remember(address.toUpperCase(Locale.ROOT),value,false));
     }
     private void remember(String address,int value,boolean system){
+        AudioRecovery.battery(address,value<=LOW);
         levels.put(address,value);measured.put(address,System.currentTimeMillis());
         if(system)systemReports.add(address);else systemReports.remove(address);
         if(watching){

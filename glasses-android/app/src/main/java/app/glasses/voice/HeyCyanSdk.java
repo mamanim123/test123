@@ -44,6 +44,8 @@ final class HeyCyanSdk {
     private String deviceAddress;
     private GlassesVideo video;
     String address(){return deviceAddress;}
+    // The verified GATT profile belongs to the live SDK session across screen changes.
+    org.json.JSONObject videoProfile;
     void startVideo(GlassesVideo stream,byte[] command){
         if(!ready||active!=this){
             String reason="ready="+ready+", active="+(active==this);
@@ -98,6 +100,16 @@ final class HeyCyanSdk {
         if(video!=stream||!ready||active!=this)return;
         try{LargeDataHandler.getInstance().syncHeartBeat(4);}
         catch(RuntimeException e){Listen.logEvent("안경 영상 heartbeat 실패 · "+e.getClass().getSimpleName());}
+    }
+    void requestVideoIp(GlassesVideo stream,byte[] command){
+        if(video!=stream||!ready||active!=this||command==null||command.length==0)return;
+        try{
+            LargeDataHandler.getInstance().glassesControl(command.clone(),new ILargeDataResponse<GlassModelControlResponse>(){
+                @Override public void parseData(int type,GlassModelControlResponse rsp){
+                    if(rsp!=null&&rsp.getErrorCode()!=0)Listen.logEvent("안경 영상 주소 조회 응답 err="+rsp.getErrorCode());
+                }
+            });
+        }catch(RuntimeException e){Listen.logEvent("안경 영상 주소 조회 실패 · "+e.getClass().getSimpleName());}
     }
     private void videoCommand(byte[] command){
         try{
@@ -347,7 +359,7 @@ final class HeyCyanSdk {
                     ready = true;
                     context.getSharedPreferences("cameraSource",0).edit().putString("address",deviceAddress).apply();
                     Listen.logEvent("SDK 준비 완료 · ready=true · " + deviceAddress);
-                    say("기본 앱에서 안경 연결 후 돌아와 안경 촬영을 누르세요");
+                    say("안경 BLE 연결 준비됨 · 셔터를 눌러 카메라 응답 확인");
                 }
                 @Override public void bleStatus(int status, int newState) {
                     if(active!=HeyCyanSdk.this)return;

@@ -19,3 +19,20 @@ test('모의 교차환율과 미지원 통화',async()=>{
 test('위치 전송 거절',async()=>{
  const t=init({confirm:()=>false});assert.match((await t.run({name:'get_location'})).error,/취소/);
 });
+test('여행 도우미는 PC에서 네이버 지도로 검색하고 Android에는 검색어만 넘긴다',()=>{
+ for(const mobile of [false,true]){
+  const opened=[],elements={};
+  const window={open:url=>opened.push(url)};
+  if(mobile)window.MyAI={trip:(action,term)=>opened.push([action,term])};
+  const t=init({window,MyAI:window.MyAI,document:{createElement:()=>({})}});
+  const box={insertAdjacentHTML(){},querySelector(id){
+   return elements[id]??={value:'',parentElement:{append(){}}};
+  }};
+  t.panel(box);
+  box.querySelector('#trip-area').value='군산';
+  box.querySelector('#trip-place').value='카페 & 빵';
+  elements['#trip-map'].onclick();
+  assert.deepEqual(opened,mobile?[['map','군산 카페 & 빵']]:
+    ['https://map.naver.com/p/search/'+encodeURIComponent('군산 카페 & 빵')]);
+ }
+});

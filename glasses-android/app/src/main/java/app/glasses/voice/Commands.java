@@ -49,6 +49,14 @@ final class Commands {
  static Intent resolve(Context c,String name){
   String want=normalized(name);
   if(want.isEmpty())return null;
+  if(MapPlan.mapApp(name)){
+   String pkg=switch(MapPlan.provider(name)){
+    case GOOGLE -> MapPlan.GOOGLE_PACKAGE;
+    case KAKAO -> "net.daum.android.map";
+    default -> MapPlan.NAVER_PACKAGE;
+   };
+   return c.getPackageManager().getLaunchIntentForPackage(pkg);
+  }
   String saved=prefs(c).getString("app:"+want,prefs(c).getString("app:"+name,null));
   var pm=c.getPackageManager();
   ComponentName preferred=saved==null?null:ComponentName.unflattenFromString(saved);
@@ -61,6 +69,7 @@ final class Commands {
   int bestScore=0;
   for(var info:list){
    var a=info.activityInfo;
+   if(MapPlan.GOOGLE_PACKAGE.equals(a.packageName))continue;
    if(!a.exported||!a.enabled||a.packageName.equals(c.getPackageName()))continue;
    ComponentName component=new ComponentName(a.packageName,a.name);
    if(component.equals(preferred))return Intent.makeMainActivity(component);
@@ -161,16 +170,28 @@ final class Commands {
   }
   if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
    android.util.Log.i("MaMaCmd","local weather");
-   return PhoneTools.weather(service);
+   return PhoneTools.weather(service,VoiceRequest.weatherPlace(raw));
   }
   if(VoiceRequest.here(q)){
    android.util.Log.i("MaMaCmd","local location");
    return PhoneTools.location(service);
   }
+  if(MapPlan.wantsResultsSaved(raw))return PhoneTools.savePlaces(service,service.places);
+  if(!MapPlan.screenCommand(raw).isEmpty())return MapControl.perform(raw);
+  String destName=MapPlan.destination(q);
+  if(destName!=null)return PhoneTools.navigate(service,destName,raw,service.places);
+  String appName=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행해|실행|띄워)(줘|주세요|해줘)?$","");
+  if(MapPlan.mapApp(appName))return PhoneTools.showMap(service,raw,"",null,false);
+  if(MapPlan.index(q)>=0)return PhoneTools.searchPlace(service,q,service.places);
+  String mapQuery=MapPlan.mapSearch(raw);
+  if(!mapQuery.isEmpty()){
+   String result=PhoneTools.searchPlace(service,mapQuery,service.places);
+   return PhoneTools.showMap(service,raw,mapQuery,null,false)+" "+result;
+  }
   String place=VoiceRequest.place(raw);
   if(!place.isEmpty()){
    android.util.Log.i("MaMaCmd","local place search");
-   return PhoneTools.searchPlace(service,place);
+   return PhoneTools.searchPlace(service,place,service.places);
   }
   if(q.contains("환율")||q.contains("환전")||q.contains("원화로")||q.contains("원으로바\uAFD4")){
    String code=null;
@@ -211,10 +232,14 @@ final class Commands {
    android.util.Log.i("MaMaCmd","local media_control");
    return PhoneTools.mediaAction(service,q);
   }
-  if(q.matches(".*(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*(검색|찾아).*(줘|주세요|해줘)?$")){
+  if(q.matches(".*(유튜브|카카오맵|네이버지도|네이버맵|구글지도|구글맵|지도|설정|문자|메시지|브라우저).*(검색|찾아).*(줘|주세요|해줘)?$")){
    android.util.Log.i("MaMaCmd","local app_action search -> "+q);
-   String app=q.replaceFirst("^.*?(유튜브|카카오맵|네이버지도|네이버맵|지도|설정|문자|메시지|브라우저).*","$1");
+   String app=q.replaceFirst("^.*?(유튜브|카카오맵|네이버지도|네이버맵|구글지도|구글맵|지도|설정|문자|메시지|브라우저).*","$1");
    String key=q.substring(q.indexOf(app)+app.length()).replaceFirst("^(에서|에|으로|로)","").replaceFirst("(을|를)?(검색|찾아)(해)?(줘|주세요)?$","").trim();
+   if(!key.isEmpty()&&MapPlan.mapApp(app)){
+    String result=PhoneTools.searchPlace(service,key,service.places);
+    return PhoneTools.showMap(service,raw,key,null,false)+" "+result;
+   }
    if(!key.isEmpty())return PhoneTools.appAction(service,app,"search",key);
   }
   var inApp=java.util.regex.Pattern.compile("^(.{1,24}?)에서(.+?)(?:을|를)?검색(?:해)?(?:줘|주세요)?$").matcher(q);
@@ -230,12 +255,12 @@ final class Commands {
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
    String dest=q.replaceFirst("(까지|으로|로)?(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
    android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
-   return PhoneTools.navigate(service,dest);
+   return PhoneTools.navigate(service,dest,raw,service.places);
   }else if(q.matches(".*(찾아|검색해|검색)(줘|주세요)?$")){
    String key=q.replaceFirst("(을|를|은|는|이|가)?\\s*(찾아|검색해|검색)(줘|주세요)?$","").trim();
    if(key.isEmpty())return "무엇을 찾을지 말해 주세요.";
    android.util.Log.i("MaMaCmd","local place search -> "+key);
-   return PhoneTools.searchPlace(service,key);
+   return PhoneTools.searchPlace(service,key,service.places);
   }else if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
   else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
    String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
@@ -244,7 +269,7 @@ final class Commands {
      android.util.Log.i("MaMaCmd","local music play (resume) -> "+a);
      return PhoneTools.playMusic(service,"");
    }else{String saved=prefs(service).getString("app:"+a,null);
-    if(saved!=null){var c=ComponentName.unflattenFromString(saved);if(c!=null)target=Intent.makeMainActivity(c);}
+    if(saved!=null){var c=ComponentName.unflattenFromString(saved);if(c!=null&&!MapPlan.GOOGLE_PACKAGE.equals(c.getPackageName()))target=Intent.makeMainActivity(c);}
     if(target==null)target=resolve(service,a);
     if(target==null)return "'"+a+"'(을)를 찾지 못했어요. 이름을 짧게 말하거나 설정에서 앱 별칭을 등록하세요.";}
    label="앱 열기 · "+a;

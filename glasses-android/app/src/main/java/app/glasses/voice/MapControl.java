@@ -1,0 +1,64 @@
+package app.glasses.voice;
+
+import android.accessibilityservice.AccessibilityService;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+
+/** 사용자가 켠 경우에만 명시적인 한 번의 지도 조작을 수행한다. 화면 이벤트는 수집하지 않는다. */
+public final class MapControl extends AccessibilityService {
+    private static volatile MapControl instance;
+    @Override protected void onServiceConnected(){instance=this;}
+    @Override public void onInterrupt(){}
+    @Override public void onAccessibilityEvent(AccessibilityEvent event){}
+    @Override public void onDestroy(){if(instance==this)instance=null;super.onDestroy();}
+
+    static String perform(String spoken){
+        String command=MapPlan.screenCommand(spoken);
+        if(command.isEmpty())return "지도에서 원하는 동작을 한 가지 말씀해 주세요.";
+        MapControl service=instance;
+        if(service==null)return "기기 탭에서 네이버 지도 음성 조작을 켜 주세요.";
+        try{return service.act(command);}
+        catch(RuntimeException e){return "지도 화면이 바뀌어 동작을 확인할 수 없어요.";}
+    }
+    private boolean onMap(AccessibilityNodeInfo n){
+        return n!=null&&MapPlan.NAVER_PACKAGE.contentEquals(n.getPackageName()==null?"":n.getPackageName());
+    }
+    private static boolean matches(CharSequence label,String command){
+        return label!=null&&label.toString().replace(" ","").equals(command);
+    }
+    private String act(String command){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(!onMap(root))return "네이버 지도 앱이 화면에 있을 때만 조작할 수 있어요.";
+        if(command.equals("back"))return performGlobalAction(GLOBAL_ACTION_BACK)?"뒤로 가기를 요청했어요.":"뒤로 갈 수 없어요.";
+        boolean scroll=command.equals("up")||command.equals("down");
+        var queue=new ArrayDeque<AccessibilityNodeInfo>();
+        var targets=new HashSet<AccessibilityNodeInfo>();
+        queue.add(root);
+        int remaining=300;
+        while(!queue.isEmpty()&&remaining-->0){
+            var node=queue.removeFirst();
+            if(!onMap(node)||node.isPassword()||node.isEditable())continue;
+            if(node.isVisibleToUser()&&node.isEnabled()){
+                if(scroll&&node.isScrollable())targets.add(node);
+                if(!scroll&&(matches(node.getText(),command)||matches(node.getContentDescription(),command))){
+                    var button=node.isClickable()?node:node.getParent();
+                    if(onMap(button)&&button.isClickable()&&button.isEnabled()&&button.isVisibleToUser()
+                        &&!button.isEditable()&&!button.isPassword())targets.add(button);
+                }
+            }
+            for(int i=0;i<node.getChildCount()&&queue.size()<300;i++){
+                var child=node.getChild(i);
+                if(child!=null)queue.add(child);
+            }
+        }
+        if(targets.isEmpty())return "현재 지도에서 해당 항목을 찾지 못했어요.";
+        if(targets.size()!=1||!queue.isEmpty())return "조작할 항목을 하나로 구분하지 못했어요.";
+        var target=targets.iterator().next();
+        if(!target.refresh()||!onMap(getRootInActiveWindow())||!target.isVisibleToUser())return "지도 화면이 바뀌었어요.";
+        int action=!scroll?AccessibilityNodeInfo.ACTION_CLICK:command.equals("down")?
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+        return target.performAction(action)?"지도 조작 요청이 접수됐어요.":"지도에서 요청을 처리하지 못했어요.";
+    }
+}

@@ -65,7 +65,8 @@ public class Main extends Activity {
         }
         if(HeyCyanSdk.active()!=null||glasses!=null&&glasses.busy()){
             // 안경이 실제로 붙어 있지 않은데 세션만 남아 있으면(전원 꺼짐·블루투스 재시작) 정리하고 다시 시도한다.
-            if(HeyCyanSdk.active()!=null&&(!HeyCyanSdk.readyNow()&&!HeyCyanSdk.startingNow()||!glassesGattConnected(saved))){
+            if(HeyCyanSdk.active()!=null&&!HeyCyanSdk.startingNow()
+                    &&(!HeyCyanSdk.readyNow()||!glassesGattConnected(saved))){
                 if(glasses!=null)glasses.close();
                 else{HeyCyanSdk stale=HeyCyanSdk.active();if(stale!=null)stale.close();}
                 android.util.Log.i("MaMaDiag","안경 이전 세션 정리 · 다시 연결 시도");
@@ -231,9 +232,8 @@ public class Main extends Activity {
         setContentView(viewport);
         viewport.requestApplyInsets();
         web.loadUrl(ORIGIN+"/dashboard.html");
-        if(!getPreferences(0).getBoolean("requested.camera.v5",false)){
-            getPreferences(0).edit().putBoolean("requested.camera.v5",true).apply();
-            requestMissing();
+        if(!getPreferences(0).getBoolean("permissions.all.v1",false)){
+            showPermissions();
         }
     }
 
@@ -245,14 +245,72 @@ public class Main extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(POST_NOTIFICATIONS)!=0)missing.add("알림");
         return String.join(", ",missing);
     }
-    void requestMissing(){
+    private String[] optionalPermissions(){
+        List<String> list=new ArrayList<>();
+        if(checkSelfPermission(ACCESS_FINE_LOCATION)!=0){
+            list.add(ACCESS_COARSE_LOCATION);
+            list.add(ACCESS_FINE_LOCATION);
+        }
+        if(checkSelfPermission(READ_CONTACTS)!=0)list.add(READ_CONTACTS);
+        if(checkSelfPermission(CALL_PHONE)!=0)list.add(CALL_PHONE);
+        if(checkSelfPermission(ANSWER_PHONE_CALLS)!=0)list.add(ANSWER_PHONE_CALLS);
+        return list.toArray(new String[0]);
+    }
+    private void showPermissions(){
+        if(allMissing().length==0){
+            getPreferences(0).edit().putBoolean("permissions.all.v1",true).apply();
+            refresh();return;
+        }
+        new AlertDialog.Builder(this).setTitle("MaMa-AI 권한 설정")
+            .setMessage("마이크 · 음성 대화\n카메라 · 휴대폰 촬영\n주변 기기 · 안경과 이어폰 연결\n위치 · 주변 검색과 날씨, Android 12의 안경 Wi-Fi Direct 검색\n연락처 · 이름 검색\n전화 · 직접 발신 및 전화 받기 권한\n알림 · 음성 실행 상태 표시\n\nAndroid 창에서 각각 허용하거나 거절할 수 있습니다. 기기 탭에서 다시 요청할 수 있습니다. 지도 접근성은 별도 설정입니다.")
+            .setPositiveButton("권한 요청",(dialog,which)->{
+                getPreferences(0).edit().putBoolean("permissions.all.v1",true).apply();
+                String[] missing=allMissing();
+                if(missing.length>0)requestPermissions(missing,709);
+            })
+            .setNegativeButton("나중에",(dialog,which)->getPreferences(0).edit().putBoolean("permissions.all.v1",true).apply())
+            .show();
+    }
+    private String[] allMissing(){
+        List<String> list=new ArrayList<>(Arrays.asList(coreMissing()));
+        list.addAll(Arrays.asList(optionalPermissions()));
+        return list.toArray(new String[0]);
+    }
+    private String[] coreMissing(){
         String[] all=Build.VERSION.SDK_INT>=33?new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN,POST_NOTIFICATIONS,"android.permission.NEARBY_WIFI_DEVICES"}
                 :new String[]{CAMERA,RECORD_AUDIO,BLUETOOTH_CONNECT,BLUETOOTH_SCAN};
-        String[] missing=Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
+        return Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
+    }
+    void requestMissing(){
+        String[] missing=coreMissing();
         if(missing.length>0)requestPermissions(missing,1);
+    }
+    private boolean videoPermissionPending;
+    private boolean hasVideoPermission(){
+        return checkSelfPermission(Build.VERSION.SDK_INT>=33?"android.permission.NEARBY_WIFI_DEVICES":ACCESS_FINE_LOCATION)==0;
+    }
+    boolean videoPermission(){
+        if(hasVideoPermission())return true;
+        if(!videoPermissionPending){
+            videoPermissionPending=true;
+            GlassesVideo.report(this,true,Build.VERSION.SDK_INT>=33?"안경 영상 · 주변 기기 권한 필요":"안경 Wi-Fi Direct 검색 · 정확한 위치 권한 필요");
+            requestPermissions(Build.VERSION.SDK_INT>=33?new String[]{"android.permission.NEARBY_WIFI_DEVICES"}:
+                    new String[]{ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION},710);
+        }
+        return false;
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
         super.onRequestPermissionsResult(code,p,results);
+        if(code==710){
+            if(!videoPermissionPending)return;
+            videoPermissionPending=false;
+            if(hasVideoPermission()&&glassesSelected(this))bridge.link().stream(this,true);
+            else GlassesVideo.report(this,false,"안경 영상 권한 미확인 · 기기 탭의 권한 설정을 확인하세요");
+            return;
+        }
+        if(code==709&&allMissing().length>0){
+            status.setText("일부 권한 미허용 · 기기 탭에서 앱 권한 설정을 확인하세요");
+        }
         if(code==708){tripLocation(false);return;}
         batteries.retry();refresh();
         if(code==1||code==33){
@@ -279,18 +337,20 @@ public class Main extends Activity {
     private final AudioManager.OnCommunicationDeviceChangedListener routeChange=device->routesChanged();
     private int userRoute=-1;
     private volatile String audioResult="";
+    private boolean pairedAudio(){ return getPreferences(0).getBoolean("pairedAudio",true); }
+
     private String userRouteKey="",userMicKey="",backupKey="";
     private volatile boolean audioTesting;
     private boolean lastCamera,lastOnce;
     private String lastQuestion="";
     private final AudioProbe audioProbe=new AudioProbe();
-    private static String deviceKey(AudioDeviceInfo d){
+    static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
         String addr=d.getAddress()==null?"":d.getAddress();
         String name=d.getProductName()==null?"":d.getProductName().toString();
         return d.getType()+"|"+addr+"|"+name;
     }
-    private static int findByKey(java.util.Collection<AudioDeviceInfo> list,String key){
+    static int findByKey(java.util.Collection<AudioDeviceInfo> list,String key){
         if(key==null||key.isEmpty())return -1;
         for(AudioDeviceInfo d:list)if(key.equals(deviceKey(d)))return d.getId();
         String[] p=key.split("\\|",-1);
@@ -485,7 +545,8 @@ public class Main extends Activity {
                     String a=d.getAddress();
                     if(a!=null&&a.length()==17)picked.add(a.toUpperCase(java.util.Locale.ROOT));
                 }
-                batteries.audioConnect(bluetooth,picked);
+                // In paired mode Android owns profile connections. Never wake unrelated bonded devices.
+                if(!pairedAudio()) batteries.audioConnect(bluetooth,picked);
                 for(var entry:roles.entrySet()){
                     String address=entry.getKey();
                     connected.add(address);
@@ -505,6 +566,12 @@ public class Main extends Activity {
                 }
             }
             batteries.retain(connected);
+            if(pairedAudio()){
+                var pair=AudioRecovery.pair(this,getSystemService(AudioManager.class),device,java.util.Collections.emptyMap());
+                device=pair==null?-1:pair.out.id;
+                micDevice=pair==null?-1:pair.in.id;
+                backup=-1;
+            }else{
             backup=findByKey(routeList,backupKey);
             int restoredOut=findByKey(routeList,userRouteKey);
             if(restoredOut>=0)userRoute=restoredOut;
@@ -533,6 +600,7 @@ public class Main extends Activity {
                 micDevice=matchedMic>=0?matchedMic:phoneMic;
             }
             if(device==backup)backup=-1;
+            }
             if(allowed&&headsets.isEmpty()&&rolesWithCalls(connectedDevices))
                 connectionNote="블루투스 설정에서 통화 오디오를 켜고 사용할 기기를 선택하세요.";
         }catch(JSONException|SecurityException e){connectionNote="주변 기기 권한과 블루투스 연결을 확인하세요.";}
@@ -543,6 +611,10 @@ public class Main extends Activity {
     }
     // 배터리가 부족해진 출력 장치에서 다른 장치(다른 무선 → 폰 스피커)로 미리 넘긴다.
     void lowBattery(String address,int value){
+        if(Listen.active()){
+            Listen.logEvent("배터리 부족 · "+value+"% · 음성 서비스에서 예비 장치 확인");
+            return;
+        }
         try{
             var audio=getSystemService(AudioManager.class);
             var routes=audio.getAvailableCommunicationDevices();
@@ -629,6 +701,7 @@ public class Main extends Activity {
         m.runOnUiThread(()->{
             if(start&&!glassesSelected(m)){Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");return;}
             android.util.Log.i("MaMaCmd","voice stream -> "+(start?"on":"off"));
+            if(!start)m.videoPermissionPending=false;
             m.bridge.link().stream(m,start);
         });
     }
@@ -640,11 +713,15 @@ public class Main extends Activity {
         @JavascriptInterface public void glassesStream(boolean start){
             runOnUiThread(()->{
                 if(start&&!glassesSelected(Main.this))return;
+                if(!start)videoPermissionPending=false;
                 link().stream(Main.this,start);
             });
         }
         @JavascriptInterface public void selectGlassesCamera(boolean use,boolean enabled){
-            if(!use||!enabled)runOnUiThread(GlassesVideo::stop);
+            if(!use||!enabled)runOnUiThread(()->{
+                videoPermissionPending=false;
+                if(glasses!=null)glasses.stream(Main.this,false);else GlassesVideo.stop();
+            });
             var prefs=getSharedPreferences("cameraSource",0);
             prefs.edit().putBoolean("glasses",use).putBoolean("enabled",enabled).apply();
             String address=prefs.getString("address","");
@@ -668,9 +745,13 @@ public class Main extends Activity {
                     switch(action){
                         case "location":tripLocation(true);return;
                         case "reader":i=new Intent(Main.this,TripReader.class);break;
-                        case "map":if(!arg.startsWith("https://www.google.com/maps/"))return;
-                            i=new Intent(Intent.ACTION_VIEW,Uri.parse(arg));break;
-                        case "walk":i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q="+Uri.encode(arg)+"&mode=w"));break;
+                        case "map":
+                            status.setText(PhoneTools.showMap(Main.this,"지도",arg,null,false));return;
+                        case "walk":
+                            new Thread(()->{
+                                String result=PhoneTools.navigate(Main.this,arg,"도보",new MapPlan());
+                                runOnUiThread(()->{if(!isDestroyed())status.setText(result);});
+                            },"TripWalk").start();return;
                         case "music":i=new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(android.app.SearchManager.QUERY,arg);break;
                         case "taxi":i=Intent.createChooser(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),"택시 앱 선택 · 예약은 직접 확인하세요");break;
                         default:return;
@@ -682,7 +763,7 @@ public class Main extends Activity {
         @JavascriptInterface public String snapshot(){
             try{
                 String stage=switching;
-                return new JSONObject(snapshot).put("status",stage.isEmpty()?Listen.state:stage)
+                return Listen.showActivePorts(new JSONObject(snapshot)).put("pairedAudio",pairedAudio()).put("musicMode",pairedAudio()?2:getPreferences(0).getInt("musicMode",1)).put("status",stage.isEmpty()?Listen.state:stage)
                     .put("switching",!stage.isEmpty()).put("streaming",Listen.streaming)
                     .put("voiceEvents",new JSONArray(Listen.recentVoice())).put("events",new JSONArray(Listen.recentEvents()))
                     .put("audioTesting",audioTesting).put("audioInfo",Listen.active()?AudioProbe.actual:audioResult)
@@ -735,7 +816,7 @@ public class Main extends Activity {
         @JavascriptInterface public void glassesCompanion(){runOnUiThread(()->link().openCompanion());}
         /** 안경이 연 Wi-Fi 에 붙는다(핫스팟이면 비밀번호도 넘긴다). */
         @JavascriptInterface public void glassesWifi(String ssid,String password){link().joinWifi(ssid,password);}
-        @JavascriptInterface public void glassesTransfer(){link().transferMode();}
+        @JavascriptInterface public void glassesTransfer(){runOnUiThread(()->link().transferMode());}
         @JavascriptInterface public void glassesList(){link().listMedia();}
         @JavascriptInterface public void glassesDownload(String name){link().download(name);}
         @JavascriptInterface public void glassesClose(){runOnUiThread(()->{
@@ -816,6 +897,17 @@ public class Main extends Activity {
     private void dispatch(JSONObject data)throws JSONException{
         switch(data.getString("action")){
             case "test" -> test(data);
+            case "pairedAudio" -> {
+                if(!Listen.active()){
+                    getPreferences(0).edit().putBoolean("pairedAudio",data.optBoolean("enabled",true)).apply();
+                    changed();
+                }
+            }
+            case "musicMode" -> {
+                int mode=data.optInt("mode",-1);
+                if(mode>=0&&mode<=2&&!Listen.active())getPreferences(0).edit().putInt("musicMode",mode).apply();
+                changed();
+            }
             case "appAlias" -> Commands.chooseAlias(this,data.optString("name"));
             case "contacts" -> requestPermissions(new String[]{READ_CONTACTS},31);
             case "calling" -> requestPermissions(new String[]{CALL_PHONE},32);
@@ -899,9 +991,10 @@ public class Main extends Activity {
                 if(checkSelfPermission(CAMERA)!=0)requestPermissions(new String[]{CAMERA},33);
                 else refresh();
             }
-            case "refresh" -> {requestMissing();batteries.retry();}
+            case "refresh" -> {showPermissions();batteries.retry();}
             case "battery" -> batteries.retry();
             case "permissions" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+            case "mapAccess" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             case "bluetooth" -> Commands.open(this,new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
             case "diagRun" -> {
                 Listen.logEvent("진단 · 마이크 권한 "+(checkSelfPermission(RECORD_AUDIO)==0?"허용":"없음")+" · 카메라 권한 "+(checkSelfPermission(CAMERA)==0?"허용":"없음")+" · 주변 기기 권한 "+(checkSelfPermission(BLUETOOTH_CONNECT)==0?"허용":"없음"));
@@ -1177,6 +1270,8 @@ public class Main extends Activity {
         // Live가 꺼져 있으면 로컬(0)로 시작한다. 로컬에서 이름만 부르면 Live로 넘어간다.
         int mode=streaming?provider+3:0;
         Intent i=new Intent(this,Listen.class).putExtra("backup",backup).putExtra("device",device).putExtra("micDevice",micDevice)
+            .putExtra("primaryKey",userRouteKey).putExtra("alternateKey",backupKey).putExtra("inputKey",userMicKey)
+            .putExtra("pairedAudio",pairedAudio()).putExtra("musicMode",pairedAudio()?2:getPreferences(0).getInt("musicMode",1))
             .putExtra("auto",auto).putExtra("once",once).putExtra("camera",camera)
             .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)

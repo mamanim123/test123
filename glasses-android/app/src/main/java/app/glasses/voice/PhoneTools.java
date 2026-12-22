@@ -30,12 +30,15 @@ final class PhoneTools {
     }
     static String openApp(Context context,String name,String alternate,BooleanSupplier active)throws Exception{
         if(context==null||name.trim().isEmpty())return "앱 이름을 확인하세요.";
+        if(MapPlan.mapApp(name))return active.getAsBoolean()?showMap(context,name,"",null,false):"요청 취소됨";
         Intent found=Commands.resolve(context,name);
         if(found==null&&!alternate.trim().isEmpty())found=Commands.resolve(context,alternate);
         if(found==null){
             android.util.Log.i("LiveTools","app unresolved");
             return "앱을 하나로 찾지 못했습니다. 기기 탭에서 앱 별칭을 지정하세요.";
         }
+        if(found.getComponent()!=null&&MapPlan.GOOGLE_PACKAGE.equals(found.getComponent().getPackageName())
+                &&MapPlan.provider(name)!=MapPlan.Provider.GOOGLE)return showMap(context,"지도","",null,false);
         Intent launch=found.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         var result=new CompletableFuture<String>();
         context.getMainExecutor().execute(()->{
@@ -96,7 +99,17 @@ final class PhoneTools {
         });
         try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}
     }
-    static String searchPlace(Context c,String q){
+    static String savePlaces(Context c,MapPlan plan){
+        String links=plan.links(android.os.SystemClock.elapsedRealtime());
+        if(links.isEmpty())return "최근 검색 결과가 없어요. 먼저 장소를 찾아 주세요.";
+        return Notebook.save(c,"[네이버 지도 검색 링크]\n"+links);
+    }
+    static String searchPlace(Context c,String q,MapPlan plan){
+        if(MapPlan.index(q)>=0){
+            var picked=plan.pick(q,android.os.SystemClock.elapsedRealtime());
+            return picked==null?"최근 검색 결과가 없어요. 찾을 장소를 알려 주세요.":picked.description;
+        }
+        plan.remember(Collections.emptyList(),android.os.SystemClock.elapsedRealtime());
         if(q==null||q.trim().isEmpty())return "무엇을 찾을지 말해 주세요.";
         if(VoiceRequest.here(q))return location(c);
         String extracted=VoiceRequest.place(q);
@@ -108,7 +121,7 @@ final class PhoneTools {
         if(nearby&&origin==null)return "주변을 찾을 수 있도록 현재 위치를 확인하거나 동네 이름을 알려 주세요.";
         var pool=Executors.newSingleThreadExecutor();
         try{
-            return pool.submit(()->{
+            var matches=pool.submit(()->{
                 var g=new android.location.Geocoder(c,Locale.KOREAN);
                 List<android.location.Address> found=Collections.emptyList();
                 if(origin!=null){
@@ -117,7 +130,8 @@ final class PhoneTools {
                             Math.min(90,lat+.1),Math.min(180,lon+.15));
                 }
                 if(!nearby&&(found==null||found.isEmpty()))found=g.getFromLocationName(term,5);
-                var results=new TreeMap<Float,String>();
+                var results=new ArrayList<MapPlan.Place>();
+                Set<String> seen=new HashSet<>();
                 if(found!=null)for(var a:found){
                     if(!a.hasLatitude()||!a.hasLongitude())continue;
                     float[] d={0};
@@ -128,12 +142,15 @@ final class PhoneTools {
                     if(address==null||address.isBlank())continue;
                     String label=title!=null&&!title.isBlank()&&!address.contains(title)?title+" "+address:address;
                     if(origin!=null)label+=" (직선 약 "+VoiceRequest.distance(d[0])+")";
-                    if(!results.containsValue(label))results.put(origin==null?(float)results.size():d[0],label);
+                    if(seen.add(address))results.add(new MapPlan.Place(title==null||title.isBlank()?address:title,
+                        label,a.getLatitude(),a.getLongitude(),origin==null?Float.POSITIVE_INFINITY:d[0]));
                 }
                 android.util.Log.i("LiveTools","search_place -> candidates="+results.size());
-                if(results.isEmpty())return "장소를 확인하지 못했습니다. 동네나 지점 이름을 알려 주세요.";
-                return "검색 후보입니다. "+String.join(", ",new ArrayList<>(results.values()).subList(0,Math.min(2,results.size())));
+                return results;
             }).get(6,TimeUnit.SECONDS);
+            if(matches.isEmpty())return "장소를 확인하지 못했습니다. 동네나 지점 이름을 알려 주세요.";
+            plan.remember(matches,android.os.SystemClock.elapsedRealtime());
+            return "휴대폰 위치 서비스의 검색 후보입니다. "+plan.describe(3);
         }catch(Exception e){
             android.util.Log.w("LiveTools","search_place failed "+e.getClass().getSimpleName());
             return "장소 검색 서비스가 응답하지 않아요. 주소를 확인하지 못했습니다.";
@@ -159,35 +176,53 @@ final class PhoneTools {
         }catch(Exception e){return null;}
         finally{ex.shutdownNow();}
     }
-    static String navigate(Context c,String q){
-        String dest=q==null?"":q.trim();
-        if(dest.isEmpty()){
-            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("google.navigation:q=My+Location"));
-            i.setPackage("com.google.android.apps.maps");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> current location");return "현재 위치 지도 열기를 요청했습니다.";}catch(RuntimeException e){return "지도 앱을 열지 못했습니다.";}
+    static String navigate(Context c,String q,String spoken,MapPlan plan){
+        String dest=MapPlan.stripProvider(q==null?"":q.trim());
+        if(dest.isEmpty())return "어디까지 안내할까요?";
+        var picked=plan.pick(dest,android.os.SystemClock.elapsedRealtime());
+        if(picked==null&&MapPlan.index(dest)>=0)return "최근 검색 결과에서 그 장소를 찾지 못했어요. 목적지를 말해 주세요.";
+        double[] ll=picked==null?geocode(c,dest):new double[]{picked.lat,picked.lon};
+        String name=picked==null?dest:picked.title;
+        if(Thread.currentThread().isInterrupted())return "길안내 요청 취소됨";
+        String result=showMap(c,spoken,name,ll,MapPlan.walking(spoken));
+        return ll==null?"목적지 좌표를 확인하지 못해 장소를 검색합니다. "+result:result;
+    }
+    static String showMap(Context c,String spoken,String query,double[] dest,boolean walk){
+        var provider=MapPlan.provider(spoken);
+        String q=query==null?"":query.trim();
+        String enc=Uri.encode(q);
+        String pkg,url,label;
+        boolean route=dest!=null;
+        if(provider==MapPlan.Provider.GOOGLE){
+            pkg=MapPlan.GOOGLE_PACKAGE;label="구글 지도";
+            url=route?"google.navigation:q="+dest[0]+","+dest[1]+(walk?"&mode=w":""):
+                q.isEmpty()?"geo:0,0":"geo:0,0?q="+enc;
+        }else if(provider==MapPlan.Provider.KAKAO){
+            pkg="net.daum.android.map";label="카카오맵";
+            url=route?"kakaomap://route?ep="+dest[0]+","+dest[1]+"&by="+(walk?"FOOT":"CAR"):
+                q.isEmpty()?"kakaomap://open":"kakaomap://search?q="+enc;
+        }else{
+            pkg=MapPlan.NAVER_PACKAGE;label="네이버 지도";
+            String action=route?(walk?"route/walk":"navigation")+"?dlat="+dest[0]+"&dlng="+dest[1]+"&dname="+enc:
+                    q.isEmpty()?"map?":"search?query="+enc;
+            url="nmap://"+action+(action.endsWith("?")?"":"&")+"appname="+Uri.encode(c.getPackageName());
         }
-        double[] ll=geocode(c,dest);
-        String at=ll==null?"":" ("+String.format(Locale.US,"%.5f,%.5f",ll[0],ll[1])+")";
-        // 국내에서는 구글 지도가 자동차 길찾기를 계산하지 못한다('경로를 찾을 수 없음').
-        // 좌표를 얻었으면 네이버 지도 즉시 안내 -> 카카오맵 -> 구글 지도 순으로 시도한다.
-        if(hasApp(c,"com.nhn.android.nmap")){
-            String u="nmap://navigation?dname="+Uri.encode(dest)+"&appname=app.glasses.voice"+(ll==null?"":"&dlat="+ll[0]+"&dlng="+ll[1]);
-            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(u));
-            i.setPackage("com.nhn.android.nmap");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> naver"+at);return "네이버 지도에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","naver nav failed");}
+        Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String task=route?(walk?"도보 길찾기":"길안내"):q.isEmpty()?"열기":"검색";
+        try{
+            if(!hasApp(c,pkg))throw new ActivityNotFoundException();
+            c.startActivity(intent);
+            android.util.Log.i("LiveTools","navigate -> "+provider+" "+task);
+            return label+" "+task+"를 요청했습니다.";
+        }catch(ActivityNotFoundException|SecurityException e){
+            if(provider!=MapPlan.Provider.NAVER)return label+" 앱을 열 수 없어요.";
+            String web="https://map.naver.com/p/"+(q.isEmpty()?"":"search/"+enc);
+            try{
+                c.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(web)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                android.util.Log.i("LiveTools","navigate -> NAVER web");
+                return "네이버 지도 앱을 사용할 수 없어 네이버 지도 웹 열기를 요청했습니다."+(route?" 길안내는 시작되지 않았어요.":"");
+            }catch(RuntimeException ignored){return "네이버 지도 앱과 웹 화면을 열 수 없어요.";}
         }
-        if(ll!=null&&hasApp(c,"net.daum.android.map")){
-            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse("kakaomap://route?ep="+ll[0]+","+ll[1]+"&by=CAR"));
-            i.setPackage("net.daum.android.map");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> kakao"+at);return "카카오맵에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){android.util.Log.w("LiveTools","kakao nav failed");}
-        }
-        Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(ll==null?"google.navigation:q="+Uri.encode(dest):"google.navigation:q="+ll[0]+","+ll[1]));
-        i.setPackage("com.google.android.apps.maps");
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try{c.startActivity(i);android.util.Log.i("LiveTools","navigate -> google"+at);return "Google 지도에서 '"+dest+"' 길안내를 요청했습니다.";}catch(RuntimeException e){return "길안내를 시작하지 못했습니다.";}
     }
     // 음악을 재생해 달라고 했던 상태인지 기억한다. Live가 닫히며 음악이 멈추면 되살린다.
     private static volatile boolean musicWanted=false;
@@ -289,8 +324,9 @@ final class PhoneTools {
               &&c.checkSelfPermission(ACCESS_COARSE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return null;
             android.location.LocationManager lm=(android.location.LocationManager)c.getSystemService(Context.LOCATION_SERVICE);
             if(lm==null||!lm.isLocationEnabled())return null;
+            String[] providers={android.location.LocationManager.FUSED_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER,android.location.LocationManager.GPS_PROVIDER};
             android.location.Location best=null;
-            for(String p:new String[]{android.location.LocationManager.GPS_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER}){
+            for(String p:providers){
                 try{android.location.Location l=lm.getLastKnownLocation(p);if(l!=null&&(best==null||l.getTime()>best.getTime()))best=l;}catch(RuntimeException ignored){}
             }
             if(best!=null&&android.os.SystemClock.elapsedRealtimeNanos()-best.getElapsedRealtimeNanos()<120000000000L)return new double[]{best.getLatitude(),best.getLongitude()};
@@ -303,7 +339,7 @@ final class PhoneTools {
                 public void onStatusChanged(String p,int s,android.os.Bundle b){}
             };
             boolean asked=false;
-            for(String p:new String[]{android.location.LocationManager.NETWORK_PROVIDER,android.location.LocationManager.GPS_PROVIDER}){
+            for(String p:providers){
                 try{if(lm.isProviderEnabled(p)){lm.requestSingleUpdate(p,lis,android.os.Looper.getMainLooper());asked=true;}}catch(RuntimeException ignored){}
             }
             try{if(asked)latch.await(5,TimeUnit.SECONDS);}
@@ -320,9 +356,17 @@ final class PhoneTools {
             return sc.hasNext()?sc.next():"";
         }finally{h.disconnect();}
     }
+    private static String locationFailure(Context c){
+        if(c.checkSelfPermission(ACCESS_FINE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+           &&c.checkSelfPermission(ACCESS_COARSE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return "앱 위치 권한을 허용해 주세요.";
+        android.location.LocationManager lm=c.getSystemService(android.location.LocationManager.class);
+        if(lm==null||!lm.isLocationEnabled())return "휴대폰 위치 기능을 켜 주세요.";
+        return "위치 신호를 받지 못했습니다. 앱을 열고 창가나 실외에서 다시 시도해 주세요.";
+    }
     static String location(Context c){
         double[] ll=here(c);
-        if(ll==null){android.util.Log.w("LiveTools","location unavailable");return "위치를 확인할 수 없습니다. 위치 권한이 허용되어 있는지 확인해 주세요.";}
+        if(ll==null){android.util.Log.w("LiveTools","location unavailable");return locationFailure(c);}
         ExecutorService ex=Executors.newSingleThreadExecutor();
         String place="";
         try{
@@ -381,9 +425,28 @@ final class PhoneTools {
         if(code>=95)return "천둥번개";
         return "날씨";
     }
-    static String weather(Context c){
-        double[] ll=here(c);
-        if(ll==null){android.util.Log.w("LiveTools","weather no location");return "위치를 확인할 수 없어 날씨를 조회하지 못했습니다.";}
+    static String weather(Context c,String area){
+        area=area.trim();
+        double[] ll=null;
+        if(area.isEmpty()){
+            ll=here(c);
+            if(ll==null){android.util.Log.w("LiveTools","weather no location");return locationFailure(c)+" 지역명과 날씨를 함께 말씀하셔도 됩니다.";}
+        }else{
+            if(area.length()>60)return "시군구나 동 이름으로 다시 말씀해 주세요.";
+            ExecutorService lookup=Executors.newSingleThreadExecutor();
+            final String query=area;
+            try{
+                var hits=lookup.submit(()->new android.location.Geocoder(c,Locale.KOREA).getFromLocationName(query,2)).get(5,TimeUnit.SECONDS);
+                if(hits!=null&&!hits.isEmpty()){
+                    android.location.Address hit=hits.get(0);
+                    if(hits.size()>1&&!java.util.Objects.equals(hit.getAdminArea(),hits.get(1).getAdminArea()))
+                        return "같은 이름의 지역이 여러 곳입니다. 시도와 시군구를 함께 말씀해 주세요.";
+                    ll=new double[]{hit.getLatitude(),hit.getLongitude()};
+                }
+            }catch(Exception e){android.util.Log.w("LiveTools","weather geocoder "+e.getClass().getSimpleName());}
+            finally{lookup.shutdownNow();}
+            if(ll==null)return "해당 지역을 찾지 못했습니다. 시군구를 포함해 다시 말씀해 주세요.";
+        }
         ExecutorService ex=Executors.newSingleThreadExecutor();
         try{
             String url="https://api.open-meteo.com/v1/forecast?latitude="+String.format(Locale.US,"%.4f",ll[0])
@@ -395,7 +458,7 @@ final class PhoneTools {
             if(Double.isNaN(t))return "날씨 정보를 읽지 못했습니다.";
             String sky=sky(cur.optInt("weather_code",-1));
             android.util.Log.i("LiveTools","weather -> "+String.format(Locale.US,"%.1f",t)+" "+sky);
-            return "지금 기온은 "+String.format(Locale.KOREAN,"%.1f도",t)
+            return (area.isEmpty()?"":area+" ")+ "지금 기온은 "+String.format(Locale.KOREAN,"%.1f도",t)
                 +(Double.isNaN(feels)?"":" (체감 "+String.format(Locale.KOREAN,"%.1f도",feels)+")")+", "+sky+"입니다.";
         }catch(Exception e){
             android.util.Log.w("LiveTools","weather failed "+e.getClass().getSimpleName());
@@ -474,21 +537,8 @@ final class PhoneTools {
                 i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"https://www.youtube.com/":"https://www.youtube.com/results?search_query="+enc)).setPackage("com.google.android.youtube");
                 label=q.isEmpty()?"유튜브":"유튜브 '"+q+"' 검색";
             }
-        }else if(name.contains("카카오맵")||name.contains("kakaomap")){
-            if(hasApp(c,"net.daum.android.map")){
-                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"kakaomap://open":"kakaomap://search?q="+enc)).setPackage("net.daum.android.map");
-                label=q.isEmpty()?"카카오맵":"카카오맵 '"+q+"' 검색";
-            }
-        }else if(name.contains("네이버지도")||name.contains("네이버맵")||name.contains("nmap")){
-            if(hasApp(c,"com.nhn.android.nmap")){
-                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"nmap://open":"nmap://search?query="+enc)).setPackage("com.nhn.android.nmap");
-                label=q.isEmpty()?"네이버 지도":"네이버 지도 '"+q+"' 검색";
-            }
-        }else if(name.contains("지도")||name.contains("구글맵")||name.contains("maps")){
-            if(hasApp(c,"com.google.android.apps.maps")){
-                i=new Intent(Intent.ACTION_VIEW,Uri.parse(q.isEmpty()?"https://www.google.com/maps/":"https://www.google.com/maps/search/?api=1&query="+enc)).setPackage("com.google.android.apps.maps");
-                label=q.isEmpty()?"지도":"지도 '"+q+"' 검색";
-            }
+        }else if(MapPlan.mapApp(name)){
+            return showMap(c,name,q,null,false);
         }else if(name.contains("설정")||name.contains("세팅")||name.contains("setting")){
             String key=name+q;
             String a=key.contains("와이파이")||key.contains("wifi")?android.provider.Settings.ACTION_WIFI_SETTINGS

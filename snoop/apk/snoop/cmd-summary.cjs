@@ -1,5 +1,6 @@
-// btsnoop(.cfa) 에서 안경 제어 채널(ATT handle 0x40)의 'bc XX' 명령을 집계한다.
-// 사용: node snoop/cmd-summary.cjs <파일.cfa> [--handle 0x40] [--rare 8] [--cmd 0x22]
+const snoopTime = require('./snoop-time.cjs');
+// btsnoop(.cfa) 에서 안경 제어 채널(ACL handle 0x40)의 'bc XX' 명령을 집계한다.
+// 사용: node snoop/apk/snoop/cmd-summary.cjs <파일.cfa> [--handle 0x40] [--rare 8] [--cmd 0x22]
 const fs = require('fs');
 
 const ATT = {
@@ -18,11 +19,10 @@ function readBtsnoop(buf) {
     const origLen = buf.readUInt32BE(p);
     const inclLen = buf.readUInt32BE(p + 4);
     const flags = buf.readUInt32BE(p + 8);
-    const tsSec = buf.readUInt32BE(p + 16);      // 표준 btsnoop 레코드: drops(4) 뒤가 초
-    const tsUsec = buf.readUInt32BE(p + 20);
+    const ts = snoopTime(buf,p + 16);
     p += 24;
     if (p + inclLen > buf.length) break;
-    recs.push({ origLen, inclLen, flags, ts: tsSec + tsUsec / 1e6, data: buf.subarray(p, p + inclLen) });
+    recs.push({ origLen, inclLen, flags, ts, data: buf.subarray(p, p + inclLen) });
     p += inclLen;
   }
   return recs;
@@ -37,7 +37,7 @@ function attFromAcl(acl) {
   if (l2.length < 4 || l2.readUInt16LE(2) !== 4) return null;
   const att = l2.subarray(4);
   if (att.length < 3) return null;
-  return { handle: h, op: att[0], value: att.subarray(3) };
+  return { handle: h, attHandle: att.readUInt16LE(1), op: att[0], value: att.subarray(3) };
 }
 
 function main() {
@@ -57,11 +57,12 @@ function main() {
     if (!f) return;
     if (('0x' + f.handle.toString(16)) !== wantHandle) return;
     if (f.value[0] !== 0xbc) return;               // 안경 프로토콜 프레임만
-    frames.push({ i, dir: (r.flags & 1) ? 'R' : 'S', cmd: f.value[1],
+    frames.push({ i, attHandle: f.attHandle, dir: (r.flags & 1) ? 'R' : 'S', cmd: f.value[1],
                   len: f.value.readUInt16LE(2), value: f.value, ts: r.ts });
   });
 
-  console.log('file=' + file + '  records=' + recs.length + '  bcFrames(handle ' + wantHandle + ')=' + frames.length);
+  console.log('file=' + file + '  records=' + recs.length + '  bcFrames(ACL handle ' + wantHandle + ')=' + frames.length);
+  for(const dir of ['S','R']) console.log(dir+' ATT handles: '+[...new Set(frames.filter(f=>f.dir===dir).map(f=>'0x'+f.attHandle.toString(16)))].join(', '));
   const span = frames.length ? (frames[frames.length - 1].ts - frames[0].ts) : 0;
   console.log('span=' + span.toFixed(1) + 's  from=' + new Date((t0 + (frames[0]?.ts - t0)) * 1000).toISOString());
 

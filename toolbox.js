@@ -194,8 +194,8 @@ const Travel=(()=>{
  function panel(box){
   box.insertAdjacentHTML('beforeend',`<article><h3>주변 검색 · 길 찾기</h3>
    <input id="trip-area" aria-label="지역" placeholder="지역명 또는 현재 위치"><button id="trip-gps">현재 위치 채우기</button>
-   <input id="trip-place" aria-label="검색어" placeholder="맛집, ATM 또는 목적지"><button id="trip-map">Google 지도 검색</button><button id="trip-route">도보 경로 보기</button>
-   <small>지도 버튼을 누르면 입력한 지역과 검색어가 Google 지도로 전달됩니다. 경로는 정확한 목적지명을 입력하세요.</small><p id="trip-status" role="status"></p></article>
+   <input id="trip-place" aria-label="검색어" placeholder="맛집, ATM 또는 목적지"><button id="trip-map">네이버 지도 검색</button>
+   <small>지도 버튼을 누르면 입력한 지역과 검색어가 네이버 지도로 전달됩니다. 도보 안내는 Android에서 현재 위치를 출발지로 사용합니다.</small><p id="trip-status" role="status"></p></article>
    <article><h3>원화 환산</h3><input id="trip-sum" type="number" aria-label="외화 금액" placeholder="외화 금액"><input id="trip-code" aria-label="통화 코드" placeholder="KZT, USD, JPY" maxlength="3"><input id="trip-rate" type="number" aria-label="직접 환율" placeholder="선택: 외화 1단위당 원화"><button id="trip-convert">원화로 계산</button><small>환율을 비우면 <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">ExchangeRate-API</a> 조회 · 수수료 제외</small><p id="trip-result" role="status"></p></article>`);
   const el=id=>box.querySelector('#trip-'+id),val=id=>el(id).value.trim();
   if(window.MyAI?.trip){
@@ -212,12 +212,12 @@ const Travel=(()=>{
    try{const p=await position();el('area').value=p.lat+','+p.lon;el('status').textContent='대략적인 위치입니다. 지도에서 확인하세요.';}
    catch(err){el('status').textContent=err.message;}finally{b.disabled=false;}
   };
-  for(const id of ['map','route'])el(id).onclick=()=>{
+  el('map').onclick=()=>{
    const area=val('area'),q=val('place');
-   if(!q||!area){el('status').textContent='지역과 검색어를 모두 입력하세요.';return;}
-   const route=id==='route',params=route?{origin:area,destination:q,travelmode:'walking'}:{query:q+' '+area};
-   const url='https://www.google.com/maps/'+(route?'dir':'search')+'/?'+new URLSearchParams({api:'1',...params});
-   if(window.MyAI?.trip)MyAI.trip('map',url);else window.open(url,'_blank','noopener,noreferrer');
+   if(!q){el('status').textContent='검색어를 입력하세요.';return;}
+   const term=[area,q].filter(Boolean).join(' ');
+   if(window.MyAI?.trip)MyAI.trip('map',term);
+   else window.open('https://map.naver.com/p/search/'+encodeURIComponent(term),'_blank','noopener,noreferrer');
   };
   el('convert').onclick=async e=>{
    const b=e.currentTarget,out=el('result');b.disabled=true;out.textContent='계산 중…';

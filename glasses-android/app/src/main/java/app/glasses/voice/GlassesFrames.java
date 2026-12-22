@@ -7,6 +7,12 @@ import java.util.List;
 final class GlassesFrames {
     private GlassesFrames() {}
 
+    static byte[] encode(int magic, int command, byte[] payload) {
+        if (payload.length > 65535 || (magic & ~255) != 0 || (command & ~255) != 0)
+            throw new IllegalArgumentException("invalid frame");
+        return new PhotoPackets(magic).packet(command, payload);
+    }
+
     /** notify 프레임이 안경 Wi-Fi 주소 프레임인지 판별한다. 태그 위치는 프로토콜 JSON 이 정한다. */
     static boolean isIpFrame(byte[] frame, int tagAt, int tagIp) {
         return frame != null && tagAt >= 0 && tagAt < frame.length && (frame[tagAt] & 0xff) == tagIp;

@@ -9,6 +9,10 @@ public class VoiceRequestTest {
             if(!VoiceRequest.here(s))throw new AssertionError(s);
         for(String s:new String[]{"군산시청 어디 있어","주변 약국이 어디 있는지 확인해 줘","메가커피 어디야","날씨","내 위치 근처 카페"})
             if(VoiceRequest.here(s))throw new AssertionError(s);
+        expect("군산시 삼학동",VoiceRequest.weatherPlace("오늘 군산시 삼학동 날씨 알려줘"));
+        expect("서울",VoiceRequest.weatherPlace("서울의 현재 기온"));
+        expect("",VoiceRequest.weatherPlace("지금 내가 있는 곳 날씨는 어때"));
+        expect("",VoiceRequest.weatherPlace("여기 추워"));
         expect("군산시청",VoiceRequest.place("군산시청 어디 있어"));
         expect("주변약국",VoiceRequest.place("주변 약국이 어디 있는지 확인해 줘"));
         expect("",VoiceRequest.place("내가 지금 어디야"));

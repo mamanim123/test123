@@ -28,9 +28,11 @@ final class GlassesVideo {
     private String peer="",ip="";
     private boolean joining,playing,connecting,asked;
     private int wifiTries;
+    private int discoveryStartRetries;
     private boolean wifiPanel;
     private long since,lastPreview,lastLive,lastDiscovery;
     private int discoveryRetries;
+    private int notifyDiagnostics;
     private volatile RtspVideo reader;
     private final Runnable heartbeat=new Runnable(){
         @Override public void run(){
@@ -100,7 +102,16 @@ final class GlassesVideo {
     private void discover(){
         try{
             manager.discoverPeers(channel,new WifiP2pManager.ActionListener(){
-                public void onFailure(int code){finish("Wi-Fi Direct 검색 실패 · "+code);}
+                public void onFailure(int code){
+                    if(current!=GlassesVideo.this)return;
+                    if((code==WifiP2pManager.ERROR||code==WifiP2pManager.BUSY)&&discoveryStartRetries<3){
+                        int attempt=++discoveryStartRetries;
+                        note("Wi-Fi Direct 준비 대기 · 검색 재시도 "+attempt+"/3 · code="+code);
+                        main.postDelayed(GlassesVideo.this::discover,500L*attempt);
+                        return;
+                    }
+                    finish("Wi-Fi Direct 검색 실패 · "+code);
+                }
                 public void onSuccess(){
                     if(current!=GlassesVideo.this)return;
                     since=SystemClock.elapsedRealtime();
@@ -152,7 +163,7 @@ final class GlassesVideo {
                 boolean match=g.isGroupOwner()?g.getClientList().stream().anyMatch(d->peer.equalsIgnoreCase(d.deviceAddress))
                     :g.getOwner()!=null&&peer.equalsIgnoreCase(g.getOwner().deviceAddress);
                 if(!match)return;
-                if(group==null)note("안경 Wi-Fi 연결됨 · 영상 주소 확인 중");
+                if(group==null)note("안경 Wi-Fi 연결됨 · "+(g.isGroupOwner()?"휴대폰":"안경")+" 그룹 소유 · 영상 주소 확인 중");
                 group=g;play();
             });
             main.postDelayed(this::poll,playing?4000:1000);
@@ -165,6 +176,7 @@ final class GlassesVideo {
         WifiP2pConfig config=new WifiP2pConfig();
         config.deviceAddress=peer;config.wps.setup=WpsInfo.PBC;
         config.groupOwnerIntent=15;
+        note("안경 Wi-Fi 피어 연결 요청 · "+device.deviceName+"/"+peer);
         note("안경 Wi-Fi 연결 중 · 휴대폰의 연결 요청을 확인하세요");
         try{
             manager.connect(channel,config,new WifiP2pManager.ActionListener(){
@@ -176,12 +188,24 @@ final class GlassesVideo {
     void notifyFrame(byte[] data){
         int at=frame.optInt("tagAt",-1);
         if(at<0||data.length<=at)return;
+        if(notifyDiagnostics<12){
+            notifyDiagnostics++;
+            StringBuilder hex=new StringBuilder();
+            for(byte value:data){if(hex.length()>0)hex.append(' ');hex.append(String.format(Locale.ROOT,"%02X",value&255));}
+            Listen.logEvent("안경 영상 BLE 알림 #"+notifyDiagnostics+" · "+hex);
+        }
         String found=GlassesFrames.ipFromNotify(data,at,frame.optInt("tagIp"),frame.optInt("ipAt"),frame.optInt("ipLen"));
         if(!found.isEmpty())main.post(()->{
             if(current!=this)return;
             ip=found;note("안경 영상 주소 수신");play();
         });
         else if((data[at]&255)==frame.optInt("tagError"))main.post(()->note("안경 Wi-Fi 연결 응답 확인 중"));
+    }
+    private static byte[] bytes(org.json.JSONArray array){
+        if(array==null)return new byte[0];
+        byte[] result=new byte[array.length()];
+        for(int i=0;i<result.length;i++)result[i]=(byte)array.optInt(i);
+        return result;
     }
     private void play(){
         if(connecting||group==null||ip.isEmpty())return;

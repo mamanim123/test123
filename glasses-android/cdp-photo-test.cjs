@@ -1,3 +1,8 @@
+if (process.env.NODE_TEST_CONTEXT) {
+  require('node:test').skip('USB 실기 조작은 직접 실행할 때만 수행',()=>{});
+  return;
+}
+const {liveTarget,livePage} = require('../live-cdp.cjs');
 // 스트리밍 ON 상태에서 촬영해 사진이 오는지 CDP로 검증한다 (V5.22 패킷 감시 검증용).
 const http = require('http');
 
@@ -10,8 +15,8 @@ const getJson = (u) => new Promise((res, rej) => {
 });
 
 (async () => {
-  const pages = await getJson('http://127.0.0.1:9222/json');
-  const page = pages.find((p) => p.type === 'page');
+  const pages = await getJson(liveTarget()+'/json');
+  const page = livePage(pages);
   if (!page) { console.log('NO_PAGE'); return; }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let id = 0;

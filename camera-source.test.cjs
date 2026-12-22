@@ -44,6 +44,25 @@ test('안경 연결 오류나 미지원 영상은 폰 카메라로 대체하지 
  assert.equal(phone(),0);
  assert.equal((await setup(false).cam.cameras(false)).length,0);
 });
+test('안경 SDK 대기·영상 실패·시간 초과·종료 뒤 폰 미리보기를 열지 않는다',async()=>{
+ const {context,cam,phone}=setup();
+ context.document.querySelectorAll=()=>[];
+ context.navigator.mediaDevices.enumerateDevices=async()=>[{kind:'videoinput',deviceId:'phone',label:'phone'}];
+ context.confirm=()=>true;
+ context.MyAI.glassesReady=()=>false;
+ const actions=[];
+ context.MyAI.glassesStream=on=>actions.push(on);
+ cam.pick('native:glasses','안경 카메라');
+ for(const reason of ['안경 영상 시작 실패','안경 영상 시간 초과','안경 Wi-Fi 연결 끊김','안경 영상 종료']){
+  await cam.startPreview();
+  cam.streamStatus(false,reason);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(cam.isPreviewing(),false);
+  assert.equal(cam.glasses(),true);
+  assert.equal(phone(),0);
+ }
+ assert.deepEqual(actions,[true,true,true,true]);
+});
 test('안경 스트리밍은 동의를 받고 네이티브 연결만 시작하며 중지와 카메라 전환을 처리한다',async()=>{
  const {context,cam,phone}=setup();
  const actions=[];
