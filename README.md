@@ -1,5 +1,83 @@
 # MaMa-AI
 
+## ★★ 스트리밍 작업 방법 (V5.75 확정 · 건드리면 다른 기능이 깨지므로 순서 준수)
+
+스트리밍은 **Wi-Fi Direct(P2P) → 안경이 BLE `0x08` 로 영상 IP 통보 → RTSP(`:8554/ch0`) 수신 → MediaCodec 디코딩** 순서다. 아래 값을 바꾸면 촬영·호출어·Live 오디오가 같이 깨질 수 있으므로 한 번에 하나씩만 바꾸고 실기 로그로 확인한다.
+
+### 1. 절대 건드리지 말 것 (V5.75에서 스트리밍이 성공한 조합)
+
+| 위치 | 고정 값 | 이유 |
+|---|---|---|
+| `devices/protocols.json` HeyCyan `livePreview` | `start:[2,1,20,1]`, `stop:[2,1,21,1]`, `port:8554`, `path:"/ch0"` 만 둔다 | V5.69에서 넣은 `ipRequest:[2,3]`·`ipPollMs`·`groupOwnerIntent` 가 들어가면 안경이 `err=1`을 돌려주고 IP 알림이 끊겨 `영상 주소 대기`에서 멈춘다 |
+| `GlassesVideo.java` | `config.groupOwnerIntent = 15;` 고정 | 프로필 값(`-1`)으로 바꾸면 폰이 클라이언트로 붙어 IP 통보를 못 받는다 |
+| `GlassesVideo.java` | `ipPoll` 러너 없음 (추가 금지) | `02 03` 재조회가 `0x08` 알림과 경합한다 |
+| `GlassesVideo.java` | `sdk.startVideo(...)` → `heartbeat` 5초만 예약 | 여기에 다른 예약 작업을 끼워 넣지 않는다 |
+| `GlassesVideo.java` | 프레임 전달은 `Realtime.pushGlassesFrame(data, now)` | `pushFrame` 으로 되돌리면 3초 필터가 깨진다 |
+| `HeyCyanSdk.java` | `startVideo` / `stopVideo` / `videoHeartbeat` / `notifyFrame` 경로 유지 | 촬영(`0xFD` 썸네일)과 BLE 알림 리스너를 공유한다 |
+
+### 2. 스트리밍 시작 순서 (실제 동작 흐름)
+
+1. `GlassesLink.stream(activity, true)` → `GlassesVideo.report(..., "안경 SDK 준비 확인 중")` → `checkVideo()` 가 250ms 간격으로 `HeyCyanSdk.readyNow()` 확인(제한 25초).
+2. 준비되면 `startVideo()` → `GlassesVideo.begin(activity, sdk, live, frame, start, stop)`.
+3. `GlassesVideo.open()` → Wi-Fi Direct 채널 초기화 → `discoverPeers()` → `sdk.startVideo(this, start)` 로 `[2,1,20,1]` 전송 → `heartbeat` 5초 예약 → 45초 타임아웃 감시.
+4. 피어(`SKY AI Glasses A1_...`) 발견 → `connect()` (`groupOwnerIntent=15`) → 그룹 형성 확인 → `poll()` 1초 간격.
+5. BLE 알림 `kind=0x08` 수신 → `GlassesFrames.ipFromNotify()` 가 IP 추출 → `안경 영상 주소 수신`.
+6. `play()` → `RtspVideo` 로 `rtsp://<ip>:8554/ch0` 접속 → `영상 디코더 시작 · 1600x1200 · SPS 28B PPS 5B` → `안경 영상 첫 프레임 1600×1200` → `안경 영상 수신 중`.
+
+### 3. 실기 시험 절차 (USB 디버깅)
+
+```powershell
+# 0) 두 앱이 동시에 살아 있으면 BLE·통화 오디오를 서로 뺏는다 · 반드시 먼저 정리
+adb shell am force-stop app.glasses.voice
+adb shell am force-stop app.glasses.voice.fieldtest
+
+# 1) 최신 APK 빌드 (기본 앱은 V5.21 서명과 달라 업데이트 거부됨 → fieldTest 사용)
+glasses-android\build-pc.cmd both
+adb install -r glasses-android\app\build\outputs\apk\fieldTest\app-fieldTest.apk
+
+# 2) 실행 후 SDK 준비(ready=true)까지 25초 대기
+adb logcat -c
+adb shell monkey -p app.glasses.voice.fieldtest -c android.intent.category.LAUNCHER 1
+Start-Sleep -Seconds 25
+
+# 3) WebView CDP 포트 연결 (pid 확인 후)
+adb shell pidof app.glasses.voice.fieldtest
+adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>
+
+# 4) 스트리밍 시작 → 45초 뒤 상태 확인
+node cdp-eval.cjs "(window.MyAI.glassesStream(true),'on')"
+Start-Sleep -Seconds 45
+node cdp-eval.cjs "window.MyAI.glassesStreaming()"
+adb logcat -d -s MaMaDiag | Select-Object -Last 40
+
+# 5) 중지
+node cdp-eval.cjs "(window.MyAI.glassesStream(false),'off')"
+```
+
+### 4. 성공 판정 기준 (로그 4줄이 모두 나와야 성공)
+
+- `안경 영상 주소 수신`
+- `안경 RTSP 재생 시작`
+- `영상 디코더 시작 · 1600x1200 · SPS ..B PPS ..B`
+- `안경 영상 첫 프레임 1600×1200`
+- 그리고 `MyAI.glassesStreaming()` = `true`
+
+### 5. 실패 지점별 읽는 법
+
+| 로그 | 원인 | 조치 |
+|---|---|---|
+| `영상 주소 대기` 에서 멈춤 | `ipRequest`/`ipPollMs`/`groupOwnerIntent` 가 프로필에 들어갔거나 `groupOwnerIntent` 를 프로필 값으로 읽음 | 위 1번 표 값으로 되돌린다 |
+| `안경 Wi-Fi Direct 기기 미확인` | 피어 이름 매칭 실패 | 로그의 `[이름/주소]` 목록과 안경 이름을 대조 |
+| `안경 영상 제어 응답 type=1 err=1` | 안경이 명령을 거부 | 동작에는 영향 없음 · 무시 |
+| `사진 대기 취소 후 스트리밍 시작` 이 촬영 중에 찍힘 | 촬영 중 스트리밍 재시작 | 촬영 중에는 스트리밍을 시작하지 않는다 |
+| `0xFD 순서 어긋남 · 기대=N 실제=M` 반복 | SDK 자동 체인과 직접 요청(`syncPictureThumbnails`) 중복 | 사진이 20/20 으로 끝나는지 확인 |
+
+### 6. 다른 기능과의 충돌 주의
+
+- **촬영**: `GlassesLink.capture()` 는 스트리밍 중이면 `GlassesVideo.stop()` → 1.2초 뒤 촬영 → `resumeVideo()` 로 되살린다. 사진이 끝나기 전에 `stream(true)` 가 들어오면 `startVideo()` 가 `pending` 사진을 취소한다.
+- **호출어/Live**: 안경 통화 오디오(HFP)를 쓰므로 두 앱이 동시에 실행되면 `음성 입력 경로 실패 · 블루투스 입력 확인 실패 또는 연결 끊김` 이 반복되고 Live 진입 전에 폰으로 폴백한다. 시험 전 `force-stop` 필수.
+- **버전 표기**: 빌드가 `version-code.txt` 를 자동 증가시킨다. 커밋 전 실제 값과 README 표기를 맞춘다.
+
 ## Android V5.75 (215) · V5.21 스트리밍 동작 복원 · 2026-12-22
 
 ### 실기 결과 · SM-G977N / SKY AI Glasses A1
