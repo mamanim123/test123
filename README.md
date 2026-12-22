@@ -1,5 +1,60 @@
 # MaMa-AI
 
+## ★★ 안경 BLE 스니핑 도구 사용법 (`snoop/`) · 2026-12-22
+
+버튼 재할당·LED 끄기·셔터음 제거 같은 하드웨어 커스터마이징 명령을 찾을 때 쓴다. 폰의 HCI snoop log 설정은 이미 `full` 로 켜져 있다.
+
+### 1. 한 줄 사용법
+
+```powershell
+node snoop\sniff.cjs snap before     # ① 지금 상태 저장
+# ② 폰에서 원하는 동작을 한 번 한다 (촬영 / 설정 앱에서 LED·버튼 변경 등)
+node snoop\sniff.cjs snap after      # ③ 동작 뒤 상태 저장
+node snoop\sniff.cjs diff before after   # ④ 새로 나타난 프레임만 출력
+```
+
+`node snoop\sniff.cjs watch` 로 하면 ①~④를 한 번에 한다(저장 후 Enter 대기).
+
+### 2. 내부 동작 (삼성 포맷)
+
+- `adb shell dumpsys bluetooth_manager` 안의 `BTSNOOP_LOG_SUMMARY` = **base64 → zlib(`78 9C`) → 레코드 배열**
+- 레코드 = `[len u16][len u16][meta u32][data…]`, data = `[type u8][handle u16][len u8][payload…]`
+- `type>>4 == 2` = ACL(ATT), `type & 1` = 방향(1=R, 0=S). 이벤트(`>>4 == 1`)는 무시
+- 파일 직접 접근(`/data/misc/bluetooth/logs/`)은 권한이 없어도 `dumpsys` 만으로 꺼낼 수 있다
+
+### 3. 이번에 확인된 SKY A1 프레임 (핸들 `0xfd57` = 제어/명령)
+
+| 바이트 | 의미 |
+|---|---|
+| `1b 06 00 <seq> 75 00 02 14 00 00 05 01 00 01 00 00 ff ff ff ff 00 00 ff ff 00 01 00 00` | 설정/상태 프레임(반복, seq만 증가) |
+| `12 01 00 <seq> 20 00 11 11 01 80 00 …` | 같은 seq의 응답/확인 |
+| `02 00 01` / `03 01 01 <seq>` | 짧은 제어·응답 쌍 |
+| `0xfdf1: 06 20 01 0b 00 a0 00` | 주기 폴링(약 2분) |
+| `0xfdc0: 06 01 3c 02 0c 32 28` | 주기 상태 조회 |
+
+- **`AB 55` / `AC 55` 는 0건** — 삼성 스누프는 ATT 레벨이라 SDK 명령은 위 `0xfd57` 페이로드로 보인다.
+- 촬영(`22 30`)·와이파이(`39 30`)는 각각 1건·4건 보였으나 우연 일치 가능성이 있어 **동작 중 diff 로 재확인 필요**.
+- 스냅샷 버퍼는 최근 구간만 유지하므로, 촬영처럼 순식간에 지나가는 명령은 `snap before` 를 **동작 직전에** 찍어야 잡힌다.
+
+### 4. 결과 파일
+
+| 파일 | 내용 |
+|---|---|
+| `snoop/result-2026-12-22.txt` | 첫 스니핑 보고서(패턴 문맥 + 짧은 ACL 전부) |
+| `snoop/btsnoop-decoded-2026-12-22.bin` | 압축 해제 원본(524KB) |
+| `snoop/snaps/before.txt` · `after.txt` | 촬영 전/후 스냅샷 |
+| `snoop/sniff.cjs` | 위 4단계 도구(계속 사용) |
+| `snoop/find-commands.cjs` · `save-contexts.cjs` | 보조 분석 스크립트 |
+
+### 5. 다음에 커스터마이징 명령을 찾는 순서
+
+1. 폰의 기본 안경 앱을 연다
+2. `node snoop\sniff.cjs snap before`
+3. 앱에서 **LED 끄기 / 버튼 설정 변경 / 볼륨 변경** 중 하나만 한다
+4. `node snoop\sniff.cjs snap after` → `diff before after` 로 바뀐 `0xfd57` 페이로드를 찾는다
+5. 그 바이트를 `devices/protocols.json` HeyCyan 항목에 추가하고 README에 기록
+
+
 ## ★★ 사진 인식(분석) 작업 방법 · V5.76 확인
 
 ### 1. 경로 (건드리면 인식이 깨진다)
