@@ -199,7 +199,12 @@ final class RtspVideo implements AutoCloseable {
                     keep=now;
                 }
                 int first=in.readUnsignedByte();
-                if(first!='$'){response((char)first+line());continue;}
+                if(first!='$'){
+                    // 인터리브 경계가 어긋나 바이너리가 섞여 들어오면 RTSP 상태줄일 때만 처리하고 나머지는 건너뛴다.
+                    String status=(char)first+line();
+                    if(status.startsWith("RTSP/"))response(status);
+                    continue;
+                }
                 int channel=in.readUnsignedByte();
                 byte[] packet=new byte[in.readUnsignedShort()];
                 in.readFully(packet);
