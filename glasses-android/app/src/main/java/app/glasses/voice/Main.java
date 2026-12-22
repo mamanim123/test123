@@ -122,7 +122,7 @@ public class Main extends Activity {
     String photoPrompt;
     String model="",key="",alias,localAlias;
     private static final String[] MODELS={"","gemini-3.6-flash","gpt-6.1-terra","muse-spark-1.3"};
-    private static final String[] LIVE={"","gemini-4-live","gpt-realtime-2.1",""};
+    private static final String[] LIVE={"","gemini-live-1","gpt-realtime-2.1",""};
     boolean live,local;
     private volatile String switching="";
     private volatile boolean nextAuto,nextLive;

@@ -30,8 +30,8 @@ final class GlassesLink {
     }
 
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
-    private static final int TRANSFER_TIMEOUT_MS = 15000;
-    private static final int TRANSFER_MAX_TRIES = 8;
+    private static final int TRANSFER_TIMEOUT_MS = 45000;
+    private static final int TRANSFER_MAX_TRIES = 3;
     private static final int HTTP_TIMEOUT_MS = 8000;
 
     private final Context context;
@@ -482,6 +482,8 @@ final class GlassesLink {
         try {
             JSONObject transfer = transferSpec();
             if (transfer == null) { say("전송모드 명령이 프로토콜에 없습니다"); return; }
+            android.net.wifi.WifiManager wifi = context.getSystemService(android.net.wifi.WifiManager.class);
+            if (wifi == null || !wifi.isWifiEnabled()) { say("휴대폰 Wi-Fi를 켜고 다시 시도하세요"); return; }
             ip = "";
             cancelTransfer();
             releaseFileGroup();
@@ -531,6 +533,12 @@ final class GlassesLink {
         JSONObject spec = transfer == null ? null : transfer.optJSONObject("frame");
         if (spec == null) return;
         int tagAt = spec.optInt("tagAt", 6);
+        StringBuilder hex = new StringBuilder();
+        for (int i = 0; i < Math.min(frame.length, 24); i++) hex.append(String.format(Locale.ROOT, "%02X ", frame[i] & 255));
+        Listen.logEvent("파일 전송 수신 · " + hex.toString().trim());
+        JSONObject control = protocol.optJSONObject("info").optJSONObject("snapshot");
+        if (control != null && frame.length == tagAt + 1 && (frame[1] & 255) == control.optInt("control", -1) && frame[tagAt] == 3)
+            say("안경이 전송모드를 거부했습니다 · 응답 03");
         String found = GlassesFrames.ipFromNotify(frame, tagAt, spec.optInt("tagIp", 8), spec.optInt("ipAt", 7), 4);
         if (!found.isEmpty()) {
             if (filePeers == null || !ip.isEmpty()) return;
@@ -604,11 +612,22 @@ final class GlassesLink {
         ContentResolver resolver = context.getContentResolver();
         Uri item = resolver.insert(collection, values);
         if (item == null) throw new IOException("저장 위치를 만들지 못했습니다");
-        try (InputStream in = open(url.toString()).getInputStream();
+        HttpURLConnection c = open(url.toString());
+        c.setConnectTimeout(HTTP_TIMEOUT_MS);
+        c.setReadTimeout(HTTP_TIMEOUT_MS);
+        boolean done = false;
+        try (InputStream in = c.getInputStream();
              OutputStream out = resolver.openOutputStream(item)) {
             if (out == null) throw new IOException("저장 통로를 열지 못했습니다");
             byte[] buf = new byte[8192];
-            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            long total = 0;
+            for (int n; (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); total += n; }
+            long expected = c.getContentLengthLong();
+            if (total == 0 || expected >= 0 && total != expected) throw new IOException("파일 수신 불완전 · " + total + "/" + expected);
+            done = true;
+        } finally {
+            c.disconnect();
+            if (!done) resolver.delete(item, null, null);
         }
         values.clear();
         values.put(MediaStore.MediaColumns.IS_PENDING, 0);

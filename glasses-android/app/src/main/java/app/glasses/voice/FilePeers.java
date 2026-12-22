@@ -18,6 +18,7 @@ final class FilePeers implements AutoCloseable {
     private final Runnable poll = this::query;
     private String peer;
     private boolean closed, joined;
+    private long nextSearch;
 
     FilePeers(WifiP2pManager manager, WifiP2pManager.Channel channel, Handler main,
               String address, Consumer<String> status, Runnable connected) {
@@ -29,19 +30,24 @@ final class FilePeers implements AutoCloseable {
         this.connected = connected;
     }
 
-    void start() {
+    void start() { main.post(poll); }
+
+    private void discover() {
+        nextSearch = android.os.SystemClock.elapsedRealtime() + 8000;
         manager.discoverPeers(channel, new WifiP2pManager.ActionListener() {
             public void onSuccess() {}
             public void onFailure(int code) {
-                if (!closed) status.accept("파일 전송 피어 검색 실패 · " + code);
+                if (closed) return;
+                nextSearch = android.os.SystemClock.elapsedRealtime() + 1500;
+                status.accept("파일 전송 피어 검색 실패 · " + code);
             }
         });
-        main.post(poll);
     }
 
     private void query() {
         if (closed || joined) return;
         try {
+            if (peer == null && android.os.SystemClock.elapsedRealtime() >= nextSearch) discover();
             if (peer == null) manager.requestPeers(channel, list -> {
                 if (closed || peer != null || suffix.isEmpty()) return;
                 for (var d : list.getDeviceList()) {
@@ -83,6 +89,7 @@ final class FilePeers implements AutoCloseable {
             main.postDelayed(poll, 700);
         } catch (RuntimeException e) {
             status.accept("파일 전송 피어 조회 오류 · " + e.getClass().getSimpleName());
+            main.postDelayed(poll, 1500);
         }
     }
 
