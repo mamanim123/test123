@@ -1,5 +1,53 @@
 # MaMa-AI
 
+## Android V5.79 (219) · Wi-Fi 원본 사진 경로 복구 — 전송모드를 공식 앱처럼 프레임으로 반복 전송 · 2026-12-22
+
+### 왜 흐린 사진이 왔나
+
+- `HeyCyanSdk` 촬영 경로(BLE `0xFD` 썸네일)는 **항상 384×288** 이다. 기록된 모든 수신이 384×288(11,114 ~ 32,464 bytes)이라 AI 가 “흐리다”고 판단할 크기다. 화질 명령(`02 01 06 02 02`)을 바꿔도 썸네일 해상도는 그대로다.
+- **원본**은 Wi-Fi 경로에만 있다: BLE 전송모드 → notify `0x08` IP → `http://<IP>/files/media.config` → `http://<IP>/files/<이름>` (`GlassesLink`).
+
+### 이번 실기에서 막힌 지점 (16:02 시험)
+
+| 단계 | 결과 |
+|---|---|
+| BLE 파일 연결 | ✅ `안경 연결됨 · HeyCyan 계열` |
+| 전송모드 | ❌ `전송모드 요청 · 안경 Wi-Fi 주소 대기` → 15초 뒤 `안경 Wi-Fi 주소를 받지 못했습니다` |
+| Wi-Fi Direct | ❌ `curState=P2pDisabledState`, `groupFormed: false` |
+| IP 알림 | ❌ `kind=0x08` 0건 |
+
+### 원인 (덤프로 확인)
+
+공식 앱은 전송모드를 **프레임으로 약 1초마다 반복** 전송하고, 그 직후 안경이 IP 를 준다.
+
+```
+S  bc 45 02 00 <seq> 04 01            ← 전송모드 (seq 증가) · 11263 / 11273 / 29683 …
+R  bc 73 05 00 ad a9 08 c0 a8 31 21   ← IP 알림 (kind 0x08, 192.168.49.33) · 11274
+```
+
+- 우리 코드는 `transfer.command` 의 `[2,1,4]` **3바이트를 한 번만** 보내고 끝났다(프레임 없음, 재전송 없음).
+- 게다가 공식 앱은 **피어 검색을 먼저 시작**한 뒤 명령을 보내는데, 우리 `transferMode()` 에는 검색 시작이 없었다 → `P2pDisabledState` 인 채로 명령만 나갔다.
+
+### 수정 (`GlassesLink.java`, `devices/protocols.json`)
+
+- `transfer.wire` (`magic 188` / `cmd 69` / `payload [4,1]` / `retryMs 2000`) 를 프로토콜 JSON 에 추가 — 바이트를 소스에 하드코딩하지 않는다.
+- `transferFrame(transfer, seq)` 로 `bc 45 02 00 <seq> 04 01` 프레임 생성, `sendTransfer()` 가 IP 가 올 때까지 최대 8회(2초 간격) 반복.
+- `startPeerDiscovery()` / `stopPeerDiscovery()` 추가 — 전송모드 요청 시 Wi-Fi Direct 피어 검색을 함께 시작하고, IP 수신·종료 시 멈춘다.
+- IP 를 받으면 `transferEnd` 콜백과 검색을 정리한다.
+- **V5.39 동결 상수·로그 문구는 손대지 않았다**(촬영 상수·SDK 연결 3줄 그대로).
+
+### 빌드
+
+- `build-pc.cmd both` → **BUILD SUCCESSFUL**, v2 서명 검증 통과, `빌드 파일/V5.79/MaMa-AI.apk` · `MaMa-AI-Live.apk` (versionCode 219).
+- ⚠️ **실기 설치·재시험은 아직이다** — 빌드 직후 USB 연결이 끊겨 `adb devices` 가 비었다. 폰을 다시 연결한 뒤 아래 순서로 확인한다.
+
+### 확인 순서
+
+1. `adb install -r glasses-android\app\build\outputs\apk\fieldTest\app-fieldTest.apk`
+2. `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`
+3. `node snoop\wifi-media-test.cjs` — 연결 → 전송모드 → IP → 목록 → 최신 사진 저장까지 한 번에 기록한다.
+4. 성공 판정: `안경 Wi-Fi 주소 · 192.168.49.x` → `안경 미디어 N개` → `안경 파일 저장 · Pictures/MaMa-AI/<이름>` → 갤러리 파일 크기가 **384×288 썸네일보다 큰지** 확인.
+
 ## ★★ 안경 제어 명령 확정 — 삼성 `*#9900#` 덤프 분석 · 2026-12-22
 
 ### 어떻게 뽑았나 (재현 절차)

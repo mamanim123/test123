@@ -9,6 +9,7 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.Uri;
 import android.net.wifi.WifiNetworkSpecifier;
+import android.net.wifi.p2p.WifiP2pManager;
 import android.os.*;
 import android.provider.MediaStore;
 import java.io.*;
@@ -30,6 +31,7 @@ final class GlassesLink {
 
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int TRANSFER_TIMEOUT_MS = 15000;
+    private static final int TRANSFER_MAX_TRIES = 8;
     private static final int HTTP_TIMEOUT_MS = 8000;
 
     private final Context context;
@@ -49,6 +51,8 @@ final class GlassesLink {
     private final Map<String, String> bonded = new LinkedHashMap<>();
     private ConnectivityManager.NetworkCallback netCallback;
     private Network glassesNet;
+    private WifiP2pManager.Channel p2pChannel;
+    private int transferTries;
 
     GlassesLink(Context context) { this.context = context; }
 
@@ -183,8 +187,9 @@ final class GlassesLink {
 
     private HeyCyanSdk camera;
     private boolean useSdk;
-    private boolean videoReconnectRequired;
     private Main pendingVideoActivity;
+    private String videoAddress;
+    private long videoDeadline;
     private boolean resumeVideoAfterPhoto;   // 사진을 위해 잠시 끈 스트리밍을 되살릴지
     private Main videoActivity;              // 마지막으로 스트리밍을 쓴 화면
     private boolean openCamera() throws JSONException {
@@ -204,18 +209,10 @@ final class GlassesLink {
             public void status(String text) {
                 say(text);
                 if (text.contains("사진 수신 시간 초과") || text.contains("사진 저장 실패") || text.contains("촬영을 거부")) resumeVideo();
-                Main waiting=pendingVideoActivity;
-                if(waiting==null)return;
-                if(HeyCyanSdk.readyNow()){
-                    pendingVideoActivity=null;
-                    main.postDelayed(()->startVideo(waiting),250);
-                }else if(text.contains("실패")||text.contains("시간 초과")||text.contains("연결 해제")){
-                    pendingVideoActivity=null;
-                    GlassesVideo.report(waiting,false,"안경 재연결 실패 · "+text);
-                }
             }
             public void photo(String name) { say("안경 사진 수신 완료 · Pictures/MaMa-AI/" + name); resumeVideo(); }
         });
+        if(camera!=null)camera.videoProfile=protocol;
         return true;
     }
 
@@ -228,35 +225,72 @@ final class GlassesLink {
         context.startActivity(intent);
     }
 
+    private final Runnable readyCheck=this::checkVideo;
+    private void cancelVideoWait(){
+        main.removeCallbacks(readyCheck);
+        pendingVideoActivity=null;
+    }
     void stream(Main activity,boolean start){
         if(!start){
-            pendingVideoActivity=null;
-            if(GlassesVideo.running()){videoReconnectRequired=true;GlassesVideo.stop();}
+            boolean waiting=pendingVideoActivity!=null;
+            cancelVideoWait();
+            resumeVideoAfterPhoto=false;
+            if(GlassesVideo.running())GlassesVideo.stop();
+            else if(waiting)GlassesVideo.report(activity,false,"안경 스트리밍 중지");
             return;
         }
-        if(GlassesVideo.running())return;
-        if(videoReconnectRequired){
-            videoReconnectRequired=false;
-            if(address.isEmpty()){
-                GlassesVideo.report(activity,false,"안경 재연결 실패 · 카메라에서 안경을 다시 연결하세요");
-                return;
-            }
-            pendingVideoActivity=activity;
-            say("스트리밍 재시작 · 안경 BLE 다시 연결 중");
-            connect(address,"",true);
+        if(GlassesVideo.running()||pendingVideoActivity!=null)return;
+        var prefs=context.getSharedPreferences("cameraSource",0);
+        String selected=address.isEmpty()?prefs.getString("address",""):address;
+        if(selected.isEmpty()||prefs.getBoolean("paused",false)){
+            GlassesVideo.report(activity,false,"안경 검색에서 카메라를 먼저 연결하세요");return;
+        }
+        var sdk=HeyCyanSdk.active();
+        boolean same=sdk!=null&&selected.equalsIgnoreCase(sdk.address());
+        if(!(same&&(HeyCyanSdk.readyNow()||HeyCyanSdk.startingNow()))&&gatt==null){
+            if(camera!=null&&!busy())close();
+            connect(selected,"",true);
+        }
+        pendingVideoActivity=activity;
+        videoAddress=selected;
+        videoDeadline=android.os.SystemClock.elapsedRealtime()+25000;
+        GlassesVideo.report(activity,true,"안경 SDK 준비 확인 중");
+        checkVideo();
+    }
+    private void checkVideo(){
+        Main activity=pendingVideoActivity;
+        if(activity==null)return;
+        if(activity.isDestroyed()||activity.isFinishing()||!Main.glassesSelected(activity)){
+            cancelVideoWait();return;
+        }
+        var sdk=HeyCyanSdk.active();
+        if(sdk!=null&&HeyCyanSdk.readyNow()&&videoAddress.equalsIgnoreCase(sdk.address())){
+            cancelVideoWait();
+            startVideo(activity);
             return;
         }
-        startVideo(activity);
+        if(android.os.SystemClock.elapsedRealtime()>=videoDeadline){
+            cancelVideoWait();
+            GlassesVideo.report(activity,false,"안경 SDK 준비 시간 초과 · 안경 전원과 BLE 연결을 확인하세요");
+            return;
+        }
+        main.postDelayed(readyCheck,250);
     }
 
     private void startVideo(Main activity){
         try{
-            if(camera==null||protocol==null||!HeyCyanSdk.readyNow())throw new IllegalStateException("먼저 안경 카메라를 연결하세요");
+            HeyCyanSdk sdk=HeyCyanSdk.active();
+            if(sdk==null||!HeyCyanSdk.readyNow()||!videoAddress.equalsIgnoreCase(sdk.address()))
+                throw new IllegalStateException("선택한 안경의 SDK 연결 해제");
+            JSONObject verified=sdk.videoProfile;
+            if(verified==null||!verified.has("livePreview"))
+                throw new IllegalStateException("연결된 안경의 영상 프로필 미확인");
+            Listen.logEvent("안경 영상 SDK 준비 확인 · ready=true · 동일 세션="+(camera==sdk));
+            if(!activity.videoPermission())return;
             videoActivity=activity;
-            JSONObject live=protocol.getJSONObject("livePreview");
-            GlassesVideo.begin(activity,camera,live,transferSpec().getJSONObject("frame"),
-                bytes(live.getJSONArray("start")),bytes(live.getJSONArray("stop")));
-            videoReconnectRequired=true;
+            JSONObject live=verified.getJSONObject("livePreview");
+            JSONObject frame=verified.getJSONObject("info").getJSONObject("transfer").getJSONObject("frame");
+            GlassesVideo.begin(activity,sdk,live,frame,bytes(live.getJSONArray("start")),bytes(live.getJSONArray("stop")));
         }catch(Exception e){GlassesVideo.report(activity,false,"안경 영상 시작 실패 · "+e.getMessage());}
     }
 
@@ -276,23 +310,20 @@ final class GlassesLink {
     /** 사진을 위해 끈 스트리밍을 되살린다. 사진 성공·실패 어느 쪽에서도 부른다. */
     private void resumeVideo() {
         if (!resumeVideoAfterPhoto) return;
-        resumeVideoAfterPhoto = false;
-        if (GlassesVideo.running()) return;
+        if (GlassesVideo.running()) { resumeVideoAfterPhoto=false; return; }
         Main activity = videoActivity != null ? videoActivity : pendingVideoActivity;
         if (activity == null) return;
         say("촬영 끝 · 스트리밍 다시 시작");
-        main.postDelayed(() -> { if (videoReconnectRequired) connect(address, "", true); else startVideo(activity); }, 1500);
+        main.postDelayed(() -> {
+            if(!resumeVideoAfterPhoto)return;
+            resumeVideoAfterPhoto=false;
+            if(Main.glassesSelected(activity))stream(activity,true);
+        }, 1500);
     }
 
     void connect(String deviceAddress, String serviceUuid, boolean useSdk) {
         if(useSdk&&this.useSdk&&address.equals(deviceAddress)&&busy()){
-            say(HeyCyanSdk.readyNow()?"안경 카메라 연결됨":"안경 카메라 연결 중");
-            // 재연결을 건너뛰어도 기다리던 스트리밍은 이어가야 한다(안 멈춤).
-            Main waiting=pendingVideoActivity;
-            if(waiting!=null&&HeyCyanSdk.readyNow()){
-                pendingVideoActivity=null;
-                main.postDelayed(()->startVideo(waiting),250);
-            }
+            say(HeyCyanSdk.readyNow()?"안경 BLE 준비 완료 · 촬영 응답 대기":"안경 BLE 연결 중");
             return;
         }
         close();
@@ -389,20 +420,70 @@ final class GlassesLink {
         JSONObject info=protocol==null?null:protocol.optJSONObject("info");
         return info==null?null:info.optJSONObject("transfer");
     }
+    /** Wi-Fi Direct 피어 검색을 시작한다. 공식 앱은 검색을 켠 뒤 전송모드 명령을 보낸다. */
+    private void startPeerDiscovery() {
+        try {
+            WifiP2pManager manager = context.getSystemService(WifiP2pManager.class);
+            if (manager == null) return;
+            if (p2pChannel == null) p2pChannel = manager.initialize(context, main.getLooper(), () -> p2pChannel = null);
+            if (p2pChannel == null) return;
+            manager.discoverPeers(p2pChannel, null);
+        } catch (RuntimeException e) { say("Wi-Fi Direct 검색 실패 · " + e.getMessage()); }
+    }
+
+    void stopPeerDiscovery() {
+        try {
+            WifiP2pManager manager = context.getSystemService(WifiP2pManager.class);
+            if (manager != null && p2pChannel != null) manager.stopPeerDiscovery(p2pChannel, null);
+        } catch (RuntimeException ignored) {}
+    }
+
+    /** 공식 앱과 같은 프레임(bc 45 02 00 <seq> 04 01)을 만든다. 프로토콜 JSON 의 wire 값만 쓴다. */
+    private byte[] transferFrame(JSONObject transfer, int seq) throws JSONException {
+        JSONObject wire = transfer.optJSONObject("wire");
+        if (wire == null) return bytes(transfer.getJSONArray("command"));
+        JSONArray payload = wire.getJSONArray("payload");
+        byte[] out = new byte[6 + payload.length()];
+        out[0] = (byte) wire.optInt("magic", 0xbc);
+        out[1] = (byte) wire.optInt("cmd", 0x45);
+        out[2] = (byte) out.length;
+        out[3] = 0;
+        out[4] = (byte) seq;
+        out[5] = (byte) (seq >> 8);
+        for (int i = 0; i < payload.length(); i++) out[6 + i] = (byte) payload.getInt(i);
+        return out;
+    }
+
     void transferMode() {
         if (gatt == null || writeChar == null) { say("먼저 안경에 연결하세요"); return; }
         try {
             JSONObject transfer = transferSpec();
             if (transfer == null) { say("전송모드 명령이 프로토콜에 없습니다"); return; }
-            byte[] command = bytes(transfer.getJSONArray("command"));
             ip = "";
+            transferTries = 0;
+            startPeerDiscovery();
+            say("전송모드 요청 · 안경 Wi-Fi 주소 대기");
+            sendTransfer(transfer);
+            main.postDelayed(transferEnd, TRANSFER_TIMEOUT_MS);
+        } catch (Exception e) { say("전송모드 실패 · " + e.getMessage()); }
+    }
+
+    private final Runnable transferEnd = () -> {
+        if (ip.isEmpty()) say("안경 Wi-Fi 주소를 받지 못했습니다 · Wi-Fi Direct 상태를 확인하세요");
+        stopPeerDiscovery();
+    };
+
+    /** 안경이 IP 를 줄 때까지 공식 앱처럼 같은 프레임을 되풀이해 보낸다. */
+    private void sendTransfer(JSONObject transfer) {
+        if (gatt == null || writeChar == null || !ip.isEmpty()) return;
+        try {
+            byte[] frame = transferFrame(transfer, transferTries);
             boolean ok = Build.VERSION.SDK_INT >= 33
-                    ? gatt.writeCharacteristic(writeChar, command, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
-                    : legacyWrite(command);
-            say(ok ? "전송모드 요청 · 안경 Wi-Fi 주소 대기" : "명령을 보내지 못했습니다");
-            main.postDelayed(() -> {
-                if (ip.isEmpty()) say("안경 Wi-Fi 주소를 받지 못했습니다 · Wi-Fi Direct 상태를 확인하세요");
-            }, TRANSFER_TIMEOUT_MS);
+                    ? gatt.writeCharacteristic(writeChar, frame, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
+                    : legacyWrite(frame);
+            if (!ok) say("명령을 보내지 못했습니다");
+            transferTries++;
+            if (transferTries < TRANSFER_MAX_TRIES) main.postDelayed(() -> sendTransfer(transfer), transfer.optLong("retryMs", 2000));
         } catch (Exception e) { say("전송모드 실패 · " + e.getMessage()); }
     }
 
@@ -420,6 +501,8 @@ final class GlassesLink {
         String found = GlassesFrames.ipFromNotify(frame, tagAt, spec.optInt("tagIp", 8), spec.optInt("ipAt", 7), 4);
         if (!found.isEmpty()) {
             ip = found;
+            main.removeCallbacks(transferEnd);
+            stopPeerDiscovery();
             say("안경 Wi-Fi 주소 · " + ip);
             return;
         }
@@ -509,6 +592,12 @@ final class GlassesLink {
 
     boolean busy(){return gatt!=null||HeyCyanSdk.startingNow()||camera!=null&&camera==HeyCyanSdk.active();}
     void close() {
+        if(pendingVideoActivity!=null)GlassesVideo.report(pendingVideoActivity,false,"안경 BLE 연결 해제 · 영상 준비 중단");
+        cancelVideoWait();
+        resumeVideoAfterPhoto=false;
+        main.removeCallbacks(transferEnd);
+        stopPeerDiscovery();
+        p2pChannel = null;
         if(camera!=null){camera.close();camera=null;}
         main.removeCallbacksAndMessages(null);
         stopScan();
