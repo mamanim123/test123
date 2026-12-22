@@ -15,6 +15,9 @@ public class LiveFramesTest {
         if (frames.fresh(true, 3200) != null) throw new AssertionError("stale frame");
         frames.put("new", true, 4000);
         if (frames.fresh(true, 4000) == shot) throw new AssertionError("old frame");
+        if(!LiveFrames.directQuestion("지금 앞에 있는 게 뭐야?", "")) throw new AssertionError("scene");
+        if(LiveFrames.directQuestion("문서 읽어 줘","")||LiveFrames.directQuestion("이거","translate"))
+            throw new AssertionError("detail");
         frames.clear();
         if (frames.fresh(true, 4001) != null) throw new AssertionError("stopped stream");
     }

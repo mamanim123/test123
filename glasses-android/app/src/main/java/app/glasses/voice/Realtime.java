@@ -34,7 +34,7 @@ final class Realtime extends WebSocketListener {
     }
     // 스트리밍 화면에서 뽑은 프레임 한 장을 Live로 계속 보낸다(초당 1장).
     private static final LiveFrames liveFrames=new LiveFrames();
-    private LiveFrames.Frame sentFrame;
+    private volatile LiveFrames.Frame sentFrame;
     static void pushFrame(String data){liveFrames.put(data,false,SystemClock.elapsedRealtime());}
     static void pushGlassesFrame(String data,long captured){liveFrames.put(data,true,captured);}
     static void clearFrames(){liveFrames.clear();}
@@ -46,7 +46,21 @@ final class Realtime extends WebSocketListener {
         return liveFrames.fresh(glasses,SystemClock.elapsedRealtime());
     }
     private boolean streamingNow(){return currentFrame()!=null;}
-    private boolean sendFrame(LiveFrames.Frame frame)throws Exception{
+
+    // Only use a recent frame delivered to this session. Keep OCR and translation on the still path.
+    private boolean directFrame(String query,String purpose) throws Exception {
+        LiveFrames.Frame frame=currentFrame();
+        if(frame==null || gpt || done)return false;
+        if(!frame.glasses)return true;
+        if(!LiveFrames.directQuestion(query,purpose))return false;
+        if(frame!=sentFrame&&!sendFrame(frame))return false;
+        if(turnShot.isEmpty()){
+            turnShot="data:image/jpeg;base64,"+frame.jpeg;
+            Listen.logEvent("Live 안경 영상 직접 응답 · 프레임 나이 "+(SystemClock.elapsedRealtime()-frame.at)+"ms · 턴 "+turn);
+        }
+        return true;
+    }
+    private synchronized boolean sendFrame(LiveFrames.Frame frame)throws Exception{
         if(frame==null||frame==sentFrame||done)return false;
         if(!socket.send(obj("realtimeInput",obj("video",obj("mimeType","image/jpeg","data",frame.jpeg))).toString()))return false;
         sentFrame=frame;
@@ -245,7 +259,7 @@ final class Realtime extends WebSocketListener {
                             interpreting=q.equalsIgnoreCase("off")?"":q;
                             yield obj("mode",interpreting.isEmpty()?"일반 대화":"한국어 ↔ "+interpreting,"instruction","전환을 한국어로 한 번만 짧게 알려 주세요.");
                         }
-                        case "take_photo" -> streamingNow()&&!Main.glassesSelected(appContext)
+                        case "take_photo" -> directFrame(q.isEmpty()?spoken:q,purpose)
                             ? obj("analysis","지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있어 따로 촬영하지 않았습니다. 흐르는 화면을 이어서 보고 답하세요.","fresh",true,"streaming",true)
                             : photo(m,q,id,callId,purpose);
                         case "map_control" -> obj("result",MapControl.perform(spoken));
@@ -328,7 +342,7 @@ final class Realtime extends WebSocketListener {
 
     @Override public void onOpen(WebSocket ws, Response response) {
         try {
-            boolean streaming=camera&&streamingNow()&&!Main.glassesSelected(appContext);
+            boolean streaming=camera&&streamingNow();
             String prompt = streaming
                 ? "한국어로 간결하게 답하세요. 지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있습니다. 따로 사진을 찍지 말고 이 흐름을 이어서 보고 답하세요. 화면이 바뀌면 바뀐 대로 설명하세요. 사진이 없으면 없다고 말하세요."
                 : "한국어로 간결하게 답하세요. 눈앞의 것을 물으면 take_photo를 호출해 사진을 받은 뒤 답하세요. 사진이 없으면 없다고 말하세요.";
@@ -349,7 +363,7 @@ final class Realtime extends WebSocketListener {
                     "systemInstruction",obj("parts",new JSONArray().put(obj("text",prompt)))));
             if(!gpt){
                 JSONObject config=setup.getJSONObject("setup");
-                String instructions="한국어로 짧게 답하세요. 사용자가 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 종료, 들어가처럼 대화를 끝내자고 하면 다른 말을 덧붙이지 말고 end_live를 호출하세요. 현재 휴대폰 시간 "+PhoneTools.now()+
+                String instructions="한국어로 짧게 답하세요. 최신 영상이 도착하면 일반 장면 질문은 그 영상에서 바로 답하세요. 영상이 끊기면 이전 장면을 추측하지 마세요.  사용자가 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 종료, 들어가처럼 대화를 끝내자고 하면 다른 말을 덧붙이지 말고 end_live를 호출하세요. 현재 휴대폰 시간 "+PhoneTools.now()+
                     ". 현재 위치·주소는 get_location, 외화 원화 환산은 convert_currency, 지금 날씨·기온은 get_weather를 반드시 사용하세요. 사용자가 지정한 지역은 area에 넣고 현재 위치 요청에서는 생략하세요. 측위 실패 원인을 추측하지 마세요."+
                     " 날짜와 요일은 get_datetime, 연결 기기와 배터리는 get_devices, 앱 실행은 open_app, 전화는 dial_phone, 기억 저장('기억해', '저장해 둬')은 save_memory, 기억 검색은 search_memory 도구를 반드시 사용하세요."+
                     " 볼륨 조절·확인은 volume, 다음 곡·이전 곡·재생·정지는 media_control, 유튜브·지도·설정 등 앱 안에서의 열기·검색은 app_action 도구를 반드시 사용하세요."+
@@ -392,7 +406,7 @@ final class Realtime extends WebSocketListener {
                 functions.put(obj("name","start_stream","description","안경 카메라 영상 스트리밍을 시작한다. '스트리밍 켜줘', '영상 보여줘', '안경 화면 켜줘' 같은 요청에 사용"));
                 functions.put(obj("name","stop_stream","description","안경 카메라 영상 스트리밍을 멈춘다. '스트리밍 꺼줘', '영상 멈춰', '영상 꺼줘' 같은 요청에 사용"));
                 functions.put(PhoneTools.definition("set_interpreter","연속 양방향 통역 전환. query에는 상대 언어명 또는 일반 대화로 돌아갈 때 off만 입력."));
-                if(camera)functions.put(PhoneTools.definition("take_photo","선택한 카메라로 사진을 찍고 분석. query에는 사용자의 시각 질문·번역 요청을 입력. purpose=translate는 화면 속 외국어 번역, scene은 장면 질문, sentence는 화면과 무관한 문장 번역"));
+                if(camera)functions.put(PhoneTools.definition("take_photo","최신 영상이 있으면 일반 사물 확인에는 호출하지 마세요. 정밀 판독 또는 영상이 없을 때만 사용합니다. 선택한 카메라로 사진을 찍고 분석. query에는 사용자의 시각 질문·번역 요청을 입력. purpose=translate는 화면 속 외국어 번역, scene은 장면 질문, sentence는 화면과 무관한 문장 번역"));
                 config.put("tools",new JSONArray().put(obj("functionDeclarations",functions)));
             }
             ws.send(setup.toString());
@@ -440,7 +454,7 @@ final class Realtime extends WebSocketListener {
                     Listen.state="라이브 중지";fail("라이브 중지");return;
                 }
                 for(int i=0;i<calls.length();i++)if("take_photo".equals(calls.getJSONObject(i).optString("name"))){
-                    boolean st=streamingNow()&&!Main.glassesSelected(appContext);
+                    boolean st=streamingNow();
                     scene.tool();
                     pendingPhotos.incrementAndGet();
                     if(!st){output.clear();interrupt=true;interruptWhy="촬영 대기";Listen.logEvent("Live 촬영 대기 · 출력큐 비움 · 턴 "+turn);}
@@ -467,7 +481,8 @@ final class Realtime extends WebSocketListener {
                 if(StopWord.match(heard.toString())&&(content.has("modelTurn")||content.has("outputTranscription")||content.optBoolean("turnComplete"))){
                     output.clear();interrupt=true;fail("라이브 중지");return;
                 }
-                if(scene.waiting()&&(!streamingNow()||Main.glassesSelected(appContext))){
+                if(scene.waiting()&&directFrame(heard.toString(),""))scene.tool();
+                if(scene.waiting()){
                     if(in!=null)publish(false);
                     if(content.optBoolean("turnComplete")){
                         long id=turn;
@@ -572,6 +587,8 @@ final class Realtime extends WebSocketListener {
                 socket.send(obj("type","response.create").toString());
             }else{
                 if(camera&&!question.isEmpty()){heard.append(question);scene.hear(question);}
+                if(camera && !question.isEmpty() && Main.glassesSelected(appContext)
+                        && !SceneQuestion.noShot(question) && directFrame(question,""))scene.tool();
                 if(scene.waiting()&&Main.glassesSelected(appContext)&&!SceneQuestion.noShot(question)){
                     // 첫 시각 질문도 사진 도구와 같은 경로로 처리해 분석 전 답변을 막는다.
                     scene.tool();

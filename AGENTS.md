@@ -136,7 +136,8 @@
 
 ### 4.5. V5.39 동결 기준선 · `5.40` 분기 규칙 (2026-12-20 확정)
 - **기준선**: `app.glasses.voice` **V5.39 (`versionCode` 179)** — 커밋 `83dd0fc` (`master`), 이후 작업 브랜치 **`5.40`**.
-- **동결 대상**: V5.39 에서 확정된 **연결 로그 3줄**(`SDK 연결 시작` / `SDK 블루투스 연결됨` / `SDK 준비 완료 · ready=true`) · **촬영→썸네일 경로**(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` `FF D8 FF` + `FF D9` 끝마커) · **스트리밍(Wi-Fi Direct P2P)** 동작.
+- **동결 대상**: V5.39 에서 확정된 **연결 로그 3줄**(`SDK 연결 시작` / `SDK 블루투스 연결됨` / `SDK 준비 완료 · ready=true`) · **촬영→썸네일 경로**(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` `FF D8 FF` + `FF D9` 끝마커).
+- **스트리밍 동결 해제**: 사용자 지시에 따라 Wi-Fi Direct P2P 스트리밍은 수정 가능하다.
 - **규칙**: V5.40 이후 회차는 **새 기능만 추가**하고, 위 V5.39 동작·상수·로그 문구를 수정하지 않는다. 부득이 손대야 하면 **이유·근거·실기 결과를 README 최상단 새 회차에 기록**하고 사용자 승인을 받는다.
 - **버전 표기**: 다음 회차부터 **V5.40** (`versionCode` 180 이상). 빌드가 `version-code.txt` 를 자동 증가시키므로 커밋 전 실제 값과 README 표기를 맞춘다.
 - **분기**: `5.40` 브랜치에서 작업하고, V5.39 로 되돌아가야 하면 `master` 또는 커밋 `83dd0fc` 를 기준으로 한다.

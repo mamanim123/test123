@@ -43,7 +43,10 @@ test('원본 파일 전송과 영상의 프로필 경로를 분리한다',()=>{
   assert.equal(p.info.frame.crc,'CRC-16/MODBUS');
   assert.ok(p.info.transfer.frame.ipLen>0);
   assert.ok(p.livePreview.start.length && p.livePreview.stop.length);
-  assert.ok(p.info.transfer.wire.payload.length);
+  assert.equal(p.info.transfer.wire.header,'control');
+  assert.ok(Number.isInteger(p.info.snapshot.control));
+  assert.ok(p.info.transfer.command.length);
+  assert.equal(p.info.transfer.wire.payload,undefined);
  }
 });
 test('USB 업데이트는 Live 빌드에 실행 권한을 부여한다',()=>{

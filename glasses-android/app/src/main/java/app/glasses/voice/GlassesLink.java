@@ -53,6 +53,22 @@ final class GlassesLink {
     private Network glassesNet;
     private WifiP2pManager.Channel p2pChannel;
     private int transferTries;
+    private FilePeers filePeers;
+    private String pendingIp = "";
+    private boolean groupReady;
+    private void releaseFileGroup() {
+        if (filePeers != null) filePeers.close();
+        filePeers = null;
+        groupReady = false;
+        pendingIp = "";
+    }
+    private void finishTransferSetup() {
+        if (!groupReady || pendingIp.isEmpty()) return;
+        ip = pendingIp;
+        cancelTransfer();
+        stopPeerDiscovery();
+        say("안경 Wi-Fi 주소 · " + ip);
+    }
 
     GlassesLink(Context context) { this.context = context; }
 
@@ -427,7 +443,11 @@ final class GlassesLink {
             if (manager == null) return;
             if (p2pChannel == null) p2pChannel = manager.initialize(context, main.getLooper(), () -> p2pChannel = null);
             if (p2pChannel == null) return;
-            manager.discoverPeers(p2pChannel, null);
+            filePeers = new FilePeers(manager, p2pChannel, main, address, this::say, () -> {
+                groupReady = true;
+                finishTransferSetup();
+            });
+            filePeers.start();
         } catch (RuntimeException e) { say("Wi-Fi Direct 검색 실패 · " + e.getMessage()); }
     }
 
@@ -442,7 +462,9 @@ final class GlassesLink {
     private byte[] transferFrame(JSONObject transfer) throws JSONException {
         JSONObject wire = transfer.optJSONObject("wire");
         if (wire == null) return bytes(transfer.getJSONArray("command"));
-        return GlassesFrames.encode(wire.getInt("magic"), wire.getInt("cmd"), bytes(wire.getJSONArray("payload")));
+        if (!"control".equals(wire.getString("header"))) throw new JSONException("지원하지 않는 파일 전송 프레임");
+        JSONObject control = protocol.getJSONObject("info").getJSONObject("snapshot");
+        return GlassesFrames.encode(control.getInt("magic"), control.getInt("control"), bytes(transfer.getJSONArray("command")));
     }
 
     private final Runnable retryTransfer = () -> {
@@ -462,6 +484,7 @@ final class GlassesLink {
             if (transfer == null) { say("전송모드 명령이 프로토콜에 없습니다"); return; }
             ip = "";
             cancelTransfer();
+            releaseFileGroup();
             transferTries = 0;
             startPeerDiscovery();
             say("전송모드 요청 · 안경 Wi-Fi 주소 대기");
@@ -472,7 +495,10 @@ final class GlassesLink {
 
     private final Runnable transferEnd = () -> {
         main.removeCallbacks(retryTransfer);
-        if (ip.isEmpty()) say("안경 Wi-Fi 주소를 받지 못했습니다 · Wi-Fi Direct 상태를 확인하세요");
+        if (ip.isEmpty()) {
+            say(pendingIp.isEmpty() ? "안경 Wi-Fi 주소를 받지 못했습니다 · Wi-Fi Direct 상태를 확인하세요" : "안경 Wi-Fi Direct 연결 시간 초과");
+            releaseFileGroup();
+        }
         stopPeerDiscovery();
     };
 
@@ -486,6 +512,7 @@ final class GlassesLink {
             boolean ok = Build.VERSION.SDK_INT >= 33
                     ? gatt.writeCharacteristic(writeChar, frame, type) == 0
                     : legacyWrite(frame, type);
+            Listen.logEvent("파일 전송 제어 · 시도 "+(transferTries+1)+" · 길이 "+frame.length+" · 쓰기 "+ok);
             if (!ok) say("명령을 보내지 못했습니다");
             transferTries++;
             if (transferTries < TRANSFER_MAX_TRIES) main.postDelayed(retryTransfer, transfer.optLong("retryMs", 2000));
@@ -506,10 +533,11 @@ final class GlassesLink {
         int tagAt = spec.optInt("tagAt", 6);
         String found = GlassesFrames.ipFromNotify(frame, tagAt, spec.optInt("tagIp", 8), spec.optInt("ipAt", 7), 4);
         if (!found.isEmpty()) {
-            ip = found;
-            cancelTransfer();
-            stopPeerDiscovery();
-            say("안경 Wi-Fi 주소 · " + ip);
+            if (filePeers == null || !ip.isEmpty()) return;
+            pendingIp = found;
+            main.removeCallbacks(retryTransfer);
+            Listen.logEvent("파일 전송 IP 알림 수신");
+            finishTransferSetup();
             return;
         }
         if (GlassesFrames.isErrorFrame(frame, tagAt, spec.optInt("tagError", 9)))
@@ -603,6 +631,8 @@ final class GlassesLink {
         resumeVideoAfterPhoto=false;
         cancelTransfer();
         stopPeerDiscovery();
+        releaseFileGroup();
+        if (p2pChannel != null) p2pChannel.close();
         p2pChannel = null;
         if(camera!=null){camera.close();camera=null;}
         main.removeCallbacksAndMessages(null);

@@ -20,5 +20,9 @@ final class LiveFrames {
         Frame f=latest;
         return f!=null&&f.glasses==glasses&&now>=f.at&&now-f.at<3000?f:null;
     }
+    static boolean directQuestion(String text,String purpose){
+        if("translate".equals(purpose)||"sentence".equals(purpose))return false;
+        return !text.matches("(?s).*(번역|정밀|작은 글|작은글|글씨|글자|읽어|문서|판독|원본|확대).*");
+    }
     void clear(){latest=null;}
 }

@@ -27,3 +27,10 @@ _probe_*.py
 devices/seen/
 
 /dist/MaMa-AI-*.png
+
+/reference.7z
+*.cfa
+*.dex
+/snoop/captures/
+/snoop/snaps/
+/tmp_talk2/
