@@ -263,6 +263,7 @@ final class Realtime extends WebSocketListener {
                             ? obj("analysis","지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있어 따로 촬영하지 않았습니다. 흐르는 화면을 이어서 보고 답하세요.","fresh",true,"streaming",true)
                             : photo(m,q,id,callId,purpose);
                         case "map_control" -> obj("result",MapControl.perform(spoken));
+                        case "map_read" -> obj("result",MapControl.readScreen());
                         case "save_places" -> {
                             String result=MapPlan.wantsResultsSaved(spoken)?PhoneTools.savePlaces(appContext,places):"검색 결과 저장해 줘라고 요청하세요.";
                             yield obj("saved",Notebook.SAVED.equals(result),"result",result);
@@ -382,6 +383,7 @@ final class Realtime extends WebSocketListener {
                     .put(PhoneTools.definition("save_memory","사용자가 기억해 달라고 한 내용을 query에 그대로 입력해 휴대폰에 영구 저장. 방금 찍은 사진 내용을 기억하라고 하면 사진 설명을 요약해 입력"))
                     .put(PhoneTools.definition("search_memory","휴대폰에 저장된 기억을 찾을 검색어를 query에 입력"));
                 functions.put(obj("name","map_control","description","네이버 지도에서 사용자가 명시한 스크롤, 뒤로 가기, 지원 버튼 누르기 한 번. 화면을 읽어 주는 도구가 아닙니다."));
+                functions.put(obj("name","map_read","description","네이버 지도 앱이 화면에 열려 있을 때 현재 화면에 표시된 장소명, 소요시간, 버튼 목록을 읽어 옵니다."));
                 functions.put(obj("name","save_places","description","사용자가 명시적으로 검색 결과 저장해 줘라고 한 경우에만 최근 장소 3곳의 네이버 지도 검색 링크를 앱 내 기억에 저장합니다."));
                 functions.put(obj("name","search_place","description","지도 화면을 열지 않고 장소·업종 검색 후보와 주소를 반환한다. 가까운 곳이면 query 앞에 주변을 붙인다. 직전 결과에서 고를 때는 첫 번째, 두 번째, 세 번째를 그대로 넣는다. 예시로 주변 약국, 군산시청.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));
                 functions.put(obj("name","navigate","description","명시적인 길안내 요청에만 사용한다. query에는 목적지 이름이나 직전 결과를 가리키는 거기, 두 번째, 가장 가까운 곳을 넣는다. 기본 네이버 지도.","parameters",obj("type","OBJECT","properties",obj("query",obj("type","STRING")),"required",new JSONArray().put("query"))));

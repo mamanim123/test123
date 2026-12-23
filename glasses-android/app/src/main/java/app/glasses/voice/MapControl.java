@@ -22,6 +22,40 @@ public final class MapControl extends AccessibilityService {
         try{return service.act(command);}
         catch(RuntimeException e){return "지도 화면이 바뀌어 동작을 확인할 수 없어요.";}
     }
+    static String readScreen(){
+        MapControl service=instance;
+        if(service==null)return "기기 탭에서 네이버 지도 음성 조작을 켜 주세요.";
+        try{return service.read();}
+        catch(RuntimeException e){return "지도 화면을 읽을 수 없어요.";}
+    }
+    private String read(){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(!onMap(root))return "네이버 지도 앱이 화면에 있을 때만 읽을 수 있어요.";
+        var queue=new ArrayDeque<AccessibilityNodeInfo>();
+        var seen=new HashSet<String>();
+        var sb=new StringBuilder();
+        queue.add(root);
+        int remaining=300,count=0;
+        while(!queue.isEmpty()&&remaining-->0&&count<40){
+            var node=queue.removeFirst();
+            if(!onMap(node)||node.isPassword())continue;
+            if(node.isVisibleToUser()){
+                CharSequence t=node.getText();
+                CharSequence d=node.getContentDescription();
+                String s=(t!=null&&t.length()>0?t:d!=null?d:"").toString().trim();
+                if(!s.isEmpty()&&seen.add(s)){
+                    if(sb.length()>0)sb.append(" | ");
+                    sb.append(s);
+                    count++;
+                }
+            }
+            for(int i=0;i<node.getChildCount()&&queue.size()<300;i++){
+                var child=node.getChild(i);
+                if(child!=null)queue.add(child);
+            }
+        }
+        return sb.length()==0?"지도 화면에서 읽을 수 있는 항목이 없어요.":sb.toString();
+    }
     private boolean onMap(AccessibilityNodeInfo n){
         return n!=null&&MapPlan.NAVER_PACKAGE.contentEquals(n.getPackageName()==null?"":n.getPackageName());
     }
