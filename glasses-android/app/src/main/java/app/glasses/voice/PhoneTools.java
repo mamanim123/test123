@@ -211,8 +211,16 @@ final class PhoneTools {
         String task=route?(walk?"도보 길찾기":"길안내"):q.isEmpty()?"열기":"검색";
         try{
             if(!hasApp(c,pkg))throw new ActivityNotFoundException();
-            c.startActivity(intent);
-            android.util.Log.i("LiveTools","navigate -> "+provider+" "+task);
+            Main screen=Realtime.visible.get();
+            boolean visible=screen!=null&&screen.hasWindowFocus();
+            if(visible)c.startActivity(intent);
+            else if(!fullScreen(c,intent,label+" "+task)){
+                android.app.ActivityOptions opts=android.app.ActivityOptions.makeBasic();
+                opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                try{android.app.PendingIntent.getActivity(c,23,intent,android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT).send(c.getApplicationContext(),0,null,null,null,null,opts.toBundle());}
+                catch(android.app.PendingIntent.CanceledException ignored){c.startActivity(intent);}
+            }
+            android.util.Log.i("LiveTools","navigate -> "+provider+" "+task+" bal="+(visible?"foreground":"fullscreen"));
             return label+" "+task+"를 요청했습니다.";
         }catch(ActivityNotFoundException|SecurityException e){
             if(provider!=MapPlan.Provider.NAVER)return label+" 앱을 열 수 없어요.";
@@ -223,6 +231,30 @@ final class PhoneTools {
                 return "네이버 지도 앱을 사용할 수 없어 네이버 지도 웹 열기를 요청했습니다."+(route?" 길안내는 시작되지 않았어요.":"");
             }catch(RuntimeException ignored){return "네이버 지도 앱과 웹 화면을 열 수 없어요.";}
         }
+    }
+    // 화면 꺼짐·잠금·주머니 상태에서도 지도가 열리도록 전체화면 인텐트 알림을 띄운다.
+    private static boolean fullScreen(Context c,Intent intent,String title){
+        try{
+            var nm=(android.app.NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if(nm==null)return false;
+            var ch=new android.app.NotificationChannel("map","지도 열기",android.app.NotificationManager.IMPORTANCE_HIGH);
+            ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(ch);
+            if(!nm.areNotificationsEnabled())return false;
+            var opts=android.app.ActivityOptions.makeBasic();
+            opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+            var pi=android.app.PendingIntent.getActivity(c,23,intent,
+                android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT,opts.toBundle());
+            var n=new android.app.Notification.Builder(c,"map")
+                .setSmallIcon(android.R.drawable.ic_dialog_map).setContentTitle(title)
+                .setContentText("길안내를 엽니다").setCategory(android.app.Notification.CATEGORY_NAVIGATION)
+                .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
+                .setTimeoutAfter(10000).setAutoCancel(true)
+                .setFullScreenIntent(pi,true).setContentIntent(pi).build();
+            nm.cancel(23);
+            nm.notify(23,n);
+            return true;
+        }catch(RuntimeException e){return false;}
     }
     // 음악을 재생해 달라고 했던 상태인지 기억한다. Live가 닫히며 음악이 멈추면 되살린다.
     private static volatile boolean musicWanted=false;
