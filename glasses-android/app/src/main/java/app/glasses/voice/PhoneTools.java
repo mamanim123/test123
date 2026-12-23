@@ -344,7 +344,7 @@ final class PhoneTools {
             }
             try{if(asked)latch.await(5,TimeUnit.SECONDS);}
             finally{lm.removeUpdates(lis);}
-            android.location.Location l=got[0];
+            android.location.Location l=got[0]!=null?got[0]:best;
             if(l==null)return null;
             return new double[]{l.getLatitude(),l.getLongitude()};
         }catch(Exception e){return null;}
