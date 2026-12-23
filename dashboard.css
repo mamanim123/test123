@@ -202,6 +202,9 @@ body.android{display:block;background:#171824}
 #home-glasses button{font-size:13px;min-height:44px;padding:8px 5px;border-radius:12px;justify-content:center;font-weight:700}
 #home-glasses .gl-btn{background:#232a3a;border:1px solid #38415a;color:#c9d3ea}
 #home-glasses .gl-btn:active{background:#2d3650}
+#gl-auto-photo{grid-column:1/-1}
+#home-glasses #gl-auto-photo[aria-pressed="true"]{background:#173b39;color:#9bf7df;border-color:#378278}
+#gl-auto-status{color:#c1e8ff;overflow-wrap:anywhere;white-space:pre-line}
 #home-glasses .gl-main{grid-column:1/-1;color:#3b250d;background:linear-gradient(112deg,#ffe07e,#ffad54);border:none;font-size:14px}
 #home-glasses .gl-main.on{color:#dff8ea;background:linear-gradient(112deg,#2b3a4d,#20303c);border:1px solid #3d6b57}
 #home-gl-devices:empty{display:none}

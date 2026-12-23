@@ -20,6 +20,7 @@ public class Main extends Activity {
     private DeviceProbe probe;
     private final BatteryMonitor batteries=new BatteryMonitor(this);
     private GlassesLink glasses;
+    private final AutoPhoto autoPhoto=new AutoPhoto(this);
     private final Bridge bridge=new Bridge();
     // Only a new system connection to the saved device may trigger an automatic attempt.
     private final BroadcastReceiver glassesPower=new BroadcastReceiver(){
@@ -54,6 +55,7 @@ public class Main extends Activity {
         }
     };
     private void resumeGlasses(boolean manual){
+        if(autoPhoto.transferring())return;
         var prefs=getSharedPreferences("cameraSource",0);
         String saved=prefs.getString("address","");
         if(checkSelfPermission(BLUETOOTH_CONNECT)!=0||!glassesSelected(this)||isDestroyed())return;
@@ -386,6 +388,7 @@ public class Main extends Activity {
         flushLiveTurns();
     }
     @Override public void onPause(){
+        autoPhoto.stop("화면을 벗어나 자동 설명을 종료했습니다",true);
         var audio=getSystemService(AudioManager.class);
         audio.unregisterAudioDeviceCallback(audioChanges);
         audio.removeOnCommunicationDeviceChangedListener(routeChange);
@@ -707,6 +710,8 @@ public class Main extends Activity {
     }
     private final class Bridge {
         @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
+        @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
+        @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}
         @JavascriptInterface public String glassesName(){return glassesLabel();}
         @JavascriptInterface public void glassesReconnect(){runOnUiThread(()->resumeGlasses(true));}
         @JavascriptInterface public boolean glassesStreaming(){return GlassesVideo.running();}
@@ -820,6 +825,7 @@ public class Main extends Activity {
         @JavascriptInterface public void glassesList(){link().listMedia();}
         @JavascriptInterface public void glassesDownload(String name){link().download(name);}
         @JavascriptInterface public void glassesClose(){runOnUiThread(()->{
+            autoPhoto.stop("안경 연결 해제",false);
             getSharedPreferences("cameraSource",0).edit().putBoolean("paused",true).apply();
             if(glasses!=null)glasses.close();
             glassesNote("안경 연결 해제");

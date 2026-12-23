@@ -16,6 +16,8 @@
                            "readyKind":2,"readyPayload":[2,0,24,1,0],"jpegMagic":[255,216,255,224],
                            "readyDelayMs":2300,"evidence":"원본 레코드 순서로 성공 4회, 거부 5회, 초기화 후 성공 1회. 초기화와 거부의 인과관계 미확정",
                            "ackOk":"02 01 01 00 06","ackFail":"03"},
+          "mediaCount":{"tag":1,"payloadLength":8,"countAt":1,"status":"unknown",
+                        "evidence":"2026-12-23 HCI 68935→68940, 물리 촬영 구간 43→44. 파일 목록 차이로 별도 확인 필요"},
           "transfer":{"command":[2,1,4],"frame":{"tagAt":6,"tagIp":8,"tagError":9,"ipAt":7,"ipLen":4},
                       "wire":{"header":"control"},"retryMs":5000,"status":"unknown",
                       "wireEvidence":"SDK glassesControl의 제어 헤더와 transfer.command를 사용. syncHeartBeat는 영상 연결 유지 전용."},

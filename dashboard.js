@@ -92,6 +92,8 @@ function home(){
  <button type="button" id="home-gl-app" class="gl-btn">📱 기본 앱 열기</button>
  <button type="button" id="home-gl-test" class="gl-btn">📸 시험 촬영</button>
  <button type="button" id="home-gl-link" class="gl-main">연결</button>
+ <button hidden type="button" id="gl-auto-photo" class="gl-btn" aria-pressed="false">안경 버튼 사진 자동 설명 켜기</button>
+ <small hidden id="gl-auto-status" role="status"></small>
  <div id="home-gl-devices"></div>
 </div>
 <button class="wide" data-page="3" style="background:#202b36">${icon(2)}　안경 연결 · 파일 받기<small>안경 검색 · Wi-Fi · 저장</small></button>${Phone?'<button class="wide home-memory" data-group="0">'+icon(10)+' 내 기억 <small>저장한 메모 찾아보기</small></button>':''}
@@ -551,11 +553,23 @@ function render(){
  $('main').scrollTop=0;mountAudioTest();window.mountWake?.();window.mountAI?.();if(page===1){pollAudio();pollBatt();loadMedia(!mediaList.length&&!!Phone)}if(page===0){paintBatt();pollBatt()}
 }
 // 홈 화면 카메라 목록: 지금 붙어 있는 카메라를 자동으로 보여 주고, 고르면 그 카메라로 바로 스트리밍·녹화한다.
+window.refreshAutoPhoto=()=>{
+ const button=$('#gl-auto-photo'),status=$('#gl-auto-status');
+ if(!button||!status||!window.MyAI?.autoPhotoState)return;
+ const [mode,...message]=window.MyAI.autoPhotoState().split('\n');
+ button.hidden=false;
+ button.setAttribute('aria-pressed',String(mode==='on'));
+ button.textContent=mode==='on'?'자동 설명 끄기 · 작업 취소':'안경 버튼 사진 자동 설명 켜기';
+ status.textContent=message.join('\n');
+ status.hidden=!status.textContent;
+ button.onclick=()=>window.MyAI.toggleAutoPhoto();
+};
 function showGlassesChoice(){
  const panel=$('#home-glasses');if(!panel)return;
  panel.hidden=!window.Cam?.glasses?.();
  const flip=$('#home-cam-flip');if(flip)flip.disabled=!panel.hidden;
  if(panel.hidden)return;
+ window.refreshAutoPhoto();
  const hint=$('#home-gl-state');
  const link=$('#home-gl-link');
  const ready=!!window.MyAI.glassesReady?.();

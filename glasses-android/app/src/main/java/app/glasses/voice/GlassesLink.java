@@ -37,6 +37,17 @@ final class GlassesLink {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Listener listener;
+    interface FileSession {
+        void connected(String ip, JSONObject http);
+        void failed(String cause);
+    }
+    private FileSession files;
+    void beginFiles(String device, FileSession session) {
+        connect(device, "", false);
+        files=session;
+        if(gatt==null) session.failed("안경 파일 연결 실패");
+    }
+    boolean ownsFiles(FileSession session){return files==session;}
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic writeChar;
     private JSONObject protocol;
@@ -68,6 +79,7 @@ final class GlassesLink {
         cancelTransfer();
         stopPeerDiscovery();
         say("안경 Wi-Fi 주소 · " + ip);
+        if(files!=null) files.connected(ip,protocol.optJSONObject("info").optJSONObject("http"));
     }
 
     GlassesLink(Context context) { this.context = context; }
@@ -374,6 +386,13 @@ final class GlassesLink {
                         prepare(g);
                     });
                 }
+                @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor descriptor, int status) {
+                    main.post(()->{
+                        if(g!=gatt || files==null || !CCCD.equals(descriptor.getUuid()))return;
+                        if(status!=BluetoothGatt.GATT_SUCCESS)files.failed("파일 알림 구독 실패");
+                        else transferMode();
+                    });
+                }
                 @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
                     main.post(() -> onFrame(g, c.getValue()));
                 }
@@ -428,6 +447,7 @@ final class GlassesLink {
                 }
             }
             say("안경 연결됨 · " + protocol.optString("label", "안경"));
+            if(files!=null && d==null)files.failed("파일 알림을 지원하지 않습니다");
         } catch (Exception e) { say("특성 준비 실패 · " + e.getMessage()); }
     }
 
@@ -502,6 +522,7 @@ final class GlassesLink {
             releaseFileGroup();
         }
         stopPeerDiscovery();
+        if(files!=null && ip.isEmpty()) files.failed("안경 Wi-Fi 연결 시간 초과");
     };
 
     /** 제어 응답이 없을 때만 시작 요청을 재시도한다. */
@@ -653,6 +674,8 @@ final class GlassesLink {
 
     boolean busy(){return gatt!=null||HeyCyanSdk.startingNow()||camera!=null&&camera==HeyCyanSdk.active();}
     void close() {
+        FileSession oldFiles=files;
+        files=null;
         if(pendingVideoActivity!=null)GlassesVideo.report(pendingVideoActivity,false,"안경 BLE 연결 해제 · 영상 준비 중단");
         cancelVideoWait();
         resumeVideoAfterPhoto=false;
@@ -671,5 +694,6 @@ final class GlassesLink {
         }
         writeChar = null;
         ip = "";
+        if(oldFiles!=null)new Handler(Looper.getMainLooper()).post(()->oldFiles.failed("파일 연결이 종료됐습니다"));
     }
 }

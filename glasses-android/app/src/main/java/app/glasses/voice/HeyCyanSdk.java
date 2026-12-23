@@ -46,6 +46,9 @@ final class HeyCyanSdk {
     String address(){return deviceAddress;}
     // The verified GATT profile belongs to the live SDK session across screen changes.
     org.json.JSONObject videoProfile;
+    interface MediaObserver { void notice(byte[] frame, boolean takingPhoto); }
+    volatile MediaObserver mediaObserver;
+    boolean occupied(){ return pending || video!=null; }
     void startVideo(GlassesVideo stream,byte[] command){
         if(!ready||active!=this){
             String reason="ready="+ready+", active="+(active==this);
@@ -380,6 +383,14 @@ final class HeyCyanSdk {
                 byte[] data = rsp == null ? null : rsp.getLoadData();
                 if (data == null || data.length < 7) { Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return; }
                 Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+data.length+" kind=0x"+Integer.toHexString(data[6]&0xff));
+                MediaObserver observer=mediaObserver;
+                if(observer!=null){
+                    byte[] copy=data.clone();
+                    boolean taking=pending;
+                    main.post(()->{
+                        if(active==HeyCyanSdk.this && mediaObserver==observer)observer.notice(copy,taking);
+                    });
+                }
                 if(video!=null)video.notifyFrame(data);
                 int kind = data[6] & 0xff;
                 if (kind == 0x05 && data.length > 8) {
