@@ -27,20 +27,7 @@ function inflate(text) {
   for (let i = 0; i < 64; i++) if (buf[i] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(buf[i + 1])) { off = i; break; }
   return off < 0 ? null : zlib.inflateSync(buf.subarray(off));
 }
-function frames(log) {
-  const out = [];
-  let p = 0, n = 0;
-  while (p + 8 <= log.length) {
-    const len = log.readUInt16LE(p);
-    if (len === 0 || p + 8 + len > log.length) break;
-    const d = log.subarray(p + 8, p + 8 + len);
-    p += 8 + len; n++;
-    const kind = d[0] >> 4;
-    if (kind !== 2) continue;                  // ACL(ATT) 만
-    out.push({ n, dir: (d[0] & 1) ? 'R' : 'S', handle: '0x' + d.readUInt16LE(1).toString(16), hex: hex(d.subarray(3)) });
-  }
-  return out;
-}
+const frames = log => require('./summary.cjs').frames(log, true);
 function snapNow() {
   const log = inflate(dump());
   if (!log) throw new Error('BTSNOOP_LOG_SUMMARY 없음');
@@ -83,24 +70,18 @@ const name = process.argv[2] || 'action';
 const prompt = process.argv[3] || '지금 하려는 동작을 한 번 해 주세요.';
 const si = process.argv.indexOf('--sec');
 const limitSec = si > 0 ? Number(process.argv[si + 1]) : 90;
-// 안경 제어/알림 핸들만 본다 · 다른 기기(BLE 센서 등) 변화에 속지 않게.
-const glasses = f => /^0x(fd|fc)/i.test(f.handle);
-// 배터리·폴링·하트비트(seq 바이트만 바뀌는 반복 프레임)는 잡음으로 본다.
-const periodic = f => f.handle === '0xfdc0' || f.handle === '0xfdf1' || f.handle === '0xfd59'
-  || /^03 01 01 [0-9a-f]{2}$/.test(f.hex) || /^1b 06 00 [0-9a-f]{2} 75 00/.test(f.hex)
-  || /^12 01 00 [0-9a-f]{2} 20 00/.test(f.hex);
+// CRC 검증을 통과한 제어 데이터만 표시한다.
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   console.log('[1/3] 기준 상태 저장 중…');
   const base = snapNow();
-  console.log('      ACL ' + base.fr.length + '건');
+  console.log('      CRC 통과 명령 ' + base.fr.length + '건');
   console.log('[2/3] 화면에 안내를 띄웠습니다 → ' + prompt);
   popup('MaMa 스니핑', prompt + '\n\n지금 바로 동작해 주세요. 이 창은 닫아도 됩니다.', limitSec);
 
   const t0 = Date.now();
   const seen = new Map();
-  const noise = new Set();
   let last = null, hitAt = 0;
   while (Date.now() - t0 < limitSec * 1000) {
     await new Promise(r => setTimeout(r, 1000));
@@ -108,10 +89,8 @@ const periodic = f => f.handle === '0xfdc0' || f.handle === '0xfdf1' || f.handle
     try { cur = snapNow(); } catch (e) { continue; }
     last = cur;
     for (const f of newFrames(base.fr, cur.fr)) {
-      if (!glasses(f)) continue;
       const k = f.dir + ' ' + f.handle + ' ' + f.hex;
       if (seen.has(k)) continue;
-      if (periodic(f)) { noise.add(k); continue; }  // 잡음 후보는 따로 보관
       seen.set(k, f);
       if (!hitAt) { hitAt = Date.now(); console.log('   (감지) ' + k); }
     }
@@ -121,11 +100,7 @@ const periodic = f => f.handle === '0xfdc0' || f.handle === '0xfdf1' || f.handle
   const found = [...seen.values()];
   if (!found.length) {
     console.log('[3/3] ' + limitSec + '초 동안 새 제어 프레임이 없었습니다.');
-    if (noise.size) {
-      console.log('   (잡음으로 걸러낸 프레임 ' + noise.size + '종):');
-      [...noise].forEach(x => console.log('     ' + x));
-    }
-    console.log('   → 버튼을 안 누르셨거나, 버튼 이벤트가 기록되지 않는 상태입니다.');
+    console.log('   → 순환 요약에는 안경 데이터가 빠질 수 있습니다. 전체 HCI 덤프와 비교하세요.');
     process.exit(2);
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -133,17 +108,12 @@ const periodic = f => f.handle === '0xfdc0' || f.handle === '0xfdf1' || f.handle
   const lines = [];
   lines.push('# 캡처: ' + name + ' · ' + new Date().toISOString());
   lines.push('# 안내문: ' + prompt);
-  lines.push('# 기준 ACL=' + base.fr.length + ' · 이후 ACL=' + last.fr.length + ' · 새 프레임=' + found.length);
+  lines.push('# 기준 CRC 통과 명령=' + base.fr.length + ' · 이후 CRC 통과 명령=' + last.fr.length + ' · 새 프레임=' + found.length);
   lines.push('');
   lines.push('## 새로 생긴 프레임');
   found.forEach(f => lines.push('  ' + f.dir + ' ' + f.handle + ' ' + f.hex));
-  if (noise.size) {
-    lines.push('');
-    lines.push('## 잡음으로 걸러낸 프레임(seq 반복·폴링)');
-    [...noise].forEach(x => lines.push('  ' + x));
-  }
   lines.push('');
-  lines.push('## 이번 스냅샷 전체 (ACL)');
+  lines.push('## 이번 스냅샷 전체 (CRC 통과 명령)');
   last.fr.forEach(f => lines.push('#' + f.n + ' ' + f.dir + ' ' + f.handle + ' ' + f.hex));
   fs.writeFileSync(file, lines.join('\n'), 'utf8');
   fs.writeFileSync(path.join(OUT, name + '-' + stamp + '.bin'), last.log);

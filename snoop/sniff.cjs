@@ -31,32 +31,15 @@ function inflate(text) {
   return off < 0 ? null : zlib.inflateSync(buf.subarray(off));
 }
 
-// 레코드 = [len u16][len u16][meta u32][data...]
-// data = [type u8][handle u16][len u8][payload...]   type>>4: 2=ACL
-function frames(log) {
-  const out = [];
-  let p = 0, n = 0;
-  while (p + 8 <= log.length) {
-    const len = log.readUInt16LE(p);
-    if (len === 0 || p + 8 + len > log.length) break;
-    const d = log.subarray(p + 8, p + 8 + len);
-    p += 8 + len; n++;
-    if ((d[0] >> 4) !== 2) continue;
-    const handle = d.readUInt16LE(1);
-    const payload = d.subarray(3);
-    out.push({ n, dir: (d[0] & 1) ? 'R' : 'S', handle, hex: hex(payload) });
-  }
-  return out;
-}
-
+const frames = log => require('./summary.cjs').frames(log, false);
 function snap(name) {
   fs.mkdirSync(DIR, { recursive: true });
   const log = inflate(dump());
   if (!log) throw new Error('BTSNOOP_LOG_SUMMARY 없음 · 블루투스 HCI 로그가 켜져 있는지 확인');
   const fr = frames(log);
   fs.writeFileSync(path.join(DIR, name + '.bin'), log);
-  fs.writeFileSync(path.join(DIR, name + '.txt'), fr.map(f => '#' + f.n + ' ' + f.dir + ' 0x' + f.handle.toString(16) + ' ' + f.hex).join('\n'), 'utf8');
-  console.log('saved ' + name + ' · ' + log.length + ' bytes · ACL ' + fr.length + '건');
+  fs.writeFileSync(path.join(DIR, name + '.txt'), fr.map(f => '#' + f.n + ' ' + f.dir + ' ' + f.handle + ' ' + f.hex).join('\n'), 'utf8');
+  console.log('saved ' + name + ' · ' + log.length + ' bytes · ATT ' + fr.length + '건');
   return fr;
 }
 

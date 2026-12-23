@@ -1,69 +1,72 @@
-const snoopTime = require('./snoop-time.cjs');
-const {photoTimeline:photoAck,snapshot}=require('../../../devices/protocols.json').find(p=>p.info?.photoTimeline).info;
-// 촬영 명령 1건마다 그 뒤 15초 안에 실제로 무슨 일이 일어났는지 확인
-const fs = require('fs');
-const hex = b => b.toString('hex').match(/../g)?.join(' ') || '';
+const {info,load}=require('./bc.cjs');
+const {snapshot:s,photoTimeline:ack}=info;
+const {spawnSync}=require('node:child_process');
 
-function readBtsnoop(buf) {
-  let p = 16; const recs = [];
-  while (p + 24 <= buf.length) {
-    const inclLen = buf.readUInt32BE(p + 4), flags = buf.readUInt32BE(p + 8);
-    const ts = snoopTime(buf,p + 16);
-    p += 24;
-    if (p + inclLen > buf.length) break;
-    recs.push({ flags, ts, data: buf.subarray(p, p + inclLen) });
-    p += inclLen;
+function assemble(pages) {
+  const chunks=new Map();
+  let total=0, duplicates=0, outOfOrder=0, size=0;
+  for (const p of pages) {
+    if (p.length<5 || p[0]!==s.pagePrefix) return {error:'페이지 헤더'};
+    const count=p.readUInt16LE(1), index=p.readUInt16LE(3);
+    if (!count && !index && p.length===5) continue;
+    if (p.length===5 || index>=count || (total && count!==total)) return {error:'페이지 번호/전체 수'};
+    total=count;
+    const data=p.subarray(5);
+    if (chunks.has(index)) {
+      if (!chunks.get(index).equals(data)) return {error:'중복 내용 불일치'};
+      duplicates++;
+      continue;
+    }
+    if (index!==chunks.size) outOfOrder++;
+    size+=data.length;
+    if (size>4194304) return {error:'크기 초과'};
+    chunks.set(index,data);
   }
-  return recs;
-}
-function attFromAcl(acl) {
-  if (acl.length < 5) return null;
-  const h = acl.readUInt16LE(0) & 0x0fff, dlen = acl.readUInt16LE(2);
-  if (acl.length < 4 + dlen) return null;
-  const l2 = acl.subarray(4, 4 + dlen);
-  if (l2.length < 4 || l2.readUInt16LE(2) !== 4) return null;
-  const att = l2.subarray(4);
-  if (att.length < 3) return null;
-  return { handle: h, attHandle: att.readUInt16LE(1), op: att[0], value: att.subarray(3) };
+  if (!total || total!==chunks.size) return {error:'페이지 부족 '+chunks.size+'/'+total};
+  const jpeg=Buffer.concat(Array.from({length:total},(_,i)=>chunks.get(i)));
+  if (jpeg.length<5 || jpeg.readUInt16BE(0)!==0xffd8 || jpeg[2]!==255 ||
+      jpeg.readUInt16BE(jpeg.length-2)!==0xffd9) return {error:'JPEG 마커'};
+  return {jpeg,total,duplicates,outOfOrder};
 }
 
-const recs = readBtsnoop(fs.readFileSync(process.argv[2]));
-const frames = [];
-recs.forEach((r, i) => {
-  if (r.data[0] !== 0x02) return;
-  const f = attFromAcl(r.data.subarray(1));
-  if (!f || f.handle !== 0x40 || f.value[0] !== 0xbc) return;
-  frames.push({ i, dir: (r.flags & 1) ? 'R' : 'S', cmd: f.value[1], ts: r.ts,
-                value: f.value, payload: f.value.subarray(6, 6 + f.value.readUInt16LE(2)) });
-});
-const byTs = frames.sort((a, b) => a.ts - b.ts);
-const T0 = byTs[0].ts;
-const shots = byTs.filter(f => f.dir === 'S' && f.cmd === snapshot.control && hex(f.payload) === hex(Buffer.from(photoAck.cmd)));
-function shotResponse(s) {
-  return byTs.find(f=>f.ts>s.ts && f.ts<s.ts+1 && f.cmd===snapshot.control && f.dir==='R'
-    && [photoAck.ackOk,photoAck.ackFail].includes(hex(f.payload)));
+function shots(frames) {
+  const trigger=f=>f.dir==='S' && f.cmd===s.control && f.payload.equals(Buffer.from(ack.cmd));
+  return frames.flatMap((f,i)=>{
+    if (!trigger(f)) return [];
+    const window=[];
+    for (let j=i+1;j<frames.length;j++) {
+      const x=frames[j];
+      if (x.aclHandle!==f.aclHandle) continue;
+      if (x.epoch!==f.epoch || trigger(x) || x.ts-f.ts>15) break;
+      if (x.ts>=f.ts && x.dir==='R') window.push(x);
+    }
+    const reply=window.find(x=>x.ts-f.ts<=1 && x.cmd===s.control &&
+      [ack.ackOk,ack.ackFail].some(h=>x.payload.equals(Buffer.from(h.replaceAll(' ',''),'hex'))));
+    const status=!reply?'미응답':reply.payload.equals(Buffer.from(ack.ackOk.replaceAll(' ',''),'hex'))?'접수':'거부';
+    const ready=window.find(x=>x.cmd===s.report && x.payload[0]===s.ready);
+    const pages=window.filter(x=>x.cmd===s.fetch).map(x=>x.payload);
+    return [{record:f.i,status,delay:ready?(ready.ts-f.ts).toFixed(2):'-',...assemble(pages)}];
+  });
 }
-
-console.log('촬영 명령 ' + shots.length + '건\n');
-shots.forEach((s, n) => {
-  const win = byTs.filter(f => f.ts > s.ts && f.ts <= s.ts + 15);
-  const alert02 = win.find(f => f.cmd === 0x73 && f.payload[0] === 0x02);
-  const pages = win.filter(f => f.cmd === 0xfd && f.dir === 'S' && f.payload[0] === 0x01).length;
-  const jpeg = win.find(f => f.cmd === 0xfd && f.dir === 'R' && hex(f.value).includes('ff d8 ff'));
-  const ack = shotResponse(s);
-  console.log('[' + (n + 1) + '] +' + (s.ts - T0).toFixed(2) + 's');
-  console.log('    안경 접수응답 : ' + (ack ? hex(ack.payload) : '없음'));
-  console.log('    kind=0x02 알림: ' + (alert02 ? '+' + (alert02.ts - s.ts).toFixed(2) + 's  ' + hex(alert02.payload) : '❌ 없음'));
-  console.log('    JPEG 페이지   : 요청 ' + pages + '건' + (jpeg ? '  · JPEG 확인 ✅' : '  · JPEG 없음'));
-  console.log('    15초 내 프레임: ' + win.length + '건');
-});
-
-// 촬영 명령 없이 kind=0x02 알림이 온 적이 있는지 (전체 재확인)
-console.log('\n=== 앱 촬영명령 선행 없이 온 kind=0x02 ===');
-const alerts = byTs.filter(f => f.cmd === 0x73 && f.payload[0] === 0x02);
-let orphan = 0;
-alerts.forEach(a => {
-  const prev = shots.filter(s => s.ts <= a.ts).pop();
-  if (!prev || a.ts - prev.ts > 10) { orphan++; console.log('  +' + (a.ts - T0).toFixed(2) + 's ' + hex(a.payload)); }
-});
-console.log('  → ' + orphan + '건 (0이면 모든 0x02 는 앱 명령 뒤에만 옴)');
+function decodeImage(jpeg) {
+  const r=spawnSync(process.env.PYTHON||(process.platform==='win32'?'python':'python3'),
+    ['-c','import io,sys;from PIL import Image;im=Image.open(io.BytesIO(sys.stdin.buffer.read()));im.load();print(im.format,im.width,im.height)'],
+    {input:jpeg,timeout:10000});
+  if (r.error || r.status!==0) throw Error('디코딩 실패 또는 Python/Pillow 없음');
+  return r.stdout.toString().trim();
+}
+if (require.main===module) {
+  const frames=load(process.argv.slice(2));
+  const results=shots(frames);
+  console.log('촬영 명령',results.length,'건');
+  for (const r of results) {
+    console.log('#'+r.record,r.status,'알림(s)',r.delay,r.error||
+      ['페이지',r.total,'동일 중복',r.duplicates,'순서 차이',r.outOfOrder,'바이트',r.jpeg.length,
+       process.argv.includes('--decode')?decodeImage(r.jpeg):'JPEG 마커 확인'].join(' '));
+  }
+  const orphan=frames.filter(f=>f.dir==='R' && f.cmd===s.report && f.payload[0]===s.ready &&
+    !frames.some(x=>x.aclHandle===f.aclHandle && x.epoch===f.epoch && x.dir==='S' && x.cmd===s.control &&
+      x.payload.equals(Buffer.from(ack.cmd)) && x.i<f.i && f.ts-x.ts<=10 && f.ts>=x.ts));
+  console.log('10초 내 선행 촬영 명령 없는 알림',orphan.length);
+}
+module.exports={assemble,shots,decodeImage};

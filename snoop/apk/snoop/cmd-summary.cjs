@@ -1,68 +1,20 @@
-const snoopTime = require('./snoop-time.cjs');
-// btsnoop(.cfa) 에서 안경 제어 채널(ACL handle 0x40)의 'bc XX' 명령을 집계한다.
-// 사용: node snoop/apk/snoop/cmd-summary.cjs <파일.cfa> [--handle 0x40] [--rare 8] [--cmd 0x22]
-const fs = require('fs');
-
-const ATT = {
-  0x52: 'WriteReq', 0x12: 'WriteCmd', 0x1b: 'Notify', 0x1d: 'Indicate',
-  0x0b: 'ReadRsp', 0x13: 'WriteRsp', 0x0a: 'ReadReq', 0x1e: 'NotifyMore',
-  0x08: 'ReadByTypeReq', 0x09: 'ReadByTypeRsp', 0x10: 'ReadByGrpRsp',
-  0x04: 'FindInfoReq', 0x05: 'FindInfoRsp', 0x01: 'ErrorRsp'
-};
-const hex = b => b.toString('hex').match(/../g)?.join(' ') || '';
-
-function readBtsnoop(buf) {
-  if (buf.toString('latin1', 0, 8) !== 'btsnoop\0') throw new Error('btsnoop 아님');
-  let p = 16;
-  const recs = [];
-  while (p + 24 <= buf.length) {
-    const origLen = buf.readUInt32BE(p);
-    const inclLen = buf.readUInt32BE(p + 4);
-    const flags = buf.readUInt32BE(p + 8);
-    const ts = snoopTime(buf,p + 16);
-    p += 24;
-    if (p + inclLen > buf.length) break;
-    recs.push({ origLen, inclLen, flags, ts, data: buf.subarray(p, p + inclLen) });
-    p += inclLen;
-  }
-  return recs;
-}
-
-function attFromAcl(acl) {
-  if (acl.length < 5) return null;
-  const h = acl.readUInt16LE(0) & 0x0fff;
-  const dlen = acl.readUInt16LE(2);
-  if (acl.length < 4 + dlen) return null;
-  const l2 = acl.subarray(4, 4 + dlen);
-  if (l2.length < 4 || l2.readUInt16LE(2) !== 4) return null;
-  const att = l2.subarray(4);
-  if (att.length < 3) return null;
-  return { handle: h, attHandle: att.readUInt16LE(1), op: att[0], value: att.subarray(3) };
-}
-
+// node cmd-summary.cjs FILE [--handle ACL] [--att ATT] [--rare 8] [--cmd HEX]
+const {load}=require('./bc.cjs');
+const hex=b=>b.toString('hex').match(/../g)?.join(' ')||'';
 function main() {
-  const args = process.argv.slice(2);
-  const file = args.find(a => !a.startsWith('--'));
+  const args=process.argv.slice(2);
+  const frames=load(args);
+  if (!frames.length) return;
+  for (const h of new Set(frames.map(f=>f.aclHandle))) {
+    for (const dir of ['S','R']) {
+      const handles=frames.filter(f=>f.aclHandle===h && f.dir===dir).map(f=>'0x'+f.attHandle.toString(16));
+      console.log('ACL 0x'+h.toString(16),dir,'ATT handles:',[...new Set(handles)].join(', '));
+    }
+  }
+  const t0=frames[0].ts;
   const argOf = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-  const wantHandle = argOf('--handle', '0x40').toLowerCase();
   const rareMax = parseInt(argOf('--rare', '8'), 10);
   const onlyCmd = argOf('--cmd', null);
-
-  const recs = readBtsnoop(fs.readFileSync(file));
-  const t0 = recs[0].ts;
-  const frames = [];
-  recs.forEach((r, i) => {
-    if (r.data[0] !== 0x02) return;
-    const f = attFromAcl(r.data.subarray(1));
-    if (!f) return;
-    if (('0x' + f.handle.toString(16)) !== wantHandle) return;
-    if (f.value[0] !== 0xbc) return;               // 안경 프로토콜 프레임만
-    frames.push({ i, attHandle: f.attHandle, dir: (r.flags & 1) ? 'R' : 'S', cmd: f.value[1],
-                  len: f.value.readUInt16LE(2), value: f.value, ts: r.ts });
-  });
-
-  console.log('file=' + file + '  records=' + recs.length + '  bcFrames(ACL handle ' + wantHandle + ')=' + frames.length);
-  for(const dir of ['S','R']) console.log(dir+' ATT handles: '+[...new Set(frames.filter(f=>f.dir===dir).map(f=>'0x'+f.attHandle.toString(16)))].join(', '));
   const span = frames.length ? (frames[frames.length - 1].ts - frames[0].ts) : 0;
   console.log('span=' + span.toFixed(1) + 's  from=' + new Date((t0 + (frames[0]?.ts - t0)) * 1000).toISOString());
 

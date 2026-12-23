@@ -26,19 +26,7 @@ function inflate(text) {
   for (let i = 0; i < 64; i++) if (buf[i] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(buf[i + 1])) { off = i; break; }
   return off < 0 ? null : zlib.inflateSync(buf.subarray(off));
 }
-function frames(log) {
-  const out = [];
-  let p = 0, n = 0;
-  while (p + 8 <= log.length) {
-    const len = log.readUInt16LE(p);
-    if (len === 0 || p + 8 + len > log.length) break;
-    const d = log.subarray(p + 8, p + 8 + len);
-    p += 8 + len; n++;
-    if ((d[0] >> 4) !== 2) continue;
-    out.push({ n, dir: (d[0] & 1) ? 'R' : 'S', handle: '0x' + d.readUInt16LE(1).toString(16), hex: hex(d.subarray(3)) });
-  }
-  return out;
-}
+const frames = log => require('./summary.cjs').frames(log, false);
 function snapNow() {
   const log = inflate(dump());
   if (!log) throw new Error('BTSNOOP_LOG_SUMMARY 없음');
@@ -82,7 +70,7 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const base = snapNow();
-  console.log('[1/3] 기준 ACL ' + base.fr.length + '건');
+  console.log('[1/3] 기준 ATT ' + base.fr.length + '건');
   popup('MaMa 스니핑', prompt + '\n\n지금 바로 동작해 주세요. 이 창은 닫아도 됩니다.', limitSec);
   // 폰 알림으로도 같은 안내를 띄운다(폰만 보고 있어도 보이게).
   try {
@@ -95,9 +83,9 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
   // 로그캣을 파일로 계속 적는다(버퍼가 밀려도 셔터 순간의 kind 를 잃지 않게).
   let logStream = null, logProc = null;
   try {
-    execSync('adb logcat -c', { stdio: 'ignore' });
+
     logStream = fs.createWriteStream(logFile);
-    logProc = spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    logProc = spawn('adb', ['logcat', '-T', '1', '-v', 'time'], { stdio: ['ignore', 'pipe', 'ignore'] });
     logProc.stdout.pipe(logStream);
   } catch (e) { /* 로그캣 실패는 무시 */ }
 
@@ -122,7 +110,7 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
   const file = path.join(OUT, name + '-' + stamp + '.txt');
   const lines = ['# 캡처(전체 핸들): ' + name + ' · ' + new Date().toISOString(),
     '# 안내문: ' + prompt,
-    '# 기준 ACL=' + base.fr.length + ' · 이후 ACL=' + (last ? last.fr.length : 0) + ' · 새 프레임=' + rows.length, ''];
+    '# 기준 ATT=' + base.fr.length + ' · 이후 ATT=' + (last ? last.fr.length : 0) + ' · 새 프레임=' + rows.length, ''];
   rows.forEach(r => lines.push('+' + r.at + 's  ' + r.k));
   // 로그캣에서 알림/셔터 흔적만 추려 붙인다.
   let lc = '';
@@ -130,7 +118,7 @@ const limitSec = si > 0 ? Number(process.argv[si + 1]) : 60;
   const hits = lc.split(/\r?\n/).filter(l => /kind=0x|알림 수신|촬영|shutter|camera shutter|스니핑/i.test(l));
   lines.push('', '## 로그캣에서 추린 알림·셔터 (' + hits.length + '줄)');
   hits.slice(0, 400).forEach(l => lines.push(l));
-  lines.push('', '## 이번 스냅샷 전체 (ACL)');
+  lines.push('', '## 이번 스냅샷 전체 (ATT)');
   if (last) last.fr.forEach(f => lines.push('#' + f.n + ' ' + f.dir + ' ' + f.handle + ' ' + f.hex));
   fs.writeFileSync(file, lines.join('\n'), 'utf8');
   if (last) fs.writeFileSync(path.join(OUT, name + '-' + stamp + '.bin'), last.log);
