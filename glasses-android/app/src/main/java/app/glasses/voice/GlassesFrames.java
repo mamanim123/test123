@@ -13,6 +13,15 @@ final class GlassesFrames {
         return new PhotoPackets(magic).packet(command, payload);
     }
 
+    // 파일 전송 요청을 되돌려 준 제어 응답만 인정한다. IP 수신은 별도로 검증한다.
+    static boolean echoesRequest(byte[] frame, byte[] request) {
+        if (frame == null || request == null || request.length <= 6 || frame.length <= request.length
+                || frame[0] != request[0] || frame[1] != request[1]) return false;
+        for (int i = 6; i < request.length; i++) if (frame[i] != request[i]) return false;
+        byte[] payload = java.util.Arrays.copyOfRange(frame, 6, frame.length);
+        return java.util.Arrays.equals(frame, encode(frame[0] & 255, frame[1] & 255, payload));
+    }
+
     /** notify 프레임이 안경 Wi-Fi 주소 프레임인지 판별한다. 태그 위치는 프로토콜 JSON 이 정한다. */
     static boolean isIpFrame(byte[] frame, int tagAt, int tagIp) {
         return frame != null && tagAt >= 0 && tagAt < frame.length && (frame[tagAt] & 0xff) == tagIp;

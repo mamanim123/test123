@@ -11,6 +11,14 @@ public class GlassesFramesTest {
             throw new AssertionError("CRC-16/MODBUS");
         if (!java.util.Arrays.equals(encoded,GlassesFrames.encode(1,2,vector))) throw new AssertionError("retry");
         if (GlassesFrames.encode(1,2,new byte[256])[3]!=1) throw new AssertionError("length");
+        byte[] request=GlassesFrames.encode(1, 2, new byte[]{7,8});
+        byte[] response=GlassesFrames.encode(1, 2, new byte[]{7,8,9});
+        if (!GlassesFrames.echoesRequest(response, request)) throw new AssertionError("echo");
+        if (GlassesFrames.echoesRequest(request, request)) throw new AssertionError("request only");
+        if (GlassesFrames.echoesRequest(response, GlassesFrames.encode(1,2,new byte[]{7,9})))
+            throw new AssertionError("unrelated reply");
+        response[4]^=1;
+        if (GlassesFrames.echoesRequest(response, request)) throw new AssertionError("bad CRC");
         // 안경 IP 프레임 · 태그 0x08, 주소는 7..10
         byte[] ipFrame = new byte[]{0, 0, 0, 0, 0, 0, 0x08, (byte) 192, (byte) 168, 49, 1};
         if (!GlassesFrames.isIpFrame(ipFrame, 6, 8)) throw new AssertionError("ip frame tag");

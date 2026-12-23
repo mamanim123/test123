@@ -458,7 +458,7 @@ final class GlassesLink {
         } catch (RuntimeException ignored) {}
     }
 
-    /** 공식 앱과 같은 프레임(bc 45 02 00 <seq> 04 01)을 만든다. 프로토콜 JSON 의 wire 값만 쓴다. */
+    /** 프로필에 지정된 제어 헤더와 파일 전송 요청을 사용한다. */
     private byte[] transferFrame(JSONObject transfer) throws JSONException {
         JSONObject wire = transfer.optJSONObject("wire");
         if (wire == null) return bytes(transfer.getJSONArray("command"));
@@ -504,7 +504,7 @@ final class GlassesLink {
         stopPeerDiscovery();
     };
 
-    /** 안경이 IP 를 줄 때까지 같은 프레임을 되풀이해 보낸다. */
+    /** 제어 응답이 없을 때만 시작 요청을 재시도한다. */
     private void sendTransfer(JSONObject transfer) {
         if (gatt == null || writeChar == null || !ip.isEmpty()) return;
         try {
@@ -539,6 +539,14 @@ final class GlassesLink {
         JSONObject control = protocol.optJSONObject("info").optJSONObject("snapshot");
         if (control != null && frame.length == tagAt + 1 && (frame[1] & 255) == control.optInt("control", -1) && frame[tagAt] == 3)
             say("안경이 전송모드를 거부했습니다 · 응답 03");
+        if (filePeers != null && main.hasCallbacks(retryTransfer)) {
+            try {
+                if (GlassesFrames.echoesRequest(frame, transferFrame(transfer))) {
+                    main.removeCallbacks(retryTransfer);
+                    Listen.logEvent("파일 전송 제어 응답 확인 · 재전송 중단");
+                }
+            } catch (JSONException e) { say("전송모드 실패 · " + e.getMessage()); }
+        }
         String found = GlassesFrames.ipFromNotify(frame, tagAt, spec.optInt("tagIp", 8), spec.optInt("ipAt", 7), 4);
         if (!found.isEmpty()) {
             if (filePeers == null || !ip.isEmpty()) return;
