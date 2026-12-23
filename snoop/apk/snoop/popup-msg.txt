@@ -1,0 +1,8 @@
+MaMa 스니핑 — 삼성 덤프 뜨기
+① 폰 전화 앱에서  *#9900#  입력
+② Debug Level 이 MID 인지 확인 (아니면 MID 선택)
+③ 지금 안경 오른쪽 버튼을 짧게 한 번 누르기 (길게=종료)
+④ *#9900# 화면으로 돌아가 [Run dumpstate] 누르기
+⑤ [Copy to sdcard] 누르기  → 1~2분 걸립니다
+
+PC가 /sdcard/log/bluetooth 새 파일을 자동으로 받아갑니다. 이 창은 닫아도 됩니다.

@@ -34,3 +34,13 @@ devices/seen/
 /snoop/captures/
 /snoop/snaps/
 /tmp_talk2/
+
+/분석/
+
+# ── GitHub 공유 저장소용 제외 (100MB 파일 제한 · 대용량 산출물) ──
+*.7z
+*.tar.bz2
+*.onnx
+/빌드 파일/
+/test/분석/
+/test/분석.7z
