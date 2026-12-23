@@ -31,6 +31,8 @@ final class GlassesVideo {
     private int discoveryStartRetries;
     private boolean wifiPanel;
     private long since,lastPreview,lastLive,lastDiscovery;
+    // 진단용 · 프레임이 어떤 간격으로 들어오는지 세기만 한다(동작에 영향 없음).
+    private long diagFrames,diagDropped,diagLastAt;
     private int discoveryRetries;
     private int notifyDiagnostics;
     private volatile RtspVideo reader;
@@ -241,11 +243,20 @@ final class GlassesVideo {
         if(current!=this)return;
         long now=SystemClock.elapsedRealtime();
         boolean preview=Realtime.visible.get()==activity&&now-lastPreview>=200;
-        if(!preview&&now-lastLive<1000)return;
+        // 진단: 버려지는 프레임까지 포함해 실제 도착 간격을 기록한다. 판정·전송 로직은 건드리지 않는다.
+        diagFrames++;
+        long diagGap=diagLastAt==0?0:now-diagLastAt;
+        diagLastAt=now;
+        if(!preview&&now-lastLive<1000){
+            diagDropped++;
+            android.util.Log.i("GlassesVideo","frame #"+diagFrames+" +"+diagGap+"ms "+jpeg.length+"B 버림(1초간격)");
+            return;
+        }
         String data=Base64.encodeToString(jpeg,Base64.NO_WRAP);
         if(preview)lastPreview=now;
         boolean live=now-lastLive>=1000;
         if(live)lastLive=now;
+        android.util.Log.i("GlassesVideo","frame #"+diagFrames+" +"+diagGap+"ms "+jpeg.length+"B live="+live+" preview="+preview+" 버림누적="+diagDropped);
         main.post(()->{
             if(current!=this)return;
             if(!playing){playing=true;note("안경 영상 수신 중 · Gemini Live 대화에서 장면을 질문하세요");}
