@@ -30,14 +30,21 @@ final class Cloud {
   var c=(HttpsURLConnection)new URL(g?"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent":provider==3?"https://api.meta.ai/v1/chat/completions":"https://api.openai.com/v1/responses").openConnection();active=c;
   try{
    c.setConnectTimeout(8000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");
+   long tConnect=System.currentTimeMillis();
    c.setRequestProperty(g?"x-goog-api-key":"Authorization",g?key:"Bearer "+key);
    JSONObject body=new JSONObject();
    if(g){var part=new JSONObject().put("text",q);var parts=new JSONArray().put(part);
     if(audio!=null)parts.put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","audio/wav").put("data",audio)));
     if(jpeg!=null){
      parts.put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","image/jpeg").put("data",jpeg)));
-     if(model.contains("2.5-flash"))body.put("generationConfig",new JSONObject().put("thinkingConfig",new JSONObject().put("thinkingBudget",0)));
     }
+    // 사진 분석 시간이 매번 달라지지 않도록 출력 길이를 고정하고 사고(thinking)를 끈다.
+    // thinkingBudget 이 없으면 같은 사진도 10초~30초로 튄다. 출력 상한이 없으면 답이 길어질 때 느려진다.
+    JSONObject gen=new JSONObject().put("temperature",0);
+    boolean caps=model.contains("2.5-flash")||model.contains("3-flash")||model.contains("2.0-flash")||model.contains("thinking");
+    if(jpeg!=null||caps)gen.put("maxOutputTokens",jpeg!=null?1024:700);
+    if(caps)gen.put("thinkingConfig",new JSONObject().put("thinkingBudget",0));
+    body.put("generationConfig",gen);
     var content=new JSONObject().put("parts",parts);body.put("contents",new JSONArray().put(content));}
    else if(provider==3){
     body.put("model",model).put("messages",new JSONArray().put(new JSONObject().put("role","user").put("content",q)));
@@ -60,6 +67,7 @@ final class Cloud {
     return "연결 오류 "+code;
    }
    StringBuilder b=new StringBuilder();try(var in=new BufferedReader(new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8))){String line;while((line=in.readLine())!=null)b.append(line);}
+   android.util.Log.i("LiveTools","vision http "+(System.currentTimeMillis()-tConnect)+"ms · "+(jpeg==null?0:jpeg.length()/1024)+"KB · "+b.length()+"B");
    if(provider==3)return new JSONObject(b.toString()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
    var rows=new JSONObject(b.toString()).getJSONArray(g?"candidates":"output");
    for(int i=0;i<rows.length();i++){var item=rows.getJSONObject(i);var parts=g?item.getJSONObject("content").optJSONArray("parts"):item.optJSONArray("content");if(parts==null)continue;
