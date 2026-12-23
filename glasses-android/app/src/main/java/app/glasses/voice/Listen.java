@@ -450,7 +450,8 @@ public class Listen extends Service {
        AudioDeviceInfo next=recovery.target(audio,id,false);
        if(next!=null)throw new RouteChange(next);
       }
-      if(automatic&&classicHeadset(route)&&musicMode!=2&&checkTime>=nextMusicCheck){
+      // 페어드 오디오(musicMode=2)에서도 음악 재생 중에는 통화 경로(SCO)를 놓아 A2DP 음질을 지킨다.
+      if(automatic&&classicHeadset(route)&&checkTime>=nextMusicCheck){
        nextMusicCheck=checkTime+300;
        boolean suspend=gate.update(audio.isMusicActive(),checkTime);
        if(suspend!=musicBreak){
@@ -460,7 +461,7 @@ public class Listen extends Service {
         if(suspend){
          audio.clearCommunicationDevice();audio.setMode(AudioManager.MODE_NORMAL);changed=false;
          voiceEvent("음악 음질 우선 · 통화 경로 해제");
-         if(musicMode==1)rec=musicMic(audio,min);
+         if(musicMode!=0)rec=musicMic(audio,min);
          musicBreak=rec!=null;
          state=musicBreak?"음악 재생 중 · 휴대폰 마이크 호출 대기":"음악 재생 중 · 호출 일시정지";
          AudioProbe.actual=state;
@@ -597,6 +598,8 @@ public class Listen extends Service {
        try{rec.stop();}catch(Exception ignored){}
        rec.release();rec=null;utterance.reset();decoder.reset();
        intent.putExtra("device",id);provider=liveProvider;waitingWake=false;state="라이브 연결 중";
+       // 음악 휴지 상태에서 Live로 넘어가면 Live 종료 뒤에도 같은 상태로 남지 않게 초기화한다.
+       musicBreak=false;gate=new MusicGate();
        continue outer;
       }
       // 로컬 호출어가 없으면 로컬 명령으로 진입하지 않는다. 호출 한 번당 질문도 한 번만 처리한다.

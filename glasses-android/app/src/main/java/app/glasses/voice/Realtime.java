@@ -21,6 +21,9 @@ final class Realtime extends WebSocketListener {
     private volatile String interruptWhy="";
     private volatile String result = "대화 종료";
     private volatile long activity;
+    // 음악 재생 중에는 마이크로 새어 들어온 음악 소리 때문에 heard가 계속 갱신된다.
+    // 그때는 서버 발화 신호(ACTIVITY_START/END)로만 사용자 발화를 판정한다.
+    private volatile long speechAt;
     private volatile WebSocket socket;
     static volatile java.lang.ref.WeakReference<Main> visible=new java.lang.ref.WeakReference<>(null);
     private static final ConcurrentMap<String,CompletableFuture<String>> photos=new ConcurrentHashMap<>();
@@ -440,7 +443,12 @@ final class Realtime extends WebSocketListener {
 
             if(event.has("setupComplete")||type.equals("session.updated")){if(!ready)Listen.logEvent("Live 연결 완료 · 모델 "+model);ready=true;}
             JSONObject activity=event.optJSONObject("voiceActivity");
-            if(activity!=null)Listen.logEvent("Live 발화 신호 · "+activity.optString("type")+" · 오프셋 "+activity.optString("audioOffset"));
+            if(activity!=null){
+                Listen.logEvent("Live 발화 신호 · "+activity.optString("type")+" · 오프셋 "+activity.optString("audioOffset"));
+                String kind=activity.optString("type");
+                if(kind.contains("ACTIVITY_START"))speechAt=SystemClock.elapsedRealtime();
+                else if(kind.contains("ACTIVITY_END"))speechAt=0;
+            }
             JSONObject cancel=event.optJSONObject("toolCallCancellation");
             if(cancel!=null){
                 JSONArray ids=cancel.optJSONArray("ids");
@@ -626,13 +634,17 @@ final class Realtime extends WebSocketListener {
             boolean startedWithMusic=manager.isMusicActive();
             while(!done&&!service.stopped){
                 long now=SystemClock.elapsedRealtime();
-                if(service.musicMode!=2&&now>=checkMusic&&Listen.classicHeadset(manager.getCommunicationDevice())){
+                // 페어드 오디오(musicMode=2)에서도 음악이 흐르고 대화가 없으면 세션을 닫아 A2DP로 돌려준다.
+                if(now>=checkMusic&&Listen.classicHeadset(manager.getCommunicationDevice())){
                     checkMusic=now+300;
                     boolean music=manager.isMusicActive();
                     if(!music)startedWithMusic=false;
                     boolean sustained=musicGate.update(music,now);
                     boolean busy=startedWithMusic||pendingPhotos.get()!=0||playing!=null||!output.isEmpty()||now-start<6000;
-                    if(MusicGate.canYield(sustained,busy,now-Math.max(spoken,heard))){
+                    // 음악 소리가 마이크로 새어 들어오면 heard가 계속 갱신되어 영원히 양보하지 못한다.
+                    // 음악 재생 중에는 서버 발화 신호만 사용자 발화로 본다.
+                    long quiet=now-Math.max(spoken,music?speechAt:heard);
+                    if(MusicGate.canYield(sustained,busy,quiet)){
                         Listen.logEvent("Live 종료 · 음악 음질 우선");
                         return "음악 재생 중";
                     }
