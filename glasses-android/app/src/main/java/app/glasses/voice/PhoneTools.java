@@ -16,6 +16,25 @@ final class PhoneTools {
     static String now(){
         return ZonedDateTime.now().format(DateTimeFormatter.ofPattern("uuuu-MM-dd EEEE HH:mm:ss VV",Locale.KOREAN));
     }
+    // 통역 전용 모델(translationConfig)의 targetLanguageCode 값. 한국어로 번역할 상대 언어를 BCP-47 로 바꾼다.
+    static String translateCode(String language){
+        if(language==null)return "en";
+        String s=language.trim().toLowerCase(Locale.ROOT);
+        if(s.matches("[a-z]{2,3}(-[a-z0-9]{2,8})?"))return s;
+        if(s.contains("일본")||s.contains("日")||s.contains("japan"))return "ja";
+        if(s.contains("중국")||s.contains("china")||s.contains("mandarin"))return "zh";
+        if(s.contains("태국")||s.contains("thai"))return "th";
+        if(s.contains("베트남")||s.contains("vietnam"))return "vi";
+        if(s.contains("프랑스")||s.contains("french"))return "fr";
+        if(s.contains("독일")||s.contains("german"))return "de";
+        if(s.contains("스페인")||s.contains("spanish"))return "es";
+        if(s.contains("러시아")||s.contains("russian"))return "ru";
+        if(s.contains("아랍")||s.contains("arab"))return "ar";
+        if(s.contains("힌디")||s.contains("hindi"))return "hi";
+        if(s.contains("인도네시아")||s.contains("indones"))return "id";
+        if(s.contains("영어")||s.contains("영문")||s.contains("english"))return "en";
+        return "en";
+    }
     static JSONObject definition(String name,String description)throws JSONException{
         JSONObject query=new JSONObject().put("type","STRING").put("description",description);
         JSONObject schema=new JSONObject().put("type","OBJECT").put("properties",new JSONObject().put("query",query))

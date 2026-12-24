@@ -14,6 +14,9 @@ final class Realtime extends WebSocketListener {
         .followRedirects(false).followSslRedirects(false).pingInterval(15,TimeUnit.SECONDS).build();
     private final boolean gpt;
     private final String model;
+    // 통역 전용 세션(translationConfig) · 상대 언어명이 들어 있으면 번역 모델로 따로 연결한다.
+    volatile String interpreter="";
+    private boolean interpretingMode(){return !interpreter.isEmpty()&&!gpt;}
     // "마마야"만 말하고 가만히 있어도 서버가 먼저 말하게 하는 첫 마디. 인식 문법이 아니라 대화 유도 문장이다.
     private static final String GREET="안녕";
     private final BlockingQueue<byte[]> output = new ArrayBlockingQueue<>(80);
@@ -346,6 +349,17 @@ final class Realtime extends WebSocketListener {
 
     @Override public void onOpen(WebSocket ws, Response response) {
         try {
+            if(interpretingMode()){
+                // 통역은 전용 모델 + translationConfig 로만 동작한다. 프롬프트·도구·첫 텍스트를 보내지 않는다.
+                JSONObject gen=obj("responseModalities",new JSONArray().put("AUDIO"),
+                    "translationConfig",obj("targetLanguageCode",PhoneTools.translateCode(interpreter),"echoTargetLanguage",true));
+                JSONObject interp=obj("setup",obj("model","models/gemini-4-live-translate",
+                    "generationConfig",gen,
+                    "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject()));
+                ws.send(interp.toString());
+                Listen.logEvent("통역 세션 시작 · 한국어 ↔ "+interpreter+" · "+PhoneTools.translateCode(interpreter));
+                return;
+            }
             boolean streaming=camera&&streamingNow();
             String prompt = streaming
                 ? "한국어로 간결하게 답하세요. 지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있습니다. 따로 사진을 찍지 말고 이 흐름을 이어서 보고 답하세요. 화면이 바뀌면 바뀐 대로 설명하세요. 사진이 없으면 없다고 말하세요."
@@ -592,7 +606,9 @@ final class Realtime extends WebSocketListener {
             if(done||service.stopped)return result;
             // 호출어만 말한 경우(question 비어 있음)에도 서버가 먼저 답하도록 첫 마디를 보낸다.
             String say=question.isEmpty()?GREET:question;
-            if(gpt){
+            if(interpretingMode()){
+                // 번역 모델은 텍스트 입력을 처리하지 않는다. 첫 질문(예: "영어 통역 시작해 줘")을 보내지 않는다.
+            }else if(gpt){
                 socket.send(obj("type","conversation.item.create","item",obj("type","message","role","user","content",gptInput(say))).toString());
                 socket.send(obj("type","response.create").toString());
             }else{
