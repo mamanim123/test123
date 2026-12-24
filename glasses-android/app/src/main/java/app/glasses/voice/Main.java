@@ -345,6 +345,8 @@ public class Main extends Activity {
     private volatile boolean audioTesting;
     private boolean lastCamera,lastOnce;
     private String lastQuestion="";
+    // 통역 전용 세션(translationConfig) 상대 언어 · 빈 값이면 일반 대화
+    private String lastInterpreter="";
     private final AudioProbe audioProbe=new AudioProbe();
     static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
@@ -1225,6 +1227,7 @@ public class Main extends Activity {
             : provider==1&&stream&&data.optBoolean("camera");
         // 대시보드에서 동시통역을 누르면 첫 발화로 통역 모드를 켠다.
         lastQuestion=data.optString("question");
+        lastInterpreter=data.optString("interpreter");
         nextAuto=auto;nextLive=target;
         switching="음성 시작 확인 중";
         int ticket=++switchId;
@@ -1282,6 +1285,7 @@ public class Main extends Activity {
             .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)
             .putExtra("question",streaming?lastQuestion:"")
+            .putExtra("interpreter",lastInterpreter)
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);

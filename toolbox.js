@@ -124,7 +124,7 @@ const Toolbox=(()=>{
    const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>양방향 · 상대 언어와 대화</small>';box.append(b);
    b.onclick=()=>{
     const lang=(prompt('상대 언어를 입력하세요. 예) 영어, 일본어','영어')||'').trim();if(!lang)return;
-    if(Phone)return Phone.send('voice',{camera:false,question:lang+' 통역 시작해 줘'});
+    if(Phone)return Phone.send('voice',{camera:false,question:lang+' 통역 시작해 줘',interpreter:lang});
     alert('동시통역은 휴대폰 음성(Live)에서 시작합니다. 휴대폰에서 이 버튼을 누르면 '+lang+' 통역이 바로 시작됩니다.');
    };
    box.insertAdjacentHTML('beforeend','<small>동시통역 · 상대 언어를 정하면 한국어와 그 언어를 서로 번역합니다. 휴대폰에서 시작합니다. 준비 중 · 실시간 자막, 회의 녹음</small>');
