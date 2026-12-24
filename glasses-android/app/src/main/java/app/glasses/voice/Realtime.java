@@ -16,12 +16,20 @@ final class Realtime extends WebSocketListener {
     private final String model;
     // 통역 전용 세션(translationConfig) · 상대 언어명이 들어 있으면 번역 모델로 따로 연결한다.
     volatile String interpreter="";
+    // 통역 목소리 고정 · 번역 모델은 지정하지 않으면 턴마다 보이스가 바뀐다(Puck 남성 / Kore 여성).
+    volatile String interpreterVoice="";
     private boolean interpretingMode(){return !interpreter.isEmpty()&&!gpt;}
     // "마마야"만 말하고 가만히 있어도 서버가 먼저 말하게 하는 첫 마디. 인식 문법이 아니라 대화 유도 문장이다.
     private static final String GREET="안녕";
     private final BlockingQueue<byte[]> output = new ArrayBlockingQueue<>(80);
     private volatile boolean ready, done, interrupt;
     private volatile String interruptWhy="";
+    // 통역 전용 번역 모델은 turnComplete를 보내지 않는다. 그래서 확정되지 않은 전사가 남아
+    // 다음 발화가 첫 말풍선에 그대로 붙는다. 무음이 이만큼 이어지면 문장을 확정해 새 턴으로 넘긴다.
+    private static final long INTERPRET_SILENCE_MS=2000;
+    private volatile boolean turnText;
+    // 마지막 전사가 도착한 시각. 새 전사가 이만큼 없는 것이 곧 무음이다.
+    private volatile long turnSpokeAt;
     private volatile String result = "대화 종료";
     private volatile long activity;
     // 음악 재생 중에는 마이크로 새어 들어온 음악 소리 때문에 heard가 계속 갱신된다.
@@ -356,11 +364,14 @@ final class Realtime extends WebSocketListener {
                 String target=auto?"ko":PhoneTools.translateCode(interpreter);
                 JSONObject gen=obj("responseModalities",new JSONArray().put("AUDIO"),
                     "translationConfig",obj("targetLanguageCode",target,"echoTargetLanguage",false));
+                String voice=interpreterVoice==null?"":interpreterVoice.trim();
+                if(voice.matches("[A-Za-z]{3,24}"))
+                    gen.put("speechConfig",obj("voiceConfig",obj("prebuiltVoiceConfig",obj("voiceName",voice))));
                 JSONObject interp=obj("setup",obj("model","models/gemini-4-live-translate",
                     "generationConfig",gen,
                     "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject()));
                 ws.send(interp.toString());
-                Listen.logEvent("통역 세션 시작 · "+(auto?"자동 감지":"한국어 ↔ "+interpreter)+" → "+target);
+                Listen.logEvent("통역 세션 시작 · "+(auto?"자동 감지":"한국어 ↔ "+interpreter)+" → "+target+" · 목소리 "+(gen.has("speechConfig")?voice:"기본"));
                 return;
             }
             boolean streaming=camera&&streamingNow();
@@ -501,7 +512,10 @@ final class Realtime extends WebSocketListener {
                 JSONObject out=content.optJSONObject("outputTranscription");
                 if(in!=null){
                     heard.append(in.optString("text"));
-                    if(!in.optString("text").isEmpty())Listen.logEvent("Live 사용자 전사 수신 · "+heard.length()+"자 · 턴 "+turn);
+                    if(!in.optString("text").isEmpty()){
+                        turnSpokeAt=SystemClock.elapsedRealtime();
+                        Listen.logEvent("Live 사용자 전사 수신 · "+heard.length()+"자 · 턴 "+turn);
+                    }
                     // 부분 전사 "중지" 뒤에 "하지 마"가 이어질 수 있다.
                     if(camera&&!gpt)scene.hear(interpreting.isEmpty()||SceneQuestion.visual(heard.toString())?heard.toString():"");
                 }
@@ -522,7 +536,11 @@ final class Realtime extends WebSocketListener {
                     }
                     return;
                 }
-                if(out!=null&&pendingPhotos.get()==0)said.append(out.optString("text"));
+                if(out!=null&&pendingPhotos.get()==0){
+                    said.append(out.optString("text"));
+                    if(!out.optString("text").isEmpty())Listen.logEvent("Live 번역문 수신 · "+said.length()+"자 · 턴 "+turn);
+                }
+                if(in!=null||out!=null)turnText=true;
                 boolean end=pendingPhotos.get()==0&&content.optBoolean("turnComplete");
                 if(in!=null||out!=null||end)publish(end);
             }
@@ -708,6 +726,16 @@ final class Realtime extends WebSocketListener {
                     Listen.logEvent("Live 종료 · "+(now-start>=300000?"최대 세션 시간":"무활동 "+(now-activity)+"ms"));
                     return "대화 시간 종료";
                 }
+                // 통역은 서버가 턴 종료를 알려주지 않는다. 무음 2초가 이어지면 문장을 확정한다.
+                // 번역 모델은 오디오를 거의 끊기지 않고 내려보내므로 답변 재생 여부는 보지 않는다.
+                // 재생을 끊으면 번역 음성이 잘리므로 출력큐는 비우지 않고 문장만 새 턴으로 넘긴다.
+                if(interpretingMode()&&turnText&&turnSpokeAt>0&&now-turnSpokeAt>=INTERPRET_SILENCE_MS){
+                    turnText=false;
+                    // 한 번 확정한 턴은 다시 확정하지 않는다. 이 값을 남겨 두면 매초 같은 문장을 다시 잘라 낸다.
+                    turnSpokeAt=0;
+                    Listen.logEvent("통역 턴 확정 · 무음 "+INTERPRET_SILENCE_MS+"ms · 턴 "+turn);
+                    publish(true);
+                }
                 if(interrupt){interrupt=false;playing=null;speaker.pause();speaker.flush();speaker.play();
                     Listen.logEvent("Live 버퍼 비움 처리 · "+interruptWhy+" · 출력큐/스피커 비움 · 턴 "+turn);}
                 if(playing==null){playing=output.poll();offset=0;}
@@ -767,7 +795,11 @@ final class Realtime extends WebSocketListener {
                 if(now-micReport>=5000){micReport=now;Listen.logEvent("Live 마이크 전송량 · 5초 "+micFrames+"프레임 "+micBytes+"B · 재생중 "+micPlayFrames+"프레임 "+micPlayBytes+"B · 피크 "+micPeak+" / 재생중 피크 "+micPlayPeak+" · 빈읽기 "+micZero);micFrames=0;micBytes=0;micPlayFrames=0;micPlayBytes=0;micZero=0;micPeak=0;micPlayPeak=0;
                     // 무음은 장치 이탈의 근거가 아니다. 실제 경로 변경은 routed 검사에서 처리한다.
                 }
-                Listen.state=silenced?"마이크 무음 처리 · 다른 앱의 녹음을 종료하세요":!phase.isEmpty()?phase:now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
+                // 통역 모델은 오디오를 끊지 않고 계속 내려보내 spoken 이 항상 최신이라, 답변 재생 여부로 상태를 정하면
+                // "답변 재생 중"에서 영영 빠져나오지 못한다. 통역 중에는 실제 입력(heard)만으로 상태를 정한다.
+                Listen.state=silenced?"마이크 무음 처리 · 다른 앱의 녹음을 종료하세요":!phase.isEmpty()?phase
+                    :interpretingMode()?(now-heard<650?"통역 중 · 음성 입력 중":"통역 중 · 듣는 중")
+                    :now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
                 Thread.sleep(20);
             }
             return result;
