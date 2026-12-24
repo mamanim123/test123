@@ -351,13 +351,16 @@ final class Realtime extends WebSocketListener {
         try {
             if(interpretingMode()){
                 // 통역은 전용 모델 + translationConfig 로만 동작한다. 프롬프트·도구·첫 텍스트를 보내지 않는다.
+                // auto 는 상대 언어를 자동 감지해 한국어로 번역한다(Simul 방식). echo=false 로 자기 출력 메아리를 막는다.
+                boolean auto="auto".equalsIgnoreCase(interpreter);
+                String target=auto?"ko":PhoneTools.translateCode(interpreter);
                 JSONObject gen=obj("responseModalities",new JSONArray().put("AUDIO"),
-                    "translationConfig",obj("targetLanguageCode",PhoneTools.translateCode(interpreter),"echoTargetLanguage",true));
+                    "translationConfig",obj("targetLanguageCode",target,"echoTargetLanguage",false));
                 JSONObject interp=obj("setup",obj("model","models/gemini-4-live-translate",
                     "generationConfig",gen,
                     "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject()));
                 ws.send(interp.toString());
-                Listen.logEvent("통역 세션 시작 · 한국어 ↔ "+interpreter+" · "+PhoneTools.translateCode(interpreter));
+                Listen.logEvent("통역 세션 시작 · "+(auto?"자동 감지":"한국어 ↔ "+interpreter)+" → "+target);
                 return;
             }
             boolean streaming=camera&&streamingNow();
