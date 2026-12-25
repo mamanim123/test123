@@ -648,7 +648,7 @@ final class PhoneTools {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type","application/json; charset=UTF-8");
             conn.setRequestProperty("x-goog-api-key",apiKey.trim());
-            String prompt="장소 또는 요청 '"+target+"'에 대해: 특정 가게라면 대표메뉴 2~3가지와 특징을, '맛집/카페/식당/추천' 같은 주변 탐색이라면 실제 유명한 곳 2~3곳의 이름과 대표메뉴를 한국어 2~3문장으로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
+            String prompt="장소 또는 요청 '"+target+"'에 대해: 특정 가게라면 이름·주소·대표메뉴 2~3가지와 특징을, '맛집/카페/식당/추천'이라면 실제 유명한 곳 2~3곳의 이름·주소·대표메뉴를, '충전소/주차장/병원/약국/주유소' 같은 시설이라면 가까운 실제 시설 2~3곳의 이름과 도로명(또는 지번) 주소를 한국어 2~3문장으로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
             JSONObject body=new JSONObject()
                 .put("contents",new JSONArray().put(new JSONObject().put("parts",new JSONArray().put(new JSONObject().put("text",prompt)))))
                 .put("tools",new JSONArray().put(new JSONObject().put("google_search",new JSONObject())))

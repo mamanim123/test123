@@ -1,5 +1,24 @@
 # MaMa-AI
 
+## V6.25 Live (265) · Android 12 길안내 크래시 수정, 충전소/주소 누락 폴백, `zoom_photo` 영역 확대 · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.25 · `versionCode 265`).
+
+### 구현 내용
+
+- **Android 12 백그라운드 길안내 크래시 수정 (`PhoneTools.java`)**: API 34 전용 `setPendingIntentBackgroundActivityStartMode` 호출 두 곳 모두 `Build.VERSION.SDK_INT >= 34` 분기를 추가했다.
+- **맛집·전기차 충전소·시설 주소 보강 (`Realtime.java`, `PhoneTools.java`)**:
+  - `search_place`에서 맛집·추천·충전소·주차장·주유소 요청이거나 결과/주소가 누락된 경우, 현재 지역명(꼬리 문자 정리)을 붙여 절약형 `place_info`로 자동 폴백해 **시설명 + 도로명/지번 주소 + 대표메뉴**를 함께 안내한다.
+- **영역 확대 재분석 도구 `zoom_photo` 추가 (`Realtime.java`)**:
+  - 스트리밍 최신 고해상도 프레임(`1600×1200`) 또는 최근 촬영 사진에서 지정 영역(`center`/`left`/`right`/`top`/`bottom` 등)을 `1.8~4.0배` 크롭 확대해 재분석한다(저해상도 썸네일 `< 400×300`은 안내 메시지 반환).
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.25)
+
+- **`전북특별자치도 군산시 삼학동 주변 전기차 충전소` 실측**:
+  - 4.15초, 실제 3곳(지린성 앞 공영주차장 · 삼학대우아파트 · 삼학동 주민센터)의 **도로명·지번 주소까지 정확히 응답**.
+  - **실제 토큰(`LiveTools`)**: `in=148 / out=191 / total=339`
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
 ## V6.22 Live (262) · 모든 권한 일괄 부여, 동시통역 AGC, 절약형 장소/대표메뉴 안내(`place_info`) 실측 · 2026-12-25
 
 브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.22 · `versionCode 262`). 모든 런타임 권한 일괄 요청 및 배터리 최적화 제외, 동시통역 작은 외국어 자동 증폭(AGC), 절약형 장소/대표메뉴 웹 안내(`place_info`)를 구현하고 실기에서 실제 토큰 사용량까지 검증했다.
