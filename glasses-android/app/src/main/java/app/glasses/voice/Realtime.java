@@ -384,6 +384,7 @@ final class Realtime extends WebSocketListener {
                         case "stop_stream" -> obj("result",Main.streamVoice(false));
                         case "set_wearing_detection" -> obj("result",Main.wearVoice(args==null||args.optBoolean("enabled",true)));
                         case "set_audio_device" -> obj("result",Main.setAudioDeviceVoice(args==null?"both":args.optString("role","both"),args==null?"":args.optString("target","")));
+                        case "share_kakao" -> obj("result",Main.shareChatVoice(args!=null&&"interpreter".equalsIgnoreCase(args.optString("source",""))));
                         case "get_glasses_battery" -> {
                             int pct=Main.glassesBatteryPercent();
                             yield obj("result",pct>=0?"안경 배터리는 "+pct+"퍼센트입니다.":"안경 배터리 정보를 확인할 수 없습니다.","battery",pct);
@@ -513,6 +514,7 @@ final class Realtime extends WebSocketListener {
                     " 안경 영상 스트리밍을 켜 달라고 하면 start_stream, 끄거나 멈춰 달라고 하면 stop_stream을 호출하세요."+
                     " 안경 착용 감지를 켜거나 꺼 달라고 하면 set_wearing_detection, 안경 배터리 잔량을 물으면 get_glasses_battery를 호출하세요."+
                     " 마이크나 스피커를 휴대폰·안경·이어폰으로 바꿔 달라고 하면 set_audio_device(role=mic|speaker|both, target=phone|glasses|earbuds)를 호출하세요."+
+                    " 대화 내용이나 통역 내용을 카카오톡으로 보내거나 공유해 달라고 하면 share_kakao(source=talk|interpreter)를 호출하세요."+
                     " 사용자가 '지금 여기 어디야?', '이 가게 뭐가 맛있어?'처럼 현재 장소·가게를 물으면 get_location과 눈앞 화면(스트리밍 또는 take_photo)으로 상호를 확인한 뒤, 음식점·카페·관광지라면 place_info를 호출해 대표메뉴·추천메뉴·특징까지 2문장 이내로 함께 안내하세요."+
                     " 스트리밍이나 최근 사진에서 글자가 작아 잘 안 보이거나 사용자가 '확대해서 봐줘', '가운데 크게 읽어줘'라고 하면 zoom_photo를 호출해 해당 영역을 확대해 확인하세요."+
                     " '어디 있는지 확인해줘'처럼 대상 없는 현재 위치 질문은 get_location을 호출해 주소부터 말하세요. 장소·업종을 찾으면 search_place에 장소명과 주변 여부를 넣고 검색 결과의 이름·주소·직선거리를 직접 읽어 주세요. 결과가 없으면 동네나 지점명을 물으세요. 지도 기본값은 네이버 지도입니다. 네이버 지도 화면의 목록 스크롤, 뒤로 가기, 거리순·도보·길찾기 같은 버튼을 눌러 달라고 하면 map_control을 호출하세요. 검색 결과를 내 기억에 저장하라고 하면 save_places를 사용하고 saved가 참일 때만 저장됐다고 하세요. 이번 발화에서 구글 지도를 명시할 때만 구글 지도를 사용하세요. 지도를 열어 장소를 찾으라는 요청은 app_action에 앱 이름과 검색어를 함께 넣고 후보도 읽으세요. 가장 가까운 곳, 두 번째, 거기처럼 앞서 찾은 결과를 가리키면 다시 검색하지 말고 search_place 또는 길안내 요청이면 navigate에 해당 지칭을 그대로 넣으세요. 간판을 보고 장소를 찾으라는 명시적 요청은 take_photo로 확인된 상호를 사용하고 불명확하면 물어보세요. 앱을 열도록 떠넘기거나 확인되지 않은 위치와 재생 성공을 말하지 마세요. '~로 가줘', '~까지 길안내', '네비 실행'처럼 길안내를 요청하면 navigate(query=목적지)를 호출하세요. '음악 틀어줘', '노래 실행해줘'는 play_music(query=곡명·가수, 모르면 빈 문자열)을 호출하세요. 음악을 틀어 달라면 open_app만 호출하지 마세요. 음악 정지는 pause_music, 앱 닫기나 앱 종료는 go_home을 사용하고 end_live를 부르지 마세요. 회의 종료나 예약 취소도 대화 종료가 아닙니다. 요청·알림·확인 대기를 실행 성공으로 말하지 마세요. 도구로 확인되지 않은 실행이나 종료를 완료했다고 말하지 마세요. 지도·음악·길안내는 실행 결과만 짧게 말하고, 실행 중에도 사용자 말을 계속 들어주세요."+
@@ -556,6 +558,7 @@ final class Realtime extends WebSocketListener {
                 functions.put(obj("name","stop_stream","description","안경 카메라 영상 스트리밍을 멈춘다. '스트리밍 꺼줘', '영상 멈춰', '영상 꺼줘' 같은 요청에 사용"));
                 functions.put(obj("name","set_wearing_detection","description","안경 착용 감지 기능을 켜거나 끈다. '착용 감지 켜줘', '착용 감지 꺼줘' 같은 요청에 사용","parameters",obj("type","OBJECT","properties",obj("enabled",obj("type","BOOLEAN","description","켜려면 true, 끄려면 false")),"required",new JSONArray().put("enabled"))));
                 functions.put(obj("name","set_audio_device","description","음성 입력 마이크나 출력 스피커 장치를 휴대폰·안경·이어폰으로 변경한다. '마이크 폰으로 바꿔줘', '스피커 안경으로 바꿔줘', '이어폰으로 들려줘' 등에 사용","parameters",obj("type","OBJECT","properties",obj("role",prop("STRING","mic(마이크), speaker(스피커), both(둘 다)"),"target",prop("STRING","phone(휴대폰), glasses(안경), earbuds(이어폰)")),"required",new JSONArray().put("role").put("target"))));
+                functions.put(obj("name","share_kakao","description","현재 대화 내용이나 동시통역 기록을 카카오톡(나와의 채팅)으로 공유한다. '대화 내용 카톡으로 보내줘', '통역 내용 카카오톡으로 공유해줘' 등에 사용","parameters",obj("type","OBJECT","properties",obj("source",prop("STRING","talk(일반 대화) 또는 interpreter(동시통역)")),"required",new JSONArray().put("source"))));
                 functions.put(obj("name","get_glasses_battery","description","연결된 스마트안경의 배터리 잔량을 확인한다. '안경 배터리 몇 퍼센트야' 같은 요청에 사용"));
                 functions.put(PhoneTools.definition("set_interpreter","연속 양방향 통역 전환. query에는 상대 언어명 또는 일반 대화로 돌아갈 때 off만 입력."));
                 if(camera)functions.put(PhoneTools.definition("take_photo","최신 영상이 있으면 일반 사물 확인에는 호출하지 마세요. 정밀 판독 또는 영상이 없을 때만 사용합니다. 선택한 카메라로 사진을 찍고 분석. query에는 사용자의 시각 질문·번역 요청을 입력. purpose=translate는 화면 속 외국어 번역, scene은 장면 질문, sentence는 화면과 무관한 문장 번역"));

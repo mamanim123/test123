@@ -141,6 +141,7 @@
    prefs.size=SIZES[idx];savePrefs();paint();return;
   }
   if(act==='voice'){toggleVoice();return}
+  if(act==='kakao'){shareKakao();return}
   if(act==='clear'){turns=[];paint();return}
   if(act==='toggle'){toggleSession();return}
   if(act==='speak'){
@@ -181,6 +182,7 @@
     </div>
     <div class="interp-tools">
      ${prefs.view==='split'&&prefs.mode==='bidi'?`<button type="button" class="interp-icon-btn ${prefs.flipped?'on':''}" data-interp="flip" title="상대 화면 180도 뒤집기">⇅</button>`:''}
+     <button type="button" class="interp-icon-btn" data-interp="kakao" title="카카오톡 공유">💬</button>
      <button type="button" class="interp-icon-btn" data-interp="size" title="글자 크기">Aa</button>
      <button type="button" class="interp-icon-btn" data-interp="clear" title="대화 지우기">🗑</button>
     </div>
@@ -297,6 +299,29 @@
   if(root&&!root.hidden)paint();
  }
 
+ function exportText(){
+  if(!turns.length)return '';
+  const header='[MaMa-AI 동시통역 기록 · '+new Date().toLocaleString('ko-KR')+']';
+  const lines=turns.map(t=>{
+   const tag=t.dir==='out'?'[나 → 상대]':'[상대 → 나]';
+   const parts=[tag];
+   if(t.heard)parts.push('원문: '+t.heard);
+   if(t.said)parts.push('번역: '+t.said);
+   return parts.join('\n');
+  });
+  return header+'\n\n'+lines.join('\n\n');
+ }
+
+ function shareKakao(){
+  const txt=exportText();
+  if(!txt){alert('공유할 통역 기록이 아직 없습니다.');return}
+  if(typeof MyAI!=='undefined'&&MyAI?.shareToKakao){
+   MyAI.shareToKakao(txt);
+   return;
+  }
+  navigator.clipboard?.writeText(txt).then(()=>alert('통역 기록을 복사했습니다. 카카오톡에 붙여넣으세요.')).catch(()=>{});
+ }
+
  function syncState(state){
   if(!state)return;
   active=!!state.active;
@@ -306,5 +331,5 @@
   if(root&&!root.hidden)paint();
  }
 
- window.Interpreter={open,close,onTurn,syncState};
+ window.Interpreter={open,close,onTurn,syncState,exportText,shareKakao};
 })();

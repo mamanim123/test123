@@ -825,6 +825,40 @@ public class Main extends Activity {
             if(d.getId()==m.micDevice){micName=d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?"휴대폰 마이크":String.valueOf(d.getProductName());break;}
         return "현재 스피커는 "+outName+", 마이크는 "+micName+"입니다.";
     }
+    /** 텍스트를 카카오톡(나와의 채팅 선택)으로 공유한다. 카카오톡 미설치 시 일반 공유 시트를 연다. */
+    static String shareToKakaoStatic(Context c,String text){
+        if(c==null)return "앱 화면이 열려 있지 않습니다.";
+        String body=text==null?"":text.trim();
+        if(body.isEmpty())return "공유할 대화 내용이 아직 없습니다.";
+        Intent send=new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT,body);
+        send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{
+            send.setPackage("com.kakao.talk");
+            c.startActivity(send);
+            android.util.Log.i("MaMaCmd","share_kakao -> com.kakao.talk ("+body.length()+" chars)");
+            Listen.logEvent("카카오톡 공유 열기 · "+body.length()+"자");
+            return "카카오톡 공유 화면을 열었습니다. 나와의 채팅을 선택해 전송하세요.";
+        }catch(Exception ignored){
+            try{
+                send.setPackage(null);
+                Intent chooser=Intent.createChooser(send,"대화 내용 공유");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(chooser);
+                return "공유 화면을 열었습니다.";
+            }catch(Exception e){
+                return "공유 화면을 열지 못했습니다.";
+            }
+        }
+    }
+    /** 음성 명령으로 현재 대화 또는 동시통역 내용을 카카오톡으로 공유한다. */
+    static String shareChatVoice(boolean interp){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        m.runOnUiThread(()->m.js(interp?"window.Interpreter?.shareKakao?.()":"window.shareTalkToKakao?.()"));
+        return interp?"동시통역 내용을 카카오톡 공유 화면으로 열었습니다.":"대화 내용을 카카오톡 공유 화면으로 열었습니다.";
+    }
     static void onGlassesDoublePress(){
         Main cur=Realtime.visible.get();
         if(cur==null||cur.isDestroyed()||cur.isFinishing())return;
@@ -889,6 +923,7 @@ public class Main extends Activity {
         @JavascriptInterface public String testPlaceInfo(String name,String area){return PhoneTools.placeInfo(key,name,area);}
         @JavascriptInterface public String testSetAudio(String role,String target){return setAudioDeviceVoice(role,target);}
         @JavascriptInterface public String testAudioStatus(){return audioDeviceStatus();}
+        @JavascriptInterface public String shareToKakao(String text){return shareToKakaoStatic(Main.this,text);}
         @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}

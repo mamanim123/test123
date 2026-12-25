@@ -182,6 +182,11 @@ final class Commands {
    android.util.Log.i("MaMaCmd","local interpreter open");
    return Main.openInterpreterVoice();
   }
+  if((q.contains("카톡")||q.contains("카카오톡"))&&(q.contains("보내")||q.contains("공유")||q.contains("전송"))){
+   boolean isInterp=q.contains("통역")||q.contains("번역");
+   android.util.Log.i("MaMaCmd","local share_kakao -> "+(isInterp?"interp":"talk"));
+   return Main.shareChatVoice(isInterp);
+  }
   if((q.contains("마이크")||q.contains("스피커")||q.contains("오디오")||q.contains("출력")||q.contains("이어폰"))
     &&q.matches(".*(바꿔|변경|전환|연결|선택|들려|써|사용|뭐야|어디).*")){
    if(q.contains("뭐야")||q.contains("어디"))return Main.audioDeviceStatus();

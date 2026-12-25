@@ -1,5 +1,22 @@
 # MaMa-AI
 
+## V6.27 Live (267) · 대화·동시통역 내용 카카오톡 공유(‘나에게 보내기’) · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.27 · `versionCode 267`). 대화 내용과 동시통역 기록을 카카오톡 ‘나와의 채팅’으로 간편하게 보낼 수 있는 공유 기능을 추가했다.
+
+### 구현 내용
+
+- **Android 카카오톡 직접 공유 (`Main.java`)**: `MyAI.shareToKakao(text)` 및 `shareChatVoice(interp)` 추가. `Intent.ACTION_SEND` + `com.kakao.talk`으로 카카오톡 공유창을 바로 열고(Android 11+ 패키지 가시성 제약 없이 직접 호출), 카카오톡 미설치 기기에서는 시스템 공유 시트(`ChooserActivity`)로 자동 폴백한다.
+- **UI 공유 버튼 (`dashboard.js`, `interpreter.js`)**:
+  - 대화 탭 상단에 노란 **`카톡`** 버튼 추가 (최근 대화 기록 `Q/A` 정리 전송)
+  - 동시통역 화면 상단 툴바에 **`💬`** 버튼 추가 (통역 타임라인 원문+번역문 정리 전송)
+- **음성 명령 이중 경로 (`Commands.java`, `Realtime.java`)**: 로컬(*"대화 내용 카톡으로 보내줘"*, *"통역 내용 카카오톡으로 공유해 줘"*) + Live(`share_kakao` 도구 및 `systemInstruction`) 동시 연결.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.27)
+
+- 테스트 기기에 카카오톡 미설치 상태에서 `MyAI.shareToKakao(...)` 호출 시 시스템 공유 시트(`ChooserActivity`)가 정상 실행됨을 확인.
+- `node --test`: 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
 ## V6.26 Live (266) · 음성 마이크·스피커 장치 전환 (로컬 + Live 이중 경로) · 2026-12-25
 
 브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.26 · `versionCode 266`). 시끄러운 환경이나 대면 통역 시 손을 쓰지 않고 음성으로 입력 마이크와 출력 스피커를 휴대폰·안경·이어폰 사이에서 바로 전환할 수 있도록 구현했다.
