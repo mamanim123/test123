@@ -360,6 +360,9 @@ public class Listen extends Service {
     // 통역 전용 세션 · 상대 언어가 지정되면 번역 모델(translationConfig)로 연결한다.
     String interp=intent.getStringExtra("interpreter");
     if(interp!=null&&!interp.isEmpty())realtime.interpreter=interp;
+    // 통역 목소리 고정 · 값이 있으면 speechConfig.voiceName 으로 전송한다.
+    String interpVoice=intent.getStringExtra("interpreterVoice");
+    if(interpVoice!=null&&!interpVoice.isEmpty())realtime.interpreterVoice=interpVoice;
     if(vModel!=null&&!vModel.isEmpty()&&!vModel.contains("native-audio"))realtime.visionModel=vModel;
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
     decoder.reset();

@@ -32,6 +32,12 @@ const Toolbox=(()=>{
   return (compact?'':'<h2>기능 모음</h2>')+'<section class="shelf">'+groups.map(([name,i,desc],n)=>
    compact&&n===0?'':'<button data-group="'+n+'">'+icon(i)+'<span>'+name+'<small>'+desc+'</small></span></button>').join('')+'</section>';
  }
+ // 통역 목소리 고정 · 전용 번역 모델은 보이스를 지정하지 않으면 턴마다 바뀐다.
+ const voiceKey='glasses.voice.v1';
+ const VOICES={Puck:{label:'남성'},Kore:{label:'여성'}};
+ function translateVoice(){
+  try{const v=localStorage.getItem(voiceKey);return VOICES[v]?v:'Puck'}catch{return 'Puck'}
+ }
  function notes(){if(Phone)return JSON.parse(MyAI.notes());return JSON.parse(localStorage.getItem(key)||'[]')}
  function write(rows){localStorage.setItem(key,JSON.stringify(rows))}
  function memoryCommand(q){
@@ -123,10 +129,14 @@ const Toolbox=(()=>{
   if(n===3){
    const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>자동 인식 · 한국어로 번역</small>';box.append(b);
    b.onclick=()=>{
-    if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'auto'});
+    if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'auto',voice:translateVoice()});
     alert('동시통역은 휴대폰 음성(Live)에서 시작합니다. 휴대폰에서 이 버튼을 누르면 상대 언어를 자동으로 알아내 한국어로 번역합니다.');
    };
-   box.insertAdjacentHTML('beforeend','<small>동시통역 · 상대 언어를 자동으로 알아내 한국어로 번역합니다. 휴대폰에서 시작합니다. 준비 중 · 실시간 자막, 회의 녹음</small>');
+   const t=document.createElement('button');
+   const label=()=>t.innerHTML='통역 목소리<small>'+VOICES[translateVoice()].label+' · 눌러서 바꾸기</small>';
+   t.onclick=()=>{try{localStorage.setItem(voiceKey,translateVoice()==='Puck'?'Kore':'Puck')}catch{}label()};
+   label();box.append(t);
+   box.insertAdjacentHTML('beforeend','<small>동시통역 · 상대 언어를 자동으로 알아내 한국어로 번역합니다. 휴대폰에서 시작합니다. 목소리는 남성/여성 중 고정할 수 있습니다. 준비 중 · 실시간 자막, 회의 녹음</small>');
   }
  }
  async function saveDevice(){
