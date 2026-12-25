@@ -182,6 +182,16 @@ final class Commands {
    android.util.Log.i("MaMaCmd","local interpreter open");
    return Main.openInterpreterVoice();
   }
+  if((q.contains("마이크")||q.contains("스피커")||q.contains("오디오")||q.contains("출력")||q.contains("이어폰"))
+    &&q.matches(".*(바꿔|변경|전환|연결|선택|들려|써|사용|뭐야|어디).*")){
+   if(q.contains("뭐야")||q.contains("어디"))return Main.audioDeviceStatus();
+   String role=q.contains("마이크")&&!q.contains("스피커")?"mic":(q.contains("스피커")||q.contains("출력")||q.contains("들려"))&&!q.contains("마이크")?"speaker":"both";
+   String devTarget=q.contains("안경")?"glasses":(q.contains("이어폰")||q.contains("버즈")||q.contains("에어팟"))?"earbuds":(q.contains("폰")||q.contains("휴대"))?"phone":"";
+   if(!devTarget.isEmpty()){
+    android.util.Log.i("MaMaCmd","local audio -> "+role+" "+devTarget);
+    return Main.setAudioDeviceVoice(role,devTarget);
+   }
+  }
   if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
    android.util.Log.i("MaMaCmd","local weather");
    return PhoneTools.weather(service,VoiceRequest.weatherPlace(raw));

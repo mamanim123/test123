@@ -1,5 +1,22 @@
 # MaMa-AI
 
+## V6.26 Live (266) · 음성 마이크·스피커 장치 전환 (로컬 + Live 이중 경로) · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.26 · `versionCode 266`). 시끄러운 환경이나 대면 통역 시 손을 쓰지 않고 음성으로 입력 마이크와 출력 스피커를 휴대폰·안경·이어폰 사이에서 바로 전환할 수 있도록 구현했다.
+
+### 구현 내용
+
+- **음성 오디오 장치 전환 (`Main.java`)**: `setAudioDeviceVoice(role, target)` 및 `audioDeviceStatus()` 추가. 휴대폰(`phone`), 안경(`glasses`), 이어폰(`earbuds`) 중 연결된 장치를 찾아 `device`/`micDevice`에 저장하고 UI를 즉시 갱신한다.
+- **로컬 + Live + 호출어 이중 경로 동기화 (`Commands.java`, `Realtime.java`, `StopWord.java`)**:
+  - 로컬 명령: *"마이크 폰으로 바꿔줘"*, *"스피커 안경으로 바꿔줘"*, *"이어폰으로 바꿔줘"*, *"지금 마이크 뭐야?"*
+  - Live 도구: `set_audio_device(role=mic|speaker|both, target=phone|glasses|earbuds)` 선언 및 `systemInstruction` 추가.
+  - 호출어 대기 문법(`StopWord.grammar`): `"마이크"`, `"스피커"`, `"이어폰"`, `"바꿔 줘"` 원샷 구문 추가.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.26)
+
+- **7단계 왕복 실측 통과**: `안경/안경` → `마이크 휴대폰` → `스피커 휴대폰` → `둘 다 안경(복구)` 모두 즉시 반영 및 `MaMaCmd` / `MaMaDiag` 로그 확인.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
 ## V6.25 Live (265) · Android 12 길안내 크래시 수정, 충전소/주소 누락 폴백, `zoom_photo` 영역 확대 · 2026-12-25
 
 브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.25 · `versionCode 265`).

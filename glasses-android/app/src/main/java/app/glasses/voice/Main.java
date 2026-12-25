@@ -745,6 +745,86 @@ public class Main extends Activity {
         m.runOnUiThread(()->m.js("window.Interpreter?.open?.()"));
         return "양방향 동시통역 화면을 열었습니다.";
     }
+    /** 음성 명령으로 마이크/스피커 장치를 휴대폰·안경·이어폰 중 하나로 전환한다. */
+    static String setAudioDeviceVoice(String role,String target){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        String r=(role==null?"both":role.trim().toLowerCase(java.util.Locale.ROOT));
+        String t=(target==null?"":target.trim().toLowerCase(java.util.Locale.ROOT));
+        AudioManager audio=m.getSystemService(AudioManager.class);
+        if(audio==null)return "오디오 장치를 확인할 수 없습니다.";
+        String glassesAddr=m.getSharedPreferences("cameraSource",0).getString("address","");
+        boolean wantPhone=t.contains("phone")||t.contains("폰")||t.contains("휴대")||t.contains("핸드폰")||t.contains("내장");
+        boolean wantGlasses=t.contains("glass")||t.contains("안경")||t.contains("sky");
+        boolean wantEarbuds=t.contains("ear")||t.contains("bud")||t.contains("이어폰")||t.contains("버즈")||t.contains("에어팟")||t.contains("헤드셋");
+        if(!wantPhone&&!wantGlasses&&!wantEarbuds)return "휴대폰, 안경, 이어폰 중 어떤 장치로 바꿀지 말씀해 주세요.";
+
+        AudioDeviceInfo pickedOut=null,pickedMic=null;
+        if(r.equals("speaker")||r.equals("both")||r.equals("output")){
+            java.util.List<AudioDeviceInfo> outs=new java.util.ArrayList<>(audio.getAvailableCommunicationDevices());
+            for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))outs.add(d);
+            for(AudioDeviceInfo d:outs){
+                int tp=d.getType();
+                boolean isPhone=(tp==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||tp==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+                boolean isBt=(tp==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||tp==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||tp==AudioDeviceInfo.TYPE_BLE_HEADSET||tp==AudioDeviceInfo.TYPE_BLE_SPEAKER);
+                boolean isGlass=isBt&&((!glassesAddr.isEmpty()&&glassesAddr.equalsIgnoreCase(d.getAddress()))||String.valueOf(d.getProductName()).toLowerCase(java.util.Locale.ROOT).contains("glass"));
+                if(wantPhone&&tp==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER){pickedOut=d;break;}
+                if(wantGlasses&&isGlass){pickedOut=d;break;}
+                if(wantEarbuds&&isBt&&!isGlass){pickedOut=d;break;}
+            }
+        }
+        if(r.equals("mic")||r.equals("both")||r.equals("input")){
+            for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
+                int tp=d.getType();
+                boolean isPhone=(tp==AudioDeviceInfo.TYPE_BUILTIN_MIC);
+                boolean isBt=(tp==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||tp==AudioDeviceInfo.TYPE_BLE_HEADSET);
+                boolean isGlass=isBt&&((!glassesAddr.isEmpty()&&glassesAddr.equalsIgnoreCase(d.getAddress()))||String.valueOf(d.getProductName()).toLowerCase(java.util.Locale.ROOT).contains("glass"));
+                if(wantPhone&&isPhone){pickedMic=d;break;}
+                if(wantGlasses&&isGlass){pickedMic=d;break;}
+                if(wantEarbuds&&isBt&&!isGlass){pickedMic=d;break;}
+            }
+        }
+        if((r.equals("speaker")||r.equals("output"))&&pickedOut==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 스피커를 찾지 못했습니다.";
+        if((r.equals("mic")||r.equals("input"))&&pickedMic==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 마이크를 찾지 못했습니다.";
+        if(pickedOut==null&&pickedMic==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 오디오 장치를 찾지 못했습니다.";
+
+        final AudioDeviceInfo fOut=pickedOut,fMic=pickedMic;
+        String outName=fOut==null?"":(fOut.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER?"휴대폰 스피커":String.valueOf(fOut.getProductName()));
+        String micName=fMic==null?"":(fMic.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?"휴대폰 마이크":String.valueOf(fMic.getProductName()));
+        m.runOnUiThread(()->{
+            var ed=m.getPreferences(0).edit();
+            if(fOut!=null){
+                m.device=m.userRoute=fOut.getId();
+                m.userRouteKey=m.deviceKey(fOut);
+                ed.putInt("userRoute",m.userRoute).putString("userRouteKey",m.userRouteKey);
+            }
+            if(fMic!=null){
+                m.micDevice=fMic.getId();
+                m.userMicKey=m.deviceKey(fMic);
+                ed.putString("userMicKey",m.userMicKey);
+            }
+            ed.apply();
+            m.publish();
+            Listen.logEvent("음성 오디오 장치 변경 · 출력="+(outName.isEmpty()?"유지":outName)+" · 입력="+(micName.isEmpty()?"유지":micName));
+        });
+        android.util.Log.i("MaMaCmd","voice audio -> role="+r+" target="+t+" out="+outName+" mic="+micName);
+        if(fOut!=null&&fMic!=null)return "스피커는 "+outName+", 마이크는 "+micName+"으로 변경했습니다.";
+        if(fOut!=null)return "스피커를 "+outName+"으로 변경했습니다.";
+        return "마이크를 "+micName+"으로 변경했습니다.";
+    }
+    /** 현재 선택된 마이크·스피커 장치 이름을 반환한다. */
+    static String audioDeviceStatus(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        AudioManager audio=m.getSystemService(AudioManager.class);
+        if(audio==null)return "오디오 장치를 확인할 수 없습니다.";
+        String outName="미선택",micName="미선택";
+        for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+            if(d.getId()==m.device){outName=d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER?"휴대폰 스피커":String.valueOf(d.getProductName());break;}
+        for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS))
+            if(d.getId()==m.micDevice){micName=d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?"휴대폰 마이크":String.valueOf(d.getProductName());break;}
+        return "현재 스피커는 "+outName+", 마이크는 "+micName+"입니다.";
+    }
     static void onGlassesDoublePress(){
         Main cur=Realtime.visible.get();
         if(cur==null||cur.isDestroyed()||cur.isFinishing())return;
@@ -807,6 +887,8 @@ public class Main extends Activity {
         @JavascriptInterface public boolean glassesWearSet(boolean on){return HeyCyanSdk.wearCheck(true,on);}
         @JavascriptInterface public boolean glassesSpeakSwitch(boolean phone){return HeyCyanSdk.setSpeakSoundSwitch(phone);}
         @JavascriptInterface public String testPlaceInfo(String name,String area){return PhoneTools.placeInfo(key,name,area);}
+        @JavascriptInterface public String testSetAudio(String role,String target){return setAudioDeviceVoice(role,target);}
+        @JavascriptInterface public String testAudioStatus(){return audioDeviceStatus();}
         @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}
