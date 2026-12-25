@@ -585,6 +585,7 @@ public class Listen extends Service {
        }
        wakeAccepted++;
        voiceEvent("호출어 승인 · "+(called?"Live":"로컬")+" · 이름 신뢰도 "+score);
+       playWakeBeep();
       }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       if(automatic&&!called&&!localCalled&&!StopWord.match(raw)){wakeOther++;continue;}
@@ -716,5 +717,17 @@ public class Listen extends Service {
    }
   }
   finally{if(stopped)state="중지됨";if(rec!=null)rec.release();if(voice!=null)voice.shutdown();if(changed)try{audio.clearCommunicationDevice();audio.setMode(old);}catch(Exception ignored){}if(lock.isHeld())lock.release();stopSelf();release();}
+ }
+ /** 호출어 승인 직후 짧은 확인음(80ms)을 울려 화면을 보지 않아도 인식 여부를 알 수 있게 한다. */
+ private static void playWakeBeep(){
+  new Thread(()->{
+   android.media.ToneGenerator tg=null;
+   try{
+    tg=new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION,45);
+    tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,80);
+    Thread.sleep(110);
+   }catch(Throwable ignored){}
+   finally{if(tg!=null)try{tg.release();}catch(Throwable ignored){}}
+  },"wake-beep").start();
  }
 }

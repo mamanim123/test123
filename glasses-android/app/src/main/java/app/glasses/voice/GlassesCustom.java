@@ -14,15 +14,51 @@ final class GlassesCustom {
     private static final int MAX_LOGS = 40;
     private static final Deque<String> BLE_LOGS = new ArrayDeque<>();
     private static final SimpleDateFormat TIME = new SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT);
+    private static volatile JSONObject hwState = new JSONObject();
 
     private GlassesCustom() {}
+
+    static void updateHw(String key, Object value) {
+        try {
+            JSONObject next = new JSONObject(hwState.toString());
+            next.put(key, value);
+            hwState = next;
+        } catch (JSONException ignored) {}
+    }
+
+    static JSONObject hw() { return hwState; }
+
+    static int crc16Modbus(byte[] data) {
+        int crc = 0xFFFF;
+        for (byte b : data) {
+            crc ^= (b & 0xFF);
+            for (int i = 0; i < 8; i++) {
+                crc = (crc & 1) != 0 ? ((crc >>> 1) ^ 0xA001) : (crc >>> 1);
+            }
+        }
+        return crc & 0xFFFF;
+    }
+
+    static byte[] buildBcFrame(int cmd, byte[] payload) {
+        byte[] p = payload == null ? new byte[0] : payload;
+        int crc = crc16Modbus(p);
+        byte[] out = new byte[6 + p.length];
+        out[0] = (byte) 0xBC;
+        out[1] = (byte) (cmd & 0xFF);
+        out[2] = (byte) (p.length & 0xFF);
+        out[3] = (byte) ((p.length >>> 8) & 0xFF);
+        out[4] = (byte) (crc & 0xFF);
+        out[5] = (byte) ((crc >>> 8) & 0xFF);
+        System.arraycopy(p, 0, out, 6, p.length);
+        return out;
+    }
 
     static JSONObject load(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREF, 0);
         JSONObject o = new JSONObject();
         try {
             o.put("singlePress", p.getString("singlePress", "explain"));
-            o.put("longPress", p.getString("longPress", "interpreter"));
+            o.put("longPress", p.getString("longPress", "none"));
             o.put("shutterSound", p.getBoolean("shutterSound", true));
             o.put("ledMode", p.getString("ledMode", "auto"));
             o.put("autoSave", p.getBoolean("autoSave", true));

@@ -1,5 +1,54 @@
 # MaMa-AI
 
+## V6.17 Live (257) · 호출어 원샷 문법 확장, 음성 스트리밍·착용감지·안경배터리 이중 경로 동기화, 호출 비프음 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.17 · `versionCode 257`). 호출어 로직 점검 결과를 반영해 음성 제어 정확도와 피드백을 강화하고, `안경 커스텀` 화면의 스트리밍 직접 제어와 2번 누르기 기본값을 정리했다.
+
+### 구현 내용
+
+- **호출어 원샷 문법 확장 (`StopWord.java`)**: `grammar(name, localName)`에 `"스트리밍"`, `"스트리밍 켜 줘"`, `"스트리밍 꺼 줘"`, `"영상"`, `"화면"`, `"안경 배터리"`, `"착용 감지"`, `"동시통역"` 등 원샷 명령을 추가했다. Live 중지어 전용 문법(`grammarForStop`)은 분리 유지해 중지어 오탐 증가를 방지했다.
+- **호출어 승인 비프음 (`Listen.java`)**: `wakeAccepted` 직후 `ToneGenerator(STREAM_NOTIFICATION, 45)`로 80ms 짧은 확인음을 별도 스레드에서 재생해 화면을 보지 않고도 호출 인식 여부를 알 수 있게 했다.
+- **음성 제어 결과 검증 및 이중 경로 동기화 (`Main.java`, `Commands.java`, `Realtime.java`)**:
+  - `Main.streamVoice(boolean)`가 안경 연결·카메라 선택·현재 실행 상태를 검사해 실제 안내 문구를 반환하도록 변경(`Commands.java` 로컬 경로 및 `Realtime.java` `start_stream`/`stop_stream` Live 경로 동시 반영).
+  - `Main.glassesBatteryPercent()`, `Main.wearVoice(boolean)`, `Main.openInterpreterVoice()`를 추가해 로컬(`Commands.java`: 배터리·착용 감지·동시통역 열기)과 Live(`Realtime.java`: `set_wearing_detection`, `get_glasses_battery` 도구 선언 및 `systemInstruction`) 양쪽에서 동일하게 동작하도록 맞췄다.
+- **안경 커스텀 UI 정리 (`GlassesCustom.java`, `glasses-custom.js`, `dashboard.css`)**:
+  - `2번 누르기` 기본값을 `none`(사용 안 함)으로 정리하고 상단 카드에 `스트리밍 시작 / 중지` 버튼을 추가했다. 토글 스위치 CSS 정렬을 수정했다.
+
+### 검증 결과
+
+- `node --test`: 83건 중 80건 통과(3건 USB 스킵, 실패 0건)
+- Python: `bt_bridge_test` 56건 + `unittest discover -s tests` 20건 통과
+- 실기(`R3CM708PY1E`, `MaMa-AI V 6.17` v2 서명 설치):
+  - `SDK 준비 완료 · ready=true`, 볼륨/착용 감지 조회, `안경 커스텀` UI 스크린샷 및 토글 정렬 확인
+  - 스트리밍 시작 → 9.7초 만에 `1600×1200` 첫 프레임 수신 → 스트리밍 중지(`false`) 왕복 검증 완료
+- **아직 확인하지 못한 것**: 실제 음성 발화로 호출어 원샷 명령("비서야 스트리밍 켜줘/꺼줘", "비서야 안경 배터리", "비서야 착용 감지 켜줘") 및 호출 비프음 실청취 확인.
+
+## V6.15 Live (255) · 안경 커스텀 쉬운 UI, 착용 감지·음악 볼륨 실측 제어, 2번 누르기 스트리밍 연결 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.15 · `versionCode 255`). 공식 앱(`com.glasssutdio.wear`) `btsnoop` 풀 원본(`snoop/captures/hci-1798200596782654600.cfa`) 및 벤더 SDK(`glasses_sdk_20250723_v01.aar`) 정적 분석 결과를 바탕으로 실제 동작하는 하드웨어 제어와 쉬운 한국어 UI를 반영했다.
+
+### 확인·구현 내용
+
+- **셔터음/LED 리버스 엔지니어링 결론**:
+  - 공식 앱 APK(`snoop/official-1.0.185.apk`), 벤더 SDK, 실제 사진 촬영 3회(`bc 41 02 01 01` → `02 01 01 ff ff` → `bc 73`) 패킷 모두에 안경 본체 셔터음 무음·LED 제어 BLE 명령은 존재하지 않는다(안경 펌웨어 내부 처리).
+  - `bc` 프레임 `[4..5]` 2바이트가 `payload`의 **`CRC-16/MODBUS` (LE)** 임을 7/7 샘플로 검증했다.
+- **하드웨어 실측 제어 (`HeyCyanSdk.java`, `GlassesCustom.java`, `Main.java`)**:
+  - `착용 감지` (`bc 46`, `wearCheck`): 조회 및 ON/OFF 왕복 실측 성공(`true → false → true`).
+  - `안경 음악 볼륨` (`bc 51`, `getVolumeControl` / `setVolumeControl`): 조회(`음악 10/16 · 통화 15/16 · 시스템 10/16`) 및 음악 채널 변경 왕복 실측 성공(`10 → 6 → 10`).
+  - `GlassesCustom.buildBcFrame(cmd, payload)`(`CRC-16/MODBUS` 자동 계산) 및 `sendBcFrame` 브리지 추가(`0xBC` 시작 프레임은 `cmd=0x41`로 이중 포장하지 않고 GATT 직접 전송).
+- **물리 버튼 2번 누르기 연결 (`HeyCyanSdk.java`, `Main.java`)**:
+  - 실측 `bc 73 kind=0x01` 페이로드(`[01][사진수][00][영상수][00][녹음수][00][01]`)에서 2번 누르기 시 `영상수`(`data[9]`) 증가를 감지해 설정된 보조 동작(`실시간 스트리밍 켜기/끄기` / `동시통역 열기` / `음성 중지` / `사용 안 함`)을 실행한다.
+  - 3번 누르기 전용 BLE 패킷은 안경이 별도로 보내지 않음을 확인했다.
+- **쉬운 한국어 UI & 접이식 BLE 스누퍼 (`glasses-custom.js`)**:
+  - `촬영 결과 음성 안내` → `AI 설명 소리로 읽어주기 (폰/이어폰)`으로 명칭 명확화, 안경 본체 셔터음·LED 펌웨어 고정 안내 추가.
+  - 개발자용 `CRC-16/MODBUS` 프레임 전송기·원시 HEX·BLE 로그는 하단 접이식 `개발자용 BLE 스누퍼 / 역공학 (펼치기)` 안으로 숨김.
+
+### 검증 결과
+
+- `node --test`: 83건 중 80건 통과(3건 USB 스킵, 실패 0건)
+- Python: `bt_bridge_test` 56건 + `unittest discover -s tests` 20건 통과
+- `MaMa-AI V 6.15` v2 서명 검증 및 실기 설치(`Success`), WebView CDP 실측 11/11 항목 통과
+
 ## V6.11 Live (251) · 스트리밍·일반 발화 중 로컬 중지어 오탐 끊김 수정 · 2026-12-25
 
 브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.11 · `versionCode 251`). 스트리밍을 켜고 "내가 있는 곳 날씨 확인해 줘" 등 일반 질문을 말할 때 로컬 Vosk 중지어 인식기가 `"취소"` / `"중지"`로 오인식해 Live 세션을 강제 종료하던 문제를 수정했다.

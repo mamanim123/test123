@@ -160,13 +160,27 @@ final class Commands {
    int level=bat==null?-1:bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
    int scale=bat==null?100:bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,100);
    int pct=level<0?-1:(level*100/Math.max(1,scale));
-   return pct<0?"배터리 정보를 확인할 수 없습니다.":"현재 배터리는 "+pct+"퍼센트입니다.";
+   int glPct=Main.glassesBatteryPercent();
+   if(q.contains("안경")){
+    return glPct>=0?"안경 배터리는 "+glPct+"퍼센트입니다.":"안경 배터리 정보를 확인할 수 없습니다.";
+   }
+   String phoneMsg=pct<0?"휴대폰 배터리 정보를 확인할 수 없습니다.":"휴대폰 배터리는 "+pct+"퍼센트";
+   if(glPct>=0)return phoneMsg+", 안경 배터리는 "+glPct+"퍼센트입니다.";
+   return pct<0?phoneMsg:phoneMsg+"입니다.";
   }
   if(q.contains("스트리밍")||q.matches(".*(영상|안경카메라|안경화면).*(켜|틀어|시작|보여|꺼|끄|중지|정지|종료|멈춰).*")){
    boolean off=q.contains("꺼")||q.contains("끄")||q.contains("중지")||q.contains("정지")||q.contains("종료")||q.contains("멈춰");
    android.util.Log.i("MaMaCmd","local stream -> "+(off?"off":"on"));
-   Main.streamVoice(!off);
-   return off?"안경 영상 스트리밍을 멈췄습니다.":"안경 영상 스트리밍을 시작합니다.";
+   return Main.streamVoice(!off);
+  }
+  if(q.contains("착용감지")&&q.matches(".*(켜|꺼|끄|중지|종료|해제|시작).*")){
+   boolean off=q.contains("꺼")||q.contains("끄")||q.contains("중지")||q.contains("종료")||q.contains("해제");
+   android.util.Log.i("MaMaCmd","local wear -> "+(off?"off":"on"));
+   return Main.wearVoice(!off);
+  }
+  if(q.contains("동시통역")&&(q.contains("켜")||q.contains("열어")||q.contains("시작"))){
+   android.util.Log.i("MaMaCmd","local interpreter open");
+   return Main.openInterpreterVoice();
   }
   if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
    android.util.Log.i("MaMaCmd","local weather");

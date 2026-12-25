@@ -702,15 +702,67 @@ public class Main extends Activity {
         Main m=ui==null?null:ui.get();
         if(m!=null)m.batteries.sdkReport(address,pct);
     }
-    /** 음성 명령(로컬·Live 공용)으로 안경 스트리밍을 켜고 끈다. */
-    static void streamVoice(boolean start){
+    /** 음성 명령(로컬·Live 공용)으로 안경 스트리밍을 켜고 끈다. 실제 가능 여부를 검증해 안내 문구를 돌려준다. */
+    static String streamVoice(boolean start){
         Main m=ui==null?null:ui.get();
-        if(m==null)return;
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        if(start&&GlassesVideo.running())return "이미 안경 영상 스트리밍이 켜져 있습니다.";
+        if(!start&&!GlassesVideo.running())return "안경 영상 스트리밍이 이미 꺼져 있습니다.";
+        if(start&&!glassesSelected(m)){
+            Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");
+            return "기기 탭에서 안경 카메라를 먼저 선택해 주세요.";
+        }
+        if(start&&!HeyCyanSdk.readyNow()){
+            Listen.logEvent("안경이 아직 연결되지 않았습니다");
+            return "안경이 아직 연결되지 않았습니다. 연결 후 다시 말씀해 주세요.";
+        }
         m.runOnUiThread(()->{
-            if(start&&!glassesSelected(m)){Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");return;}
             android.util.Log.i("MaMaCmd","voice stream -> "+(start?"on":"off"));
             if(!start)m.videoPermissionPending=false;
             m.bridge.link().stream(m,start);
+        });
+        return start?"안경 영상 스트리밍을 시작합니다.":"안경 영상 스트리밍을 멈췄습니다.";
+    }
+    /** 연결된 안경의 배터리 잔량(%)을 반환한다. 미연결·미확인이면 -1. */
+    static int glassesBatteryPercent(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return -1;
+        String addr=m.getSharedPreferences("cameraSource",0).getString("address","");
+        if(addr==null||addr.isEmpty())return -1;
+        return m.batteries.read(addr);
+    }
+    /** 음성 명령으로 안경 착용 감지를 켜거나 끈다. */
+    static String wearVoice(boolean on){
+        if(!HeyCyanSdk.readyNow())return "안경이 연결되어 있지 않아 착용 감지를 변경할 수 없습니다.";
+        boolean ok=HeyCyanSdk.wearCheck(true,on);
+        android.util.Log.i("MaMaCmd","voice wear -> "+(on?"on":"off")+" ok="+ok);
+        return ok?(on?"안경 착용 감지를 켰습니다.":"안경 착용 감지를 껐습니다."):"안경 착용 감지 설정을 전송하지 못했습니다.";
+    }
+    /** 음성 명령으로 양방향 동시통역 화면을 연다. */
+    static String openInterpreterVoice(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        m.runOnUiThread(()->m.js("window.Interpreter?.open?.()"));
+        return "양방향 동시통역 화면을 열었습니다.";
+    }
+    static void onGlassesDoublePress(){
+        Main cur=Realtime.visible.get();
+        if(cur==null||cur.isDestroyed()||cur.isFinishing())return;
+        cur.runOnUiThread(()->{
+            String act=GlassesCustom.load(cur).optString("longPress","stream");
+            Listen.logEvent("물리 버튼 2번 누르기 실행 · "+act);
+            GlassesCustom.recordText("2번 누르기 동작 실행 · "+act);
+            if("stream".equals(act)){
+                if(!glassesSelected(cur)){
+                    android.widget.Toast.makeText(cur,"기기 탭에서 안경 카메라를 먼저 선택하세요",android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                cur.bridge.link().stream(cur,!GlassesVideo.running());
+            }else if("interpreter".equals(act)){
+                cur.js("window.Interpreter?.open?.()");
+            }else if("stop".equals(act)){
+                cur.stopService(new Intent(cur,Listen.class));
+            }
         });
     }
     private final class Bridge {
@@ -719,8 +771,10 @@ public class Main extends Activity {
             JSONObject out=new JSONObject();
             try{
                 out.put("config",GlassesCustom.load(Main.this));
+                out.put("hw",GlassesCustom.hw());
                 out.put("logs",GlassesCustom.recentLogs());
                 out.put("ready",HeyCyanSdk.readyNow());
+                out.put("streaming",GlassesVideo.running());
                 out.put("name",glassesLabel());
                 out.put("autoPhoto",autoPhoto.state());
                 String addr=getSharedPreferences("cameraSource",0).getString("address","");
@@ -736,9 +790,22 @@ public class Main extends Activity {
         @JavascriptInterface public String sendGlassesCmd(String hex){
             byte[] bytes=GlassesCustom.parseHex(hex);
             if(bytes==null)return "잘못된 HEX 형식입니다 (예: 02 01 01)";
-            boolean ok=HeyCyanSdk.sendRawControl(bytes)||link().sendRawGatt(bytes);
+            boolean isRawFrame=(bytes[0]&0xFF)==0xBC;
+            boolean ok=isRawFrame?link().sendRawGatt(bytes):(HeyCyanSdk.sendRawControl(bytes)||link().sendRawGatt(bytes));
             return ok?"전송 요청 완료 ("+bytes.length+"B)":"연결된 안경(SDK/BLE)을 찾을 수 없습니다";
         }
+        @JavascriptInterface public String sendBcFrame(int cmd,String payloadHex){
+            byte[] pay=payloadHex==null||payloadHex.trim().isEmpty()?new byte[0]:GlassesCustom.parseHex(payloadHex);
+            if(pay==null)return "잘못된 payload HEX 형식입니다";
+            byte[] frame=GlassesCustom.buildBcFrame(cmd,pay);
+            boolean ok=link().sendRawGatt(frame);
+            return ok?"bc 전송 완료 ("+frame.length+"B)":"BLE 직접 연결이 없습니다";
+        }
+        @JavascriptInterface public boolean glassesVolumeRead(){return HeyCyanSdk.readVolume();}
+        @JavascriptInterface public boolean glassesVolumeSet(int music,int call,int system){return HeyCyanSdk.setVolume(music,call,system);}
+        @JavascriptInterface public boolean glassesWearRead(){return HeyCyanSdk.wearCheck(false,false);}
+        @JavascriptInterface public boolean glassesWearSet(boolean on){return HeyCyanSdk.wearCheck(true,on);}
+        @JavascriptInterface public boolean glassesSpeakSwitch(boolean phone){return HeyCyanSdk.setSpeakSoundSwitch(phone);}
         @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}

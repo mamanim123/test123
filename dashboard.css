@@ -578,7 +578,19 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
   padding:8px 0;border-top:1px solid #ffffff0e;font-size:13px;
 }
 .custom-row select{max-width:54%;padding:7px 10px;font-size:12px;border-radius:10px;background:#141724}
-.custom-row input[type=checkbox]{width:20px;height:20px;accent-color:#65e2dc}
+.custom-row input[type=checkbox]{
+  flex:0 0 44px;width:44px;height:24px;margin:0;
+  appearance:none;-webkit-appearance:none;
+  border-radius:999px;background:#2a3042;position:relative;cursor:pointer;
+  transition:background .18s;
+}
+.custom-row input[type=checkbox]::before{
+  content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+  border-radius:50%;background:#fff;transition:transform .18s;
+}
+.custom-row input[type=checkbox]:checked{background:#65e2dc}
+.custom-row input[type=checkbox]:checked::before{transform:translateX(20px)}
+.custom-row input[type=checkbox]::after{content:none}
 .custom-presets{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
 .custom-hex-row{display:flex;gap:8px;margin-bottom:8px}
 .custom-hex-row input{
