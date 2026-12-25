@@ -10,7 +10,12 @@
   {id:'베트남어',label:'베트남어',code:'vi-VN'},
   {id:'태국어',label:'태국어',code:'th-TH'},
   {id:'스페인어',label:'스페인어',code:'es-ES'},
-  {id:'프랑스어',label:'프랑스어',code:'fr-FR'}
+  {id:'프랑스어',label:'프랑스어',code:'fr-FR'},
+  {id:'독일어',label:'독일어',code:'de-DE'},
+  {id:'러시아어',label:'러시아어',code:'ru-RU'},
+  {id:'이탈리아어',label:'이탈리아어',code:'it-IT'},
+  {id:'인도네시아어',label:'인도네시아어',code:'id-ID'},
+  {id:'카자흐어',label:'카자흐어',code:'kk-KZ'}
  ];
  const SIZES=['md','lg','xl'];
  let prefs={mode:'bidi',lang:'auto',view:'split',flipped:false,size:'lg'};
@@ -269,7 +274,9 @@
   if(chat)chat.scrollTop=chat.scrollHeight;
  }
 
- function open(){
+ function open(mode,view){
+  if(mode==='listen'||mode==='bidi'){prefs.mode=mode;savePrefs()}
+  if(view==='split'||view==='chat'){prefs.view=view;savePrefs()}
   ensureRoot().hidden=false;
   paint();
  }

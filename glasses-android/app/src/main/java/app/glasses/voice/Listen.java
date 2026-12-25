@@ -393,11 +393,21 @@ public class Listen extends Service {
     if(stopped)return;
     // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 호출어 대기로 돌아간다.
     boolean stoppedLive="라이브 중지".equals(state);
+    boolean timedOutLive="대화 시간 종료".equals(state);
+    String exitPrompt=stoppedLive?"네, 들어갈게요.":timedOutLive?"대화 시간이 끝나 대기할게요.":"대화를 종료하고 대기할게요.";
     provider=0;
     // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
     automatic=true;
     state=stoppedLive?"라이브 중지 · 마이크 복귀 중":"라이브 종료 · 마이크 복귀 중";
     voiceEvent(state);
+    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
+    try{
+     if(init!=null&&init.get(1200,java.util.concurrent.TimeUnit.MILLISECONDS)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+      voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+      say(exitPrompt,audio,id);
+      Thread.sleep(200);
+     }
+    }catch(Exception ignored){}
    }
    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    // Do not block the wake listener on the availability of a Korean TTS voice.
@@ -656,6 +666,11 @@ public class Listen extends Service {
        break;
       }
       if(StopWord.match(q)){
+       if(init!=null&&init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+        voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        say("네, 중지할게요.",audio,id);
+        Thread.sleep(200);
+       }
        state=localName+"야 · 로컬 호출 대기";
        waitingWake=false;
        deadline=SystemClock.elapsedRealtime()+30000;

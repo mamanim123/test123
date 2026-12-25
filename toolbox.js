@@ -87,6 +87,78 @@ const Toolbox=(()=>{
    }
    box.insertAdjacentHTML('beforeend','<article>Android 앱에서 전화 별칭과 앱을 등록하고 질문을 공유할 수 있습니다.</article><small>준비 중 · 알림 읽기, 일정, 타이머, 음악, 메시지, 스마트홈, PC 제어</small>');return;
   }
+  if(n===3){
+   const hub=document.createElement('div');hub.className='tr-hub';
+   const vInfo=()=>VOICES[translateVoice()];
+   hub.innerHTML=`
+    <div class="tr-grid">
+     <button type="button" class="tr-card tr-hero listen" data-tr="listen">
+      <span class="tr-ic">🎧</span>
+      <strong>외국어 실시간 듣기</strong>
+      <small>주변 외국어 · TV · 강연을 계속 한글 음성·자막으로 통역</small>
+      <span class="tr-badge">자동 감지 → 한국어</span>
+     </button>
+     <button type="button" class="tr-card tr-hero bidi" data-tr="bidi">
+      <span class="tr-ic">🤝</span>
+      <strong>1:1 양방향 통역</strong>
+      <small>대면 분할 · 180° 화면 반전으로 외국인 바로 대화</small>
+      <span class="tr-badge">한국어 ↔ 12개 언어+</span>
+     </button>
+    </div>
+    <div class="tr-sub-card">
+     <div class="tr-sub-head"><span>📷 사진 · 간판 · 메뉴판 번역</span><small>글자 인식 + 한글 번역</small></div>
+     <div class="tr-sub-actions">
+      <button type="button" class="tr-btn primary" data-tr="shot">지금 찍어서 번역</button>
+      ${Phone?'<button type="button" class="tr-btn" data-tr="album">앨범에서 고르기</button>':''}
+     </div>
+    </div>
+    <div class="tr-sub-card">
+     <div class="tr-sub-head"><span>✍️ 문장 번역</span><small>직접 입력해 자연스럽게 번역</small></div>
+     <div class="tr-sub-actions">
+      <button type="button" class="tr-btn" data-tr="text">문장 입력하기</button>
+      <button type="button" class="tr-btn" data-tr="voice" id="tr-voice-btn">🎙 통역 목소리 · ${vInfo().label}</button>
+     </div>
+    </div>
+    <p class="tr-foot">자동 감지로 영어·일본어·중국어·베트남어·태국어·스페인어·프랑스어·독일어·러시아어 등 주요 외국어를 지원합니다.</p>`;
+   box.append(hub);
+   const shotPrompt=items[0]?.[1]||'사진 속 문장을 원문과 한국어 번역으로 정리해 줘.';
+   const textPrompt=items[1]?.[1]||'아래 문장을 자연스러운 한국어로 번역해 줘. ';
+   hub.onclick=async(e)=>{
+    const btn=e.target.closest('[data-tr]');if(!btn)return;
+    const act=btn.dataset.tr;
+    if(act==='listen'){
+     box.closest('dialog')?.close?.();
+     if(window.Interpreter?.open)return window.Interpreter.open('listen','chat');
+     if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'자동 감지',voice:translateVoice()});
+     alert('실시간 듣기 통역은 Android 앱에서 시작합니다.');return;
+    }
+    if(act==='bidi'){
+     box.closest('dialog')?.close?.();
+     if(window.Interpreter?.open)return window.Interpreter.open('bidi','split');
+     if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'bidi:auto',voice:translateVoice()});
+     alert('양방향 동시통역은 Android 앱에서 시작합니다.');return;
+    }
+    if(act==='shot'){
+     const provider=picker.selectedIndex;btn.disabled=true;
+     try{
+      const shot=await Cam.capture(!!Phone);
+      if(!box.isConnected)return;
+      if(Phone){page=2;render();Phone.send('photoAsk',{prompt:shotPrompt,image:shot.data});return}
+      if(!window.aiReady?.(provider)||provider>1)return alert('설정에서 Gemini 또는 GPT를 연결하세요.');
+      page=2;render();Cam.show();await window.askAI(shotPrompt,'data:'+(shot.mimeType||'image/jpeg')+';base64,'+shot.data);
+     }catch(err){alert(err.message)}finally{btn.disabled=false}
+     return;
+    }
+    if(act==='album'){if(Phone)Phone.send('selectPhoto',{prompt:shotPrompt});return}
+    if(act==='text'){page=2;render();$('#ask input').value=textPrompt;$('#ask input').focus();return}
+    if(act==='voice'){
+     try{localStorage.setItem(voiceKey,translateVoice()==='Puck'?'Kore':'Puck')}catch{}
+     const vb=hub.querySelector('#tr-voice-btn');if(vb)vb.textContent='🎙 통역 목소리 · '+vInfo().label;
+     return;
+    }
+   };
+   return;
+  }
   if(Phone)box.insertAdjacentHTML('beforeend','<small>사진을 선택하고 전송을 확인하세요. 글 기능은 대화창에 초안을 엽니다.</small>');
   else box.insertAdjacentHTML('beforeend','<small>카메라 기능은 확인 후 선택한 AI로 사진 한 장을 전송합니다. 글 기능은 대화창에 초안을 엽니다.</small>');
   for(const [label,prompt,typed] of items){
