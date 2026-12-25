@@ -993,6 +993,8 @@ public class Main extends Activity {
             catch(JSONException e){return snapshot;}
         }
         @JavascriptInterface public String memory(String q){return Notebook.command(Main.this,q);}
+        @JavascriptInterface public String memoryAiSearch(String q){return Notebook.searchForAi(Main.this,q);}
+        @JavascriptInterface public String memoryDelete(String q){return Notebook.deleteByQuery(Main.this,q);}
         @JavascriptInterface public String notes(){
             JSONArray list=new JSONArray();
             for(String k:Notebook.find(Main.this,"")){

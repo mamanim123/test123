@@ -400,7 +400,10 @@ final class Realtime extends WebSocketListener {
                             yield Notebook.SAVED.equals(result)?obj("saved",true,"result",result):obj("saved",false,"error",result);
                         }
                         case "search_memory" -> {
-                            yield obj("result",Notebook.search(appContext,q));
+                            yield obj("result",Notebook.searchForAi(appContext,q));
+                        }
+                        case "delete_memory" -> {
+                            yield obj("result",Notebook.deleteByQuery(appContext,q));
                         }
                         default -> obj("error","지원하지 않는 기능");
                     };
@@ -509,7 +512,7 @@ final class Realtime extends WebSocketListener {
                 JSONObject config=setup.getJSONObject("setup");
                 String instructions="한국어로 짧게 답하세요. 최신 영상이 도착하면 일반 장면 질문은 그 영상에서 바로 답하세요. 영상이 끊기면 이전 장면을 추측하지 마세요.  사용자가 라이브 중지, 라이브 정지, 라이브 종료, 스톱, 그만, 종료, 들어가처럼 대화를 끝내자고 하면 다른 말을 덧붙이지 말고 end_live를 호출하세요. 현재 휴대폰 시간 "+PhoneTools.now()+
                     ". 현재 위치·주소는 get_location, 외화 원화 환산은 convert_currency, 지금 날씨·기온은 get_weather를 반드시 사용하세요. 사용자가 지정한 지역은 area에 넣고 현재 위치 요청에서는 생략하세요. 측위 실패 원인을 추측하지 마세요."+
-                    " 날짜와 요일은 get_datetime, 연결 기기와 배터리는 get_devices, 앱 실행은 open_app, 전화는 dial_phone, 기억 저장('기억해', '저장해 둬')은 save_memory, 기억 검색은 search_memory 도구를 반드시 사용하세요."+
+                    " 날짜와 요일은 get_datetime, 연결 기기와 배터리는 get_devices, 앱 실행은 open_app, 전화는 dial_phone, 기억 저장('기억해', '메모해', '저장해 둬')은 save_memory, 기억 검색·목록 확인('내 기억 알려줘', '내 차 어디 댔지?')은 search_memory, 기억 삭제('기억 지워줘')는 delete_memory 도구를 반드시 사용하세요."+
                     " 볼륨 조절·확인은 volume, 다음 곡·이전 곡·재생·정지는 media_control, 유튜브·지도·설정 등 앱 안에서의 열기·검색은 app_action 도구를 반드시 사용하세요."+
                     " 안경 영상 스트리밍을 켜 달라고 하면 start_stream, 끄거나 멈춰 달라고 하면 stop_stream을 호출하세요."+
                     " 안경 착용 감지를 켜거나 꺼 달라고 하면 set_wearing_detection, 안경 배터리 잔량을 물으면 get_glasses_battery를 호출하세요."+
@@ -529,7 +532,8 @@ final class Realtime extends WebSocketListener {
                     .put(PhoneTools.definition("open_app","query에는 사용자가 말한 앱 이름만, alternate에는 같은 앱의 다른 언어 표기를 입력"))
                     .put(PhoneTools.definition("dial_phone","전화를 걸 연락처 이름이나 번호만 입력. 화면에서 사용자 확인 필요"))
                     .put(PhoneTools.definition("save_memory","사용자가 기억해 달라고 한 내용을 query에 그대로 입력해 휴대폰에 영구 저장. 방금 찍은 사진 내용을 기억하라고 하면 사진 설명을 요약해 입력"))
-                    .put(PhoneTools.definition("search_memory","휴대폰에 저장된 기억을 찾을 검색어를 query에 입력"));
+                    .put(PhoneTools.definition("search_memory","휴대폰에 저장된 기억을 찾거나 전체 목록을 확인할 때 사용. 전체 목록이면 query를 빈 문자열로 입력"))
+                    .put(PhoneTools.definition("delete_memory","휴대폰에 저장된 기억을 삭제한다. 특정 내용이면 키워드를 query에 넣고, 방금/최근 기억 삭제면 빈 문자열로 입력"));
                 functions.put(obj("name","map_control","description","네이버 지도에서 사용자가 명시한 스크롤, 뒤로 가기, 지원 버튼 누르기 한 번. 화면을 읽어 주는 도구가 아닙니다."));
                 functions.put(obj("name","map_read","description","네이버 지도 앱이 화면에 열려 있을 때 현재 화면에 표시된 장소명, 소요시간, 버튼 목록을 읽어 옵니다."));
                 functions.put(obj("name","save_places","description","사용자가 명시적으로 검색 결과 저장해 줘라고 한 경우에만 최근 장소 3곳의 네이버 지도 검색 링크를 앱 내 기억에 저장합니다."));
