@@ -646,11 +646,11 @@ final class PhoneTools {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type","application/json; charset=UTF-8");
             conn.setRequestProperty("x-goog-api-key",apiKey.trim());
-            String prompt="장소 '"+target+"'의 대표메뉴나 추천메뉴 2~3가지와 주요 특징을 한국어 2문장 이내로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
+            String prompt="장소 또는 요청 '"+target+"'에 대해: 특정 가게라면 대표메뉴 2~3가지와 특징을, '맛집/카페/식당/추천' 같은 주변 탐색이라면 실제 유명한 곳 2~3곳의 이름과 대표메뉴를 한국어 2~3문장으로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
             JSONObject body=new JSONObject()
                 .put("contents",new JSONArray().put(new JSONObject().put("parts",new JSONArray().put(new JSONObject().put("text",prompt)))))
                 .put("tools",new JSONArray().put(new JSONObject().put("google_search",new JSONObject())))
-                .put("generationConfig",new JSONObject().put("maxOutputTokens",220).put("temperature",0.2)
+                .put("generationConfig",new JSONObject().put("maxOutputTokens",280).put("temperature",0.2)
                     .put("thinkingConfig",new JSONObject().put("thinkingBudget",0)));
             byte[] payload=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             try(java.io.OutputStream os=conn.getOutputStream()){os.write(payload);}

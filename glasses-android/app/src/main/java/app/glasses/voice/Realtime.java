@@ -303,7 +303,17 @@ final class Realtime extends WebSocketListener {
                             String result=MapPlan.wantsResultsSaved(spoken)?PhoneTools.savePlaces(appContext,places):"검색 결과 저장해 줘라고 요청하세요.";
                             yield obj("saved",Notebook.SAVED.equals(result),"result",result);
                         }
-                        case "search_place" -> obj("result",PhoneTools.searchPlace(appContext,q,places));
+                        case "search_place" -> {
+                            boolean wantsRec=q.contains("맛집")||q.contains("추천")||q.contains("맛있는");
+                            String res=wantsRec?"":PhoneTools.searchPlace(appContext,q,places);
+                            if(res.isEmpty()||res.contains("찾지 못")||res.contains("없습니다")){
+                                String loc=PhoneTools.location(appContext);
+                                String area=loc.contains("대한민국 ")?loc.substring(loc.indexOf("대한민국 ")+5).replaceAll("\\s+\\d+[-\\d]*$","").trim():"";
+                                String web=PhoneTools.placeInfo(secret,q,area);
+                                if(!web.isEmpty()&&!web.contains("불러오지 못했습니다")&&!web.contains("오류가 발생"))res=web;
+                            }
+                            yield obj("result",res);
+                        }
                         case "navigate" -> obj("result",PhoneTools.navigate(appContext,q,spoken,places));
                         case "pause_music" -> obj("result",PhoneTools.pauseMusic(appContext));
                         case "go_home" -> obj("result",PhoneTools.home(appContext));
