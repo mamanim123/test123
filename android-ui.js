@@ -21,13 +21,15 @@ const Phone = window.MyAI ? (() => {
    localForm.onsubmit=e=>{e.preventDefault();action('localAlias')};
   }
   $('#auth').innerHTML=`
-   <small id="phone-permissions"></small>
+   <small id="phone-permissions" class="dev-card-sub"></small>
    <div id="ai-details">${name} · ${state.configured?'키 저장됨':'미연결'}</div>
    <div id="ai-proof" ${state.configured?'':'hidden'}>이 휴대폰에 암호화 저장됨 · ${escapeText(state.model)}</div>
-   <button id="key-guide" data-native="guide">API 키 발급 안내 ↗</button>
-   <small>연결 시험은 실제 질문을 보냅니다. 성공하면 키를 이 휴대폰에 암호화해 저장합니다. API 요금이 발생할 수 있습니다.</small>
    ${keyFields()}
-   ${id!==3?'<button id="live-test" data-native="liveTest">'+live+' 연결 시험</button>':'<button data-native="login">뮤즈 사이트 열기 ↗</button>'}
+   <div class="dev-btn-grid">
+    ${id!==3?'<button id="live-test" class="tr-btn" data-native="liveTest">'+live+' 연결 시험</button>':'<button class="tr-btn" data-native="login">뮤즈 사이트 ↗</button>'}
+    <button id="key-guide" class="tr-btn" data-native="guide">API 키 발급 ↗</button>
+   </div>
+   <p class="dev-card-sub">연결 시험 성공 시 키가 이 휴대폰에 암호화 저장됩니다.</p>
   `;
   $('#model').value=state.model||defaults[id];
   $('#ai-connect').dataset.native='test';
@@ -36,15 +38,20 @@ const Phone = window.MyAI ? (() => {
    $('#secret').placeholder='저장된 키 사용';
    $('#ai-connect').textContent='응답 재시험';
   }
-  $('#settings').insertAdjacentHTML('afterend',`<section id="tools"><h2>앱 업데이트</h2>
-  <article id="mobile-update"><small>PC 설정에서 업데이트 대기를 켜고 USB 또는 무선 디버깅으로 연결하세요.</small>
-  <button class="primary" data-native="update">PC에서 업데이트</button>
-  <small role="status" id="update-state"></small>
-  <button data-native="downloads">다운로드한 APK 열기</button></article>
-  <article id="diagnostics"><h2>시스템 진단</h2><small>이 휴대폰에 최근 120건만 보관 · 최신순<br>권한 및 장치 선택을 점검합니다. 실제 음량은 기기 탭에서 시험하세요.</small>
-  <button data-native="diagRun">진단 실행</button> <button data-native="diagCopy">복사</button> <button data-native="diagSave">파일 저장</button> <button data-native="diagClear">기록 삭제</button>
-  <pre id="diag-lines" style="white-space:pre-wrap;overflow:auto;max-height:38vh;font:13px/1.7 sans-serif;overflow-wrap:anywhere"></pre></article>
-  <button data-native="permissions">앱 권한 설정</button></section>`);
+  $('#settings').insertAdjacentHTML('afterend',`<section id="tools" class="dev-hub" style="margin-top:12px">
+   <details id="diagnostics" class="dev-fold">
+    <summary><span>🛠️ 시스템 진단 · 최근 120건 로그</span></summary>
+    <div class="dev-fold-body">
+     <div class="dev-btn-grid">
+      <button class="tr-btn" data-native="diagRun">진단 실행</button>
+      <button class="tr-btn" data-native="diagCopy">복사</button>
+      <button class="tr-btn" data-native="diagSave">파일 저장</button>
+      <button class="tr-btn" data-native="diagClear">기록 삭제</button>
+     </div>
+     <pre id="diag-lines" class="dev-diag-pre"></pre>
+    </div>
+   </details>
+  </section>`);
  }
  function route(){
   if(!$('#ai-route'))return;
@@ -114,22 +121,34 @@ const Phone = window.MyAI ? (() => {
  }
  function deviceActions(){
   const choices=state.devices.map(d=>[d.id,d.name]);
-  return `<section id="tools"><button data-native="battery">배터리 다시 조회</button><small>잔량이 없으면 앱을 열어 둔 채 블루투스를 다시 연결해 보세요. 휴대폰 설정에만 표시되는 경우도 있습니다.</small><article ${state.pairedAudio?'hidden':''}><label>예비 장치<select id="backup">${options([[-1,'자동 전환 끔'],...choices],state.backup)}</select></label>
-  <small>예비 출력은 주 출력 연결이 끊길 때 사용합니다. 마이크가 사라지면 다시 선택하세요.</small></article>
-  <article ${state.pairedAudio?'hidden':''}><label>블루투스 음악 재생 중<select id="music-mode" ${state.active?'disabled':''}>${options([[0,'음질 우선 · 호출 일시정지'],[1,'음질 우선 · 폰 마이크로 호출'],[2,'이어폰 마이크 유지']],state.musicMode??1)}</select></label>
-  <small>음질 우선은 음악이 시작되면 진행 중인 Live 답변 후 통화 연결을 풀고, 음악이 끝나면 호출 대기로 돌아옵니다. 이어폰 마이크를 유지하면 음악이 통화 음질로 들릴 수 있습니다. 음성을 종료한 뒤 변경하세요.</small></article>
-  <button data-native="refresh">전체 권한 확인 · 장치 새로고침</button>
-  <button data-native="bluetooth">블루투스 설정</button>
-  <h2>네이버 지도 음성 조작</h2>
-  <small>선택 기능입니다. 접근성에서 MaMa-AI 지도 조작을 켜면 네이버 지도에서 “목록 내려 줘”, “거리순 눌러 줘”, “뒤로 가 줘”를 사용할 수 있습니다. 버튼을 찾을 때 기기에서 화면 요소를 확인합니다. 화면 내용은 AI로 보내지 않습니다.</small>
-  <button data-native="mapAccess">접근성 설정 열기</button>
-  <h2>앱 실행</h2><small>음성으로 부를 이름을 입력하고 설치된 앱을 지정할 수 있습니다.</small>
-  <input id="app-alias" maxlength="30" placeholder="앱 별칭"><button data-native="appAlias">실행할 앱 지정</button>
-  <h2>전화 설정</h2><small>연락처는 이름 검색에 사용합니다. 직접 발신 권한이 없으면 번호를 선택한 뒤 전화 앱에서 발신합니다.</small>
-  <button data-native="contacts">연락처 접근 허용</button><button data-native="calling">직접 발신 허용</button>
-  <h2>장치 진단</h2><button data-native="scan">BLE 검색과 서비스 조회</button>
-  <button data-native="profiles">안경 판별 기준</button>
-  <button data-native="inspect">원본 사진 정보 · 전송 없음</button></section>`;
+  return `<section id="tools" class="dev-hub">
+   <div class="dev-card" ${state.pairedAudio?'hidden':''}>
+    <div class="dev-card-head"><span class="dev-card-title">🎵 오디오 · 음악 정책</span><span class="dev-pill">음질 보호</span></div>
+    <article><label>예비 장치<select id="backup">${options([[-1,'자동 전환 끔'],...choices],state.backup)}</select></label></article>
+    <article><label>음악 재생 중<select id="music-mode" ${state.active?'disabled':''}>${options([[0,'음질 우선 · 호출 일시정지'],[1,'음질 우선 · 폰 마이크로 호출'],[2,'이어폰 마이크 유지']],state.musicMode??1)}</select></label></article>
+    <p class="dev-card-sub">음악 시작 시 통화 모드를 풀어 고음질을 유지합니다. 변경은 음성 종료 후 가능합니다.</p>
+   </div>
+   <div class="dev-card">
+    <div class="dev-card-head"><span class="dev-card-title">🗺️ 네이버 지도 음성 조작</span><span class="dev-pill">선택</span></div>
+    <p class="dev-card-sub">접근성을 켜면 “안내 종료”, “거리순 눌러 줘”, “뒤로 가 줘”를 음성으로 조작합니다.</p>
+    <button class="tr-btn" data-native="mapAccess">접근성 설정 열기</button>
+   </div>
+   <div class="dev-card">
+    <div class="dev-card-head"><span class="dev-card-title">🚀 음성 앱 실행 · 📞 전화 권한</span></div>
+    <div class="dev-row"><input id="app-alias" maxlength="30" placeholder="앱 별칭 (예: 내비)"><button class="tr-btn primary" data-native="appAlias">앱 지정</button></div>
+    <div class="dev-btn-grid"><button class="tr-btn" data-native="contacts">연락처 허용</button><button class="tr-btn" data-native="calling">직접 발신 허용</button></div>
+   </div>
+   <details class="dev-fold">
+    <summary><span>🛠️ 장치 진단 · BLE 검색 / 안경 판별 / 사진 정보</span></summary>
+    <div class="dev-fold-body">
+     <button class="tr-btn" data-native="scan">BLE 검색과 서비스 조회</button>
+     <div class="dev-btn-grid">
+      <button class="tr-btn" data-native="profiles">안경 판별 기준</button>
+      <button class="tr-btn" data-native="inspect">원본 사진 정보</button>
+     </div>
+    </div>
+   </details>
+  </section>`;
  }
  function paintDevices(){
   const cards=$('#connected-batt');
@@ -138,16 +157,15 @@ const Phone = window.MyAI ? (() => {
    if(cards.dataset.signature===signature)return;
    cards.dataset.signature=signature;
    const selected=state.devices.find(d=>d.id===state.device)?.name;
-   const open=new Set(Array.from(cards.querySelectorAll('details[open]'),d=>d.dataset.deviceKey));
-   function card(name,key,detail){
-    return `<details class="phone-device" data-device-key="${escapeText(key)}" ${open.has(key)?'open':''}><summary>${escapeText(name)}</summary>${detail}<button type="button" data-native="bluetooth" aria-label="${escapeText(name)} 관리용 Android 블루투스 설정 열기">Android 블루투스 설정 열기</button></details>`;
-   }
-   const connected=battRows.map((d,i)=>card(d.name,'connected-'+i+'-'+d.name,
-    `<div>연결됨${d.role?' · '+escapeText(d.role):''}${d.name===selected?' · 앱 통화 장치 선택됨':''}<br>${Number.isInteger(d.battery)&&d.battery>=0&&d.battery<=100?'배터리 '+d.battery+'%':escapeText(d.batteryInfo||'잔량 미확인')}</div>`)).join('');
-   const paired=(state.paired||[]).map((name,i)=>card(name,'paired-'+i+'-'+name,'<div>등록됨 · 앱에서 연결 확인 안 됨</div>')).join('');
-   cards.innerHTML='<h3>연결된 기기</h3>'+(connected||'<small>앱에서 확인된 연결 기기 없음</small>')+
-    '<h3>이전에 등록한 기기</h3>'+(paired||'<small>별도로 표시할 등록 기기 없음</small>')+
-    '<small>연결·해제·등록 삭제는 Android 블루투스 설정에서 해당 기기 이름 또는 옆 톱니바퀴를 누르세요. 앱의 마이크·출력 선택은 아래 역할 설정에서 변경합니다.</small>';
+   const pairedOpen=!!cards.querySelector('details.dev-fold[open]');
+   const connected=battRows.map(d=>{
+    const batt=Number.isInteger(d.battery)&&d.battery>=0&&d.battery<=100?`<span class="dev-pill batt">🔋 ${d.battery}%</span>`:'';
+    const sel=d.name===selected?'<span class="dev-pill on">사용 중</span>':'';
+    return `<div class="dev-item"><div class="dev-item-main"><span class="dev-item-name">● ${escapeText(d.name)}</span><div class="dev-item-meta">${sel}${batt}${d.role?`<span>${escapeText(d.role)}</span>`:''}${!batt&&d.batteryInfo?`<span>${escapeText(d.batteryInfo)}</span>`:''}</div></div><button type="button" class="dev-item-btn" data-native="bluetooth" aria-label="${escapeText(d.name)} 관리용 Android 블루투스 설정 열기">설정</button></div>`;
+   }).join('');
+   const pairedList=(state.paired||[]).map(name=>`<div class="dev-item"><div class="dev-item-main"><span class="dev-item-name">○ ${escapeText(name)}</span><div class="dev-item-meta"><span>등록됨 · 미연결</span></div></div><button type="button" class="dev-item-btn" data-native="bluetooth" aria-label="${escapeText(name)} 관리용 Android 블루투스 설정 열기">연결</button></div>`).join('');
+   cards.innerHTML=(connected||'<div class="dev-empty">연결된 블루투스 기기가 없습니다.</div>')+
+    (pairedList?`<details class="dev-fold" style="margin-top:8px" ${pairedOpen?'open':''}><summary><span>이전에 등록한 기기 (${state.paired.length})</span></summary><div class="dev-fold-body">${pairedList}</div></details>`:'');
   }
  }
  let lastSnapshot='';
