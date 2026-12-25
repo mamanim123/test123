@@ -227,6 +227,7 @@ const Phone = window.MyAI ? (() => {
   if(info)info.textContent=state.connectionNote||'마이크 목록에는 통화 가능한 장치만 표시됩니다.';
   paintBatt();
   Usage.mic(!!active);Usage.live(!!state.streaming);
+  window.Interpreter?.syncState?.({active:!!active,phase:state.status||'',streaming:!!state.streaming});
   const sample=JSON.stringify(battRows);
   if(sample!==lastSample||Date.now()-battAt>=240000){
    lastSample=sample;battAt=Date.now();recordBattery(battRows);
@@ -330,7 +331,7 @@ const Phone = window.MyAI ? (() => {
   if(name==='clear'&&!confirm(names[state.provider]+' 키를 삭제하고 음성을 중지할까요?'))return;
   send(name);
  }
- function changed(){const y=$('main').scrollTop;update();render();$('main').scrollTop=y}
+ function changed(){const y=$('main').scrollTop;update();render();window.Interpreter?.syncState?.(state);$('main').scrollTop=y}
  async function photo(token,id){
   let data='',why='';
   try{if(!Cam.enabled())why='카메라 사용 꺼짐';else if(document.hidden)why='화면 가림';else data=(await Cam.capture()).data}catch(e){why='촬영 실패 '+e.name+' '+e.message}

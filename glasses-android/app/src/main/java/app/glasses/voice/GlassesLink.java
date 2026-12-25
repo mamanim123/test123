@@ -548,6 +548,22 @@ final class GlassesLink {
         return gatt.writeCharacteristic(writeChar);
     }
 
+    boolean sendRawGatt(byte[] command) {
+        if (gatt == null || writeChar == null || command == null || command.length == 0) return false;
+        try {
+            int type = (writeChar.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                    ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+            boolean ok = Build.VERSION.SDK_INT >= 33
+                    ? gatt.writeCharacteristic(writeChar, command, type) == 0
+                    : legacyWrite(command, type);
+            GlassesCustom.recordBle(ok ? "TX gatt" : "TX gatt 실패", command);
+            return ok;
+        } catch (Exception e) {
+            GlassesCustom.recordText("TX gatt 오류 · " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private void onFrame(BluetoothGatt g, byte[] frame) {
         if (g != gatt || frame == null || protocol == null) return;
         JSONObject transfer = transferSpec();
@@ -556,6 +572,7 @@ final class GlassesLink {
         int tagAt = spec.optInt("tagAt", 6);
         StringBuilder hex = new StringBuilder();
         for (int i = 0; i < Math.min(frame.length, 24); i++) hex.append(String.format(Locale.ROOT, "%02X ", frame[i] & 255));
+        GlassesCustom.recordBle("RX gatt", frame);
         Listen.logEvent("파일 전송 수신 · " + hex.toString().trim());
         JSONObject control = protocol.optJSONObject("info").optJSONObject("snapshot");
         if (control != null && frame.length == tagAt + 1 && (frame[1] & 255) == control.optInt("control", -1) && frame[tagAt] == 3)

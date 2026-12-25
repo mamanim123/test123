@@ -241,6 +241,7 @@ function myDevices(){
 }
 function deviceScreen(){
  return `<h2>안경과 이어폰</h2>
+ <button class="wide" data-custom-open="1" style="--c:#65e2dc;border-color:#65e2dc44"><span>⚙️ 안경 커스텀 · 버튼/LED/카메라/소리<small>연결된 AI 안경 기능 변경 및 BLE 값 실시간 확인</small></span><span style="white-space:nowrap;flex-shrink:0">열기 ›</span></button>
  ${Phone?'<article id="connected-list"><div class="line"><b>블루투스 기기 관리</b><button data-native="refresh">새로고침</button></div><div id="connected-batt"></div><small id="connection-note"></small></article>':'<small id="connected-batt"></small>'}
  <div id="roles">${rolePanel()}</div>
  ${Phone?Phone.deviceActions():'<article id="audio-panel">오디오 연결 확인 중…</article><div id="scan-panel">'+scanPanel()+'</div>'+earbuds()}`;
@@ -635,6 +636,7 @@ document.onclick=e=>{
  const {page:p,mode,tool,device:d,scan,pick}=b.dataset; window.speechSynthesis?.cancel();
  if(b.dataset.cam==='rec'){window.Cam?.toggle?.();return}
  if(b.dataset.camFlip){homeCamFlip();return}
+ if(b.dataset.customOpen){window.GlassesCustom?.open?.();return}
  if(b.dataset.camLive){window.Cam?.togglePreview?.();return}
  if(Phone&&b.dataset.native){Phone.action(b.dataset.native);return}
  if(b.dataset.group!==undefined){Toolbox.open(+b.dataset.group);return}

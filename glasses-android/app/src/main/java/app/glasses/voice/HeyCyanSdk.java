@@ -126,6 +126,22 @@ final class HeyCyanSdk {
     }
 
     static boolean readyNow(){HeyCyanSdk sdk=active;return sdk!=null&&sdk.ready;}
+    static boolean sendRawControl(byte[] command){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready||command==null||command.length==0)return false;
+        try{
+            GlassesCustom.recordBle("TX sdk",command);
+            LargeDataHandler.getInstance().glassesControl(command.clone(),new ILargeDataResponse<GlassModelControlResponse>(){
+                @Override public void parseData(int type,GlassModelControlResponse rsp){
+                    if(rsp!=null)GlassesCustom.recordText("TX 응답 · type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                }
+            });
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("TX 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
     /** SDK 연결 중(준비 완료 전)인지 · 중복 정리·재연결을 막기 위한 것. */
     static boolean startingNow(){HeyCyanSdk sdk=active;return sdk!=null&&!sdk.ready&&sdk.openedAt>0&&android.os.SystemClock.elapsedRealtime()-sdk.openedAt<20000;}
     static java.util.concurrent.CompletableFuture<String> takeSelected() {
@@ -381,7 +397,11 @@ final class HeyCyanSdk {
         notifyListener = new GlassesDeviceNotifyListener() {
             @Override public void parseData(int cmdType, GlassesDeviceNotifyRsp rsp) {
                 byte[] data = rsp == null ? null : rsp.getLoadData();
-                if (data == null || data.length < 7) { Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return; }
+                if (data == null || data.length < 7) {
+                    if (data != null && data.length > 0) GlassesCustom.recordBle("RX cmd=" + cmdType, data);
+                    Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return;
+                }
+                GlassesCustom.recordBle("RX cmd=" + cmdType, data);
                 Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+data.length+" kind=0x"+Integer.toHexString(data[6]&0xff));
                 MediaObserver observer=mediaObserver;
                 if(observer!=null){

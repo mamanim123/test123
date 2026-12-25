@@ -18,7 +18,28 @@ final class Realtime extends WebSocketListener {
     volatile String interpreter="";
     // 통역 목소리 고정 · 번역 모델은 지정하지 않으면 턴마다 보이스가 바뀐다(Puck 남성 / Kore 여성).
     volatile String interpreterVoice="";
-    private boolean interpretingMode(){return !interpreter.isEmpty()&&!gpt;}
+    private boolean interpretingMode(){return !interpreter.isEmpty()&&(!gpt||bidiInterpretMode());}
+    private boolean bidiInterpretMode(){return interpreter!=null&&interpreter.toLowerCase(java.util.Locale.ROOT).startsWith("bidi");}
+    private boolean listenOnlyMode(){return interpretingMode()&&!bidiInterpretMode();}
+    private String bidiTargetLang(){
+        if(!bidiInterpretMode())return "";
+        int idx=interpreter.indexOf(':');
+        if(idx<0||idx+1>=interpreter.length())return "auto";
+        String lang=interpreter.substring(idx+1).trim();
+        return lang.isEmpty()?"auto":lang;
+    }
+    private String bidiPrompt(){
+        String lang=bidiTargetLang();
+        if("auto".equalsIgnoreCase(lang)){
+            return "당신은 1:1 실시간 동시통역사입니다. 질문에 대답하거나 설명하거나 잡담하지 말고, 오직 들린 말만 즉시 통역해서 말하세요. "
+                +"한국어가 아닌 어떤 외국어(영어, 일본어, 중국어, 베트남어, 태국어, 스페인어, 프랑스어 등)가 들리면 언어를 자동 감지해 자연스러운 한국어로만 번역해 말하세요. "
+                +"한국어가 들리면 직전 대화에서 상대방이 사용한 외국어(아직 상대방 발화가 없으면 영어)로 자연스럽게 번역해 말하세요. "
+                +"원문을 반복하거나 '번역하면' 같은 부연 설명을 절대 붙이지 말고 번역 결과만 바로 말하세요.";
+        }
+        return "당신은 한국어 ↔ "+lang+" 1:1 실시간 동시통역사입니다. 질문에 대답하거나 설명하거나 잡담하지 말고, 오직 들린 말만 즉시 통역해서 말하세요. "
+            +lang+"가 들리면 자연스러운 한국어로, 한국어가 들리면 자연스러운 "+lang+"로만 번역해 말하세요. "
+            +"원문을 반복하거나 부연 설명을 절대 붙이지 말고 번역 결과만 바로 말하세요.";
+    }
     // "마마야"만 말하고 가만히 있어도 서버가 먼저 말하게 하는 첫 마디. 인식 문법이 아니라 대화 유도 문장이다.
     private static final String GREET="안녕";
     private final BlockingQueue<byte[]> output = new ArrayBlockingQueue<>(80);
@@ -357,13 +378,10 @@ final class Realtime extends WebSocketListener {
 
     @Override public void onOpen(WebSocket ws, Response response) {
         try {
-            if(interpretingMode()){
-                // 통역은 전용 모델 + translationConfig 로만 동작한다. 프롬프트·도구·첫 텍스트를 보내지 않는다.
-                // auto 는 상대 언어를 자동 감지해 한국어로 번역한다(Simul 방식). echo=false 로 자기 출력 메아리를 막는다.
-                boolean auto="auto".equalsIgnoreCase(interpreter);
-                String target=auto?"ko":PhoneTools.translateCode(interpreter);
+            if(listenOnlyMode()){
+                // 듣기 전용 통역 · 전용 번역 모델(translationConfig)로 모든 외국어를 한국어로만 연속 번역한다.
                 JSONObject gen=obj("responseModalities",new JSONArray().put("AUDIO"),
-                    "translationConfig",obj("targetLanguageCode",target,"echoTargetLanguage",false));
+                    "translationConfig",obj("targetLanguageCode","ko","echoTargetLanguage",false));
                 String voice=interpreterVoice==null?"":interpreterVoice.trim();
                 if(voice.matches("[A-Za-z]{3,24}"))
                     gen.put("speechConfig",obj("voiceConfig",obj("prebuiltVoiceConfig",obj("voiceName",voice))));
@@ -371,7 +389,37 @@ final class Realtime extends WebSocketListener {
                     "generationConfig",gen,
                     "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject()));
                 ws.send(interp.toString());
-                Listen.logEvent("통역 세션 시작 · "+(auto?"자동 감지":"한국어 ↔ "+interpreter)+" → "+target+" · 목소리 "+(gen.has("speechConfig")?voice:"기본"));
+                Listen.logEvent("듣기 전용 통역 세션 시작 · 자동 감지 → ko · 목소리 "+(gen.has("speechConfig")?voice:"기본"));
+                return;
+            }
+            if(bidiInterpretMode()){
+                // 1:1 양방향 동시통역 · 일반 Live 오디오 모델에 통역 전용 지시문만 적용한다(도구·첫 인사 없음).
+                String bp=bidiPrompt();
+                String voice=interpreterVoice==null?"":interpreterVoice.trim();
+                if(gpt){
+                    JSONObject sess=obj("type","session.update","session",obj("type","realtime","instructions",bp,
+                        "output_modalities",new JSONArray().put("audio"),
+                        "input_audio_transcription",obj("model","whisper-1")));
+                    ws.send(sess.toString());
+                    Listen.logEvent("양방향 통역 세션 시작 (GPT) · "+bidiTargetLang());
+                    return;
+                }
+                JSONObject gen=obj("responseModalities",new JSONArray().put("AUDIO"));
+                if(voice.matches("[A-Za-z]{3,24}"))
+                    gen.put("speechConfig",obj("voiceConfig",obj("prebuiltVoiceConfig",obj("voiceName",voice))));
+                JSONObject setupBidi=obj("setup",obj("model","models/"+model,
+                    "generationConfig",gen,
+                    "realtimeInputConfig",obj(
+                        "automaticActivityDetection",obj("disabled",false,
+                            "startOfSpeechSensitivity","START_SENSITIVITY_HIGH",
+                            "endOfSpeechSensitivity","END_SENSITIVITY_LOW",
+                            "prefixPaddingMs",40,"silenceDurationMs",500),
+                        "activityHandling","START_OF_ACTIVITY_INTERRUPTS",
+                        "turnCoverage","TURN_INCLUDES_ONLY_ACTIVITY"),
+                    "outputAudioTranscription",new JSONObject(),"inputAudioTranscription",new JSONObject(),
+                    "systemInstruction",obj("parts",new JSONArray().put(obj("text",bp)))));
+                ws.send(setupBidi.toString());
+                Listen.logEvent("양방향 통역 세션 시작 · 대상 "+bidiTargetLang()+" · 목소리 "+(gen.has("speechConfig")?voice:"기본"));
                 return;
             }
             boolean streaming=camera&&streamingNow();
@@ -560,8 +608,13 @@ final class Realtime extends WebSocketListener {
     private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
         try{
             if(!stop.acceptWaveForm(frame,size))return false;
-            String text=new JSONObject(stop.getResult()).optString("text");
+            JSONObject res=new JSONObject(stop.getResult());
+            String text=res.optString("text");
             if(StopWord.match(text)&&!text.replace(" ","").equals("들어가")){
+                if(!StopWord.confident(res)){
+                    android.util.Log.i("VoiceService","로컬 중지 오탐 무시(낮은 신뢰도): "+text);
+                    return false;
+                }
                 android.util.Log.i("VoiceService","로컬 중지 명령 감지: "+text);
                 try{stop.reset();}catch(Exception ignored){}
                 return true;
@@ -729,7 +782,7 @@ final class Realtime extends WebSocketListener {
                 // 통역은 서버가 턴 종료를 알려주지 않는다. 무음 2초가 이어지면 문장을 확정한다.
                 // 번역 모델은 오디오를 거의 끊기지 않고 내려보내므로 답변 재생 여부는 보지 않는다.
                 // 재생을 끊으면 번역 음성이 잘리므로 출력큐는 비우지 않고 문장만 새 턴으로 넘긴다.
-                if(interpretingMode()&&turnText&&turnSpokeAt>0&&now-turnSpokeAt>=INTERPRET_SILENCE_MS){
+                if(listenOnlyMode()&&turnText&&turnSpokeAt>0&&now-turnSpokeAt>=INTERPRET_SILENCE_MS){
                     turnText=false;
                     // 한 번 확정한 턴은 다시 확정하지 않는다. 이 값을 남겨 두면 매초 같은 문장을 다시 잘라 낸다.
                     turnSpokeAt=0;
@@ -798,7 +851,8 @@ final class Realtime extends WebSocketListener {
                 // 통역 모델은 오디오를 끊지 않고 계속 내려보내 spoken 이 항상 최신이라, 답변 재생 여부로 상태를 정하면
                 // "답변 재생 중"에서 영영 빠져나오지 못한다. 통역 중에는 실제 입력(heard)만으로 상태를 정한다.
                 Listen.state=silenced?"마이크 무음 처리 · 다른 앱의 녹음을 종료하세요":!phase.isEmpty()?phase
-                    :interpretingMode()?(now-heard<650?"통역 중 · 음성 입력 중":"통역 중 · 듣는 중")
+                    :listenOnlyMode()?(now-heard<650?"통역 중 · 음성 입력 중":"통역 중 · 듣는 중")
+                    :bidiInterpretMode()?(now-spoken<350?"양방향 통역 · 통역 출력 중":now-heard<650?"양방향 통역 · 듣는 중":"양방향 통역 · 대기 중")
                     :now-spoken<350?"대화 중 · 답변 재생 중":now-heard<650?"대화 중 · 음성 입력 중":"대화 중 · 듣는 중";
                 Thread.sleep(20);
             }

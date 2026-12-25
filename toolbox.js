@@ -127,10 +127,12 @@ const Toolbox=(()=>{
    };
   }
   if(n===3){
-   const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>자동 인식 · 한국어로 번역</small>';box.append(b);
+   const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>양방향 대화 · 자동 언어 감지</small>';box.append(b);
    b.onclick=()=>{
-    if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'auto',voice:translateVoice()});
-    alert('동시통역은 휴대폰 음성(Live)에서 시작합니다. 휴대폰에서 이 버튼을 누르면 상대 언어를 자동으로 알아내 한국어로 번역합니다.');
+    box.closest('dialog')?.close?.();
+    if(window.Interpreter?.open)return window.Interpreter.open();
+    if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'bidi:auto',voice:translateVoice()});
+    alert('동시통역은 휴대폰 음성(Live)에서 시작합니다.');
    };
    const t=document.createElement('button');
    const label=()=>t.innerHTML='통역 목소리<small>'+VOICES[translateVoice()].label+' · 눌러서 바꾸기</small>';

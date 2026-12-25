@@ -75,7 +75,7 @@ final class StopWord {
         String l = localName == null || localName.isEmpty() ? "비서" : localName;
         StringBuilder b = new StringBuilder("[");
         // Live 호출어와 사용자 지정 로컬 호출어, 중지어, 자주 쓰는 명령어를 함께 넣는다.
-        for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
+        for (String w : new String[]{"[unk]", n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
                 "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가", "라이브", "들어가", "회의", "노래", "음악 정지", "음악 중지", "음악 멈춰", "유튜브 종료",
                 "이게 뭐야", "이거 뭐야", "이건 뭐야", "앞에 이게 뭐야", "앞에 뭐가 보여", "앞에 있는 건 뭐야", "뭐가 보여", "다시 봐",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
@@ -109,4 +109,21 @@ final class StopWord {
     }
 
     static boolean loose(String text){return match(text);}
+
+    /** Vosk 단어별 신뢰도(conf) 평균이 0.72 이상일 때만 로컬 중지어로 인정해 일반 발화 오탐을 막는다. */
+    static boolean confident(org.json.JSONObject res){
+        if(res==null)return false;
+        org.json.JSONArray words=res.optJSONArray("result");
+        if(words==null||words.length()==0)return false;
+        double sum=0;int count=0;
+        for(int i=0;i<words.length();i++){
+            org.json.JSONObject w=words.optJSONObject(i);
+            if(w==null)continue;
+            String word=w.optString("word","");
+            if("[unk]".equals(word))return false;
+            sum+=w.optDouble("conf",0);
+            count++;
+        }
+        return count>0&&(sum/count)>=0.72;
+    }
 }

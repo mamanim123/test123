@@ -715,6 +715,31 @@ public class Main extends Activity {
     }
     private final class Bridge {
         @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
+        @JavascriptInterface public String glassesCustomState(){
+            JSONObject out=new JSONObject();
+            try{
+                out.put("config",GlassesCustom.load(Main.this));
+                out.put("logs",GlassesCustom.recentLogs());
+                out.put("ready",HeyCyanSdk.readyNow());
+                out.put("name",glassesLabel());
+                out.put("autoPhoto",autoPhoto.state());
+                String addr=getSharedPreferences("cameraSource",0).getString("address","");
+                out.put("address",addr);
+            }catch(JSONException ignored){}
+            return out.toString();
+        }
+        @JavascriptInterface public String saveGlassesCustom(String json){
+            JSONObject saved=GlassesCustom.save(Main.this,json);
+            GlassesCustom.recordText("설정 저장 · "+saved.toString());
+            return saved.toString();
+        }
+        @JavascriptInterface public String sendGlassesCmd(String hex){
+            byte[] bytes=GlassesCustom.parseHex(hex);
+            if(bytes==null)return "잘못된 HEX 형식입니다 (예: 02 01 01)";
+            boolean ok=HeyCyanSdk.sendRawControl(bytes)||link().sendRawGatt(bytes);
+            return ok?"전송 요청 완료 ("+bytes.length+"B)":"연결된 안경(SDK/BLE)을 찾을 수 없습니다";
+        }
+        @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}
         @JavascriptInterface public String glassesName(){return glassesLabel();}
@@ -956,6 +981,7 @@ public class Main extends Activity {
                     select(provider);changed();
                 }
             }
+            case "speak" -> speak(data.optString("text"),data.optString("lang"));
             case "speakStop" -> {stopSpeaking();Listen.stopReading();android.util.Log.i("MaMaDiag","읽기 중지 · 사용자 요청");}
             case "micCheck", "speakerCheck" -> {
                 if(audioTesting||Listen.active()||testing)return;
@@ -1170,21 +1196,26 @@ public class Main extends Activity {
     private TextToSpeech speech;
     private volatile boolean speechReady;
     private int readGeneration;
-    void speak(String text){
+    void speak(String text){speak(text,"");}
+    void speak(String text,String lang){
         if(text==null)return;
         String raw=text.trim();if(raw.isEmpty())return;
         final String out=raw.length()>1000?raw.substring(0,1000):raw;
+        final Locale targetLocale=(lang!=null&&!lang.trim().isEmpty())?Locale.forLanguageTag(lang.trim()):Locale.KOREAN;
         runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
             int generation=++readGeneration;
             if(speech==null){
                 speech=new TextToSpeech(this,status->{
                     speechReady=status==TextToSpeech.SUCCESS;
-                    if(generation==readGeneration&&speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
+                    if(generation==readGeneration&&speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){
+                        speech.setLanguage(targetLocale);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
+                    }
                 });
                 return;
             }
             if(!speechReady)return;
+            speech.setLanguage(targetLocale);
             talkListener();
             speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
         });

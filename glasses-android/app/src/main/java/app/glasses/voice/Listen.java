@@ -372,6 +372,7 @@ public class Listen extends Service {
     // 종료 전용 문법과 호출어 대기 상태를 공유하지 않는다.
     Recognizer stopUse=stop24;
     if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
+    stopUse.setWords(true);
     try{
      voiceEvent("Live 연결 시도");
      state=realtime.run(this,audio,id,rec,key,camera,question,stopUse);

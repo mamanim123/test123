@@ -1,5 +1,59 @@
 # MaMa-AI
 
+## V6.11 Live (251) · 스트리밍·일반 발화 중 로컬 중지어 오탐 끊김 수정 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.11 · `versionCode 251`). 스트리밍을 켜고 "내가 있는 곳 날씨 확인해 줘" 등 일반 질문을 말할 때 로컬 Vosk 중지어 인식기가 `"취소"` / `"중지"`로 오인식해 Live 세션을 강제 종료하던 문제를 수정했다.
+
+### 원인 및 수정 내용
+
+- **원인**: `StopWord.grammar()`에 `"[unk]"` 토큰이 없고 `Realtime.stopWord()`가 단어 신뢰도(`conf`)를 검사하지 않아, 문법에 없는 일반 발화가 2음절 중지어(`"취소"`, `"중지"`)로 강제 매핑되며 세션을 즉시 끊고 있었다(`VoiceService: 로컬 중지 명령 감지: 취소`).
+- **수정**:
+  - `StopWord.java`: `grammarForStop()`에 `"[unk]"` 토큰을 추가하고, Vosk 결과의 단어별 신뢰도(`conf`) 평균이 `0.72` 이상이며 `[unk]`가 포함되지 않은 경우만 허용하는 `confident(JSONObject res)`를 추가했다.
+  - `Listen.java`: 중지어 `Recognizer` 생성 시 `stopUse.setWords(true)`를 설정해 단어 신뢰도를 출력하도록 했다.
+  - `Realtime.java`: `stopWord()`에서 `StopWord.confident(res)`를 통과한 경우에만 세션을 종료하고, 낮은 신뢰도 오탐은 `로컬 중지 오탐 무시(낮은 신뢰도)` 로그만 남기고 무시한다.
+- **검증**: `node --test` 83건 중 80건 통과(3건 USB 스킵, 실패 0건), `glasses-android/build-pc.cmd update`로 `MaMa-AI V 6.11` 실기 설치 완료.
+
+## V6.10 Live (250) · 양방향 동시통역 엔진 및 전용 UI/UX 구현 · 2026-12-25
+
+브랜치 `5.40` (기준 커밋 `f1ded29`, 실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.10 · `versionCode 250`). 기존 단방향(`targetLanguageCode: "ko"`) 동시통역과 임시 버튼 UI를 전면 개편하여, 어떤 외국어가 들려도 한국어로 말해주고 내가 한국어로 대답하면 상대 외국어로 크게 보여주며 들려주는 양방향 동시통역 시스템과 전용 대면 UI를 구현했다.
+
+### 구현 내용
+
+1. **Android 양방향 통역 엔진 (`Realtime.java`, `Main.java`)**
+   - **`bidi` (1:1 양방향 통역) 모드**: `interpreter`가 `bidi:auto` 또는 `bidi:<언어>`일 때 일반 Live 오디오 모델에 통역 전용 `systemInstruction`(`bidiPrompt()`)과 입·출력 전사(`inputAudioTranscription` / `outputAudioTranscription`)만 적용한다(도구·첫 인사 없음). 한국어 발화는 직전 상대 언어(또는 지정 언어)로, 외국어 발화는 자동 감지해 한국어로 즉시 번역·발화한다.
+   - **`listen` (듣기·자막 전용) 모드**: 기존 `gemini-4-live-translate` + `translationConfig(targetLanguageCode: "ko")` 경로를 `listenOnlyMode()`로 분리 유지해 강연·영상 청취용 단방향 한국어 연속 통역을 지원한다.
+   - **언어별 다시 듣기(TTS)**: `Main.java`에 `speak(String text, String lang)` 및 `Phone.send('speak', { text, lang })`를 추가해 한국어뿐 아니라 영어·일본어·중국어·베트남어·태국어·스페인어·프랑스어 번역문을 해당 언어 억양으로 다시 재생한다.
+
+2. **전용 동시통역 UI/UX (`interpreter.js`, `dashboard.html`, `dashboard.css`, `toolbox.js`, `live-talk.js`, `android-ui.js`)**
+   - **대면 분할 뷰 & 180도 반전**: 상단(상대방 화면 · 한국어→외국어 크게 표시, `⇅` 버튼으로 180도 회전 가능)과 하단(내 화면 · 외국어→한국어 표시)으로 분리하고, 최근 발화 쪽 카드에 초록 하이라이트(`.active-pane`)를 표시한다.
+   - **대화 기록 뷰 & 컨트롤**: 좌/우 말풍선 타임라인(`💬 기록`), `1:1 양방향` / `듣기 전용` 전환, 원탭 언어 칩(`자동 감지`, `영어`, `일본어`, `중국어`, `베트남어`, `태국어`, `스페인어`, `프랑스어`), 글자 크기 3단계(`Aa`), 목소리(`👨 남성`/`👩 여성`), 다시 듣기(`🔊`) 및 복사 지원.
+   - **실시간 상태 동기화**: `live-talk.js` `nativeTurn()`에서 `Interpreter.onTurn()`을, `android-ui.js` `update()`/`changed()`에서 `Interpreter.syncState()`를 호출해 스트리밍 자막·상태 배지·`■ 통역 중지` 버튼을 즉시 반영한다.
+   - **APK 패키징 등록**: `glasses-android/app/build.gradle`의 `sharedDashboard` 태스크에 `interpreter.js`를 포함했다.
+
+### 실기 검증 및 로그 확인 (`R3CM708PY1E`, V6.10)
+
+- **화면·UI 검증**: `번역` → `동시통역` 진입, `⇅` 180도 화면 반전, `🎙 통역 시작` → `■ 통역 중지` 전환 및 상태 배지(`● 통화 장치 연결 중 · 한국어 ↔ 자동 감지`) 실시간 반영 확인.
+- **실제 양방향 발화 로그 (`MaMaDiag`, `19:35~19:36`)**:
+  - `양방향 통역 세션 시작 · 대상 auto · 목소리 Kore` → `Live 연결 완료 · 모델 gemini-live-1`
+  - 6회 연속 발화에서 `ACTIVITY_START/END` → `Live 사용자 전사 수신` → `Live 번역문 수신` → `Live 답변 오디오 출력 시작/종료`(응답 출력 지연 약 `130~210ms`) 정상 동작 확인.
+  - 마이크 `빈읽기 0`, `재생중 피크 0~24`(에코/하울링 없음), 종료 시 `음성 종료 요청` → `음성 서비스 해제`까지 오류 없이 완료.
+- **단위 테스트**: `node --test` 83건 중 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test.py` 56건 + `tests/test_*.py` 20건 통과.
+
+### 문제 발생 시 점검 및 수정 가이드
+
+- **동시통역 버튼 클릭 시 전용 화면이 안 열릴 때**:
+  - `glasses-android/app/build.gradle`의 `sharedDashboard` `include` 목록에 `'interpreter.js'`가 포함되어 있는지 확인하고, `dashboard.html`에 `<script src="interpreter.js"></script>`가 `toolbox.js`보다 먼저 로드되는지 확인한다.
+- **`통역 시작` 클릭 시 "Android 앱에서 동작합니다" 안내창이 뜰 때**:
+  - `android-ui.js`가 `const Phone`으로 선언되어 있으므로 `window.Phone`이 아니라 `typeof Phone !== 'undefined' ? Phone : null` (`interpreter.js` `nativePhone()`)로 참조해야 한다.
+- **세션이 켜졌는데 버튼(`■ 통역 중지`)이나 상태 배지가 안 바뀔 때**:
+  - `android-ui.js`의 `update()`(900ms 폴링) 안에 `window.Interpreter?.syncState?.({ active: !!active, phase: state.status || '', streaming: !!state.streaming })`가 유지되고 있는지 확인한다. (`state.phase`가 아니라 `state.status`가 네이티브 상태 문자열이다.)
+- **양방향 통역이 안 되거나 AI가 질문에 대답(잡담)해 버릴 때**:
+  - `Realtime.java`의 `bidiInterpretMode()`에서 `interpreter` 값이 `"bidi:..."`로 시작하는지, `bidiPrompt()`의 통역 전용 지시문이 적용되었는지 확인한다. 듣기 전용(`translationConfig`)은 `listenOnlyMode()`에서만 실행되어야 한다.
+- **번역 음성이 상대방에게 안 들리거나 너무 작을 때**:
+  - 이어폰/안경이 연결돼 있으면 `AudioTrack`(`USAGE_VOICE_COMMUNICATION`)이 이어폰으로만 출력된다. 대면 통역 시 상대에게 들려주려면 기기 탭에서 출력 장치를 폰 스피커로 바꾸거나, 카드의 `🔊 다시 듣기`(`Main.speak(text, lang)`)를 사용한다.
+- **실기 로그 확인 명령**:
+  - `adb logcat -d -s MaMaDiag LiveTools VoiceService MaMaCmd AndroidRuntime`으로 세션 시작·전사·오디오 출력·종료 로그를 확인한다.
+
 ## V5.39 동결 규칙 해제 · 회귀 테스트만 유지 · 2026-12-24
 
 - **해제 사유**: V5.39 동결 대상 4가지(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` 매직바이트·끝마커)와 SDK 연결 로그 3줄은 `83dd0fc`→HEAD(`037a3e2`, 45커밋) 동안 한 번도 바뀌지 않았고, 동결이 막고 있던 잔여 과제(패킷 index/total 검증 `0xFD` 핸들러)도 V5.91에서 구현됐다.
