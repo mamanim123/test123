@@ -44,12 +44,15 @@ final class AudioRecovery {
         int wireless=0;
         for(var d:manager.getAvailableCommunicationDevices()){
             boolean bt=Listen.bluetooth(d);
-            if(!bt && d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) continue;
-            if(bt) wireless++;
+            // A2DP 로만 붙은 무선이어폰은 통화 후보 목록에 안 올라온다. 그래도 우선순위에 넣는다.
+            boolean isWireless=bt || d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || d.getType()==AudioDeviceInfo.TYPE_BLE_SPEAKER||d.getType()==AudioDeviceInfo.TYPE_BLE_BROADCAST;
+            if(!isWireless && d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) continue;
+            if(isWireless) wireless++;
             String addr=d.getAddress(),name=d.getProductName().toString();
             if(retryAfter.getOrDefault(d.getId(),0L)>now) continue;
-            if(bt && (lowUntil.getOrDefault(addr.toUpperCase(Locale.ROOT),0L)>now || car(context,addr))) continue;
-            var kind=!bt ? AudioPairs.Kind.PHONE : AudioPairs.glasses(addr,name,saved,label)
+            if(isWireless && (lowUntil.getOrDefault(addr.toUpperCase(Locale.ROOT),0L)>now || car(context,addr))) continue;
+            var kind=!isWireless ? AudioPairs.Kind.PHONE : AudioPairs.glasses(addr,name,saved,label)
                     ? AudioPairs.Kind.GLASSES : AudioPairs.Kind.HEADSET;
             outputs.add(new AudioPairs.Port(d.getId(),kind,addr,name));
         }
@@ -59,7 +62,9 @@ final class AudioRecovery {
             inputs.add(new AudioPairs.Port(d.getId(),bt?AudioPairs.Kind.HEADSET:AudioPairs.Kind.PHONE,
                     d.getAddress(),d.getProductName().toString()));
         }
-        return AudioPairs.best(outputs,inputs,current,wireless);
+        var best=AudioPairs.best(outputs,inputs,current,wireless);
+        if(best==null) best=AudioPairs.fallback(outputs,inputs,current);
+        return best;
     }
 
     private int targetInput=-1;

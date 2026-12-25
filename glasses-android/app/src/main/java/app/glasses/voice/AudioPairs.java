@@ -55,14 +55,40 @@ final class AudioPairs {
         return count==1 && wirelessOutputs==1 ? only : null;
     }
 
+    /** 사용자 우선순위: 무선이어폰 > AI안경 > 휴대폰. 숫자가 작을수록 먼저 쓴다. */
+    static int rank(Kind kind) {
+        switch (kind) {
+            case HEADSET: return 1;
+            case GLASSES: return 2;
+            default: return 3;
+        }
+    }
+
     static AudioPairs best(List<Port> outputs,List<Port> inputs,int current,int wirelessOutputs) {
         AudioPairs best=null;
         for (Port out:outputs) {
             Port in=match(out,inputs,wirelessOutputs,outputs);
             if (in==null) continue;
-            if (best==null || out.kind.ordinal()<best.out.kind.ordinal()
+            if (best==null || rank(out.kind)<rank(best.out.kind)
                     || out.kind==best.out.kind && out.id==current) best=new AudioPairs(out,in);
         }
         return best;
+    }
+
+    /**
+     * 같은 기기의 입력을 못 찾았을 때(예: A2DP 로만 붙어 통화 프로파일이 없는 무선 기기)에도
+     * 우선순위가 가장 높은 무선 출력을 휴대폰 마이크와 함께 쓴다.
+     * 연결된 무선이어폰·안경이 휴대폰 스피커로 조용히 떨어지는 것을 막는다.
+     */
+    static AudioPairs fallback(List<Port> outputs,List<Port> inputs,int current) {
+        Port phoneMic=null, pick=null;
+        for (Port in:inputs) if (in.kind==Kind.PHONE) { phoneMic=in; break; }
+        if (phoneMic==null) return null;
+        for (Port out:outputs) {
+            if (out.kind==Kind.PHONE) continue;
+            if (pick==null || rank(out.kind)<rank(pick.kind)
+                    || out.kind==pick.kind && out.id==current) pick=out;
+        }
+        return pick==null ? null : new AudioPairs(pick,phoneMic);
     }
 }

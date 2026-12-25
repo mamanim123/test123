@@ -215,3 +215,210 @@ body.android{display:block;background:#171824}
 @media (prefers-reduced-motion:reduce){.page-slide{animation:none}}
 #connected-batt .phone-device summary{cursor:pointer;color:#ffcb67;font-weight:700}
 #connected-batt .phone-device button{margin-top:8px;padding:8px 12px}
+
+/* ===== 3차 디자인: 유리 표면 · 라운드 · 절제된 강조색 ===== */
+:root{
+  --surface-1:#14161f;
+  --surface-2:#1b1e29;
+  --surface-3:#232736;
+  --surface-4:#2b3040;
+  --hair:rgba(255,255,255,.08);
+  --hair-strong:rgba(255,255,255,.14);
+  --ink:#f4f5fb;
+  --ink-dim:#b6bbd0;
+  --ink-faint:#8d93aa;
+  --accent:#ffc86b;
+  --accent-2:#ff9f52;
+  --accent-ink:#3a2308;
+  --ok:#7ff0b6;
+  --radius-l:22px;
+  --radius-m:16px;
+  --radius-s:12px;
+  --shadow-1:0 1px 0 rgba(255,255,255,.05) inset, 0 8px 24px rgba(0,0,0,.28);
+  --shadow-2:0 1px 0 rgba(255,255,255,.06) inset, 0 18px 48px rgba(0,0,0,.42);
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+
+/* 배경: 깊은 남색 + 은은한 상단 광원 */
+body{
+  background:
+    radial-gradient(120% 80% at 50% -10%, #2b3350 0%, #171b28 45%, #0b0d14 100%);
+  color:var(--ink);
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+
+/* 폰 프레임: 유리 패널 + 내부 하이라이트 */
+#phone{
+  background:linear-gradient(168deg,#202435 0%,#14161f 46%,#101119 100%);
+  border:1px solid var(--hair-strong);
+  border-radius:36px;
+  box-shadow:
+    0 0 0 1px rgba(0,0,0,.6),
+    var(--shadow-2),
+    inset 0 1px 0 rgba(255,255,255,.07);
+}
+
+/* 헤더: 스크롤 시에도 읽히도록 반투명 유리 */
+header{
+  position:sticky;
+  top:0;
+  z-index:5;
+  padding:18px 20px 14px;
+  background:linear-gradient(180deg,rgba(24,27,38,.94),rgba(24,27,38,.62));
+  backdrop-filter:blur(14px) saturate(140%);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
+  border-bottom:1px solid var(--hair);
+}
+h1{
+  font-size:22px;
+  font-weight:800;
+  letter-spacing:-.7px;
+  background:linear-gradient(100deg,#fff 20%,#ffd9a1 90%);
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+}
+h1 span{
+  -webkit-text-fill-color:initial;
+  color:var(--accent);
+  background:rgba(255,200,107,.1);
+  border:1px solid rgba(255,200,107,.32);
+  border-radius:999px;
+  padding:3px 9px;
+  font-size:10px;
+  letter-spacing:.8px;
+  font-weight:700;
+  vertical-align:middle;
+}
+#ai-badge{
+  background:var(--surface-3);
+  border:1px solid var(--hair);
+  border-radius:999px;
+  box-shadow:var(--shadow-1);
+}
+
+/* 버튼 공통: 유리 + 미세한 테두리 + 눌림 */
+button,article,select{
+  background:var(--surface-3);
+  border:1px solid var(--hair);
+  border-radius:var(--radius-m);
+  color:var(--ink);
+  transition:background .18s var(--ease), border-color .18s var(--ease),
+             transform .12s var(--ease), box-shadow .18s var(--ease), filter .18s var(--ease);
+}
+button:hover{
+  filter:none;
+  background:var(--surface-4);
+  border-color:var(--hair-strong);
+  box-shadow:0 6px 18px rgba(0,0,0,.26);
+}
+button:active{transform:scale(.975)}
+button:focus-visible,select:focus-visible,input:focus-visible{
+  outline:2px solid rgba(255,200,107,.9);
+  outline-offset:2px;
+}
+
+/* 홈 카드: 그라디언트 대신 은은한 틴트 */
+.grid button{
+  background:linear-gradient(150deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+  border:1px solid var(--hair);
+  border-radius:var(--radius-l);
+  box-shadow:var(--shadow-1);
+  padding:16px;
+}
+.grid button:hover{background:linear-gradient(150deg,rgba(255,255,255,.075),rgba(255,255,255,.02))}
+
+/* 히어로 카드 */
+.hero{
+  background:linear-gradient(112deg,#ffd486 0%,var(--accent-2) 100%);
+  color:var(--accent-ink);
+  border-radius:var(--radius-l);
+  box-shadow:0 14px 34px rgba(255,150,60,.22), inset 0 1px 0 rgba(255,255,255,.45);
+  font-weight:800;
+  letter-spacing:-.4px;
+}
+.hero small{color:rgba(74,44,10,.78);font-weight:600}
+
+/* 상태 칩 */
+.status{
+  background:var(--surface-3);
+  border:1px solid var(--hair);
+  border-radius:var(--radius-m);
+  box-shadow:var(--shadow-1);
+}
+
+/* 패널류 공통 */
+#audio-panel,#wake-controls,#earbuds,#gl-box{
+  background:var(--surface-2);
+  border:1px solid var(--hair);
+  border-radius:var(--radius-l);
+  box-shadow:var(--shadow-1);
+}
+#earbuds summary{color:var(--accent)}
+
+/* 말풍선 */
+.me{
+  background:linear-gradient(112deg,#ffd486,#ff9f52);
+  color:var(--accent-ink);
+  border-radius:20px 20px 6px 20px;
+  box-shadow:0 8px 22px rgba(255,150,60,.18);
+}
+.ai,#answer>p:not(:empty){
+  background:var(--surface-3);
+  border:1px solid var(--hair);
+  border-radius:20px 20px 20px 6px;
+  box-shadow:var(--shadow-1);
+}
+
+/* 입력 */
+#ask input,#tools textarea,#tools input,#settings .name-line input,#auth input{
+  background:var(--surface-1);
+  border:1px solid var(--hair-strong);
+  border-radius:var(--radius-s);
+  color:var(--ink);
+}
+#ask input::placeholder,#tools textarea::placeholder{color:var(--ink-faint)}
+
+/* 하단 내비: 플로팅 필 + 활성 알약 */
+nav{
+  border-top:1px solid var(--hair);
+  background:linear-gradient(180deg,rgba(20,22,31,.86),rgba(16,17,25,.98));
+  backdrop-filter:blur(16px) saturate(140%);
+  -webkit-backdrop-filter:blur(16px) saturate(140%);
+  padding:8px 10px 12px;
+  gap:4px;
+}
+nav button{
+  position:relative;
+  border-radius:14px;
+  padding:7px 4px 5px;
+  color:var(--ink-faint);
+  font-weight:600;
+  font-size:11.5px;
+  letter-spacing:-.1px;
+  transition:color .18s var(--ease), background .18s var(--ease);
+}
+nav button:hover{background:rgba(255,255,255,.05);color:var(--ink-dim)}
+nav button.on{
+  color:var(--accent);
+  background:rgba(255,200,107,.1);
+  box-shadow:inset 0 0 0 1px rgba(255,200,107,.24);
+}
+nav button.on svg{filter:drop-shadow(0 0 10px rgba(255,200,107,.45))}
+
+/* 스크롤바 */
+main::-webkit-scrollbar,#answer::-webkit-scrollbar{width:8px}
+main::-webkit-scrollbar-thumb,#answer::-webkit-scrollbar-thumb{
+  background:rgba(255,255,255,.14);border-radius:99px;
+}
+main::-webkit-scrollbar-thumb:hover,#answer::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.24)}
+
+/* 안드로이드(전체 화면)에서도 같은 표면 유지 */
+body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
+.android #phone{background:linear-gradient(168deg,#1e2233,#12141c 55%,#0e1017)}
+
+/* 모션 최소화 설정 존중 */
+@media (prefers-reduced-motion:reduce){
+  button,select,input,nav button{transition:none}
+}
