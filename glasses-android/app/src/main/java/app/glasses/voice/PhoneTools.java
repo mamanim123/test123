@@ -235,7 +235,8 @@ final class PhoneTools {
             if(visible)c.startActivity(intent);
             else if(!fullScreen(c,intent,label+" "+task)){
                 android.app.ActivityOptions opts=android.app.ActivityOptions.makeBasic();
-                opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                if(android.os.Build.VERSION.SDK_INT>=34)
+                    opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
                 try{android.app.PendingIntent.getActivity(c,23,intent,android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT).send(c.getApplicationContext(),0,null,null,null,null,opts.toBundle());}
                 catch(android.app.PendingIntent.CanceledException ignored){c.startActivity(intent);}
             }
@@ -261,7 +262,8 @@ final class PhoneTools {
             nm.createNotificationChannel(ch);
             if(!nm.areNotificationsEnabled())return false;
             var opts=android.app.ActivityOptions.makeBasic();
-            opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+            if(android.os.Build.VERSION.SDK_INT>=34)
+                opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
             var pi=android.app.PendingIntent.getActivity(c,23,intent,
                 android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT,opts.toBundle());
             var n=new android.app.Notification.Builder(c,"map")
