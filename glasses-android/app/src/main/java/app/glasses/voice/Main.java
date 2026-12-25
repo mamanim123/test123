@@ -284,7 +284,7 @@ public class Main extends Activity {
         return Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
     }
     void requestMissing(){
-        String[] missing=coreMissing();
+        String[] missing=allMissing();
         if(missing.length>0)requestPermissions(missing,1);
     }
     private boolean videoPermissionPending;
@@ -806,6 +806,7 @@ public class Main extends Activity {
         @JavascriptInterface public boolean glassesWearRead(){return HeyCyanSdk.wearCheck(false,false);}
         @JavascriptInterface public boolean glassesWearSet(boolean on){return HeyCyanSdk.wearCheck(true,on);}
         @JavascriptInterface public boolean glassesSpeakSwitch(boolean phone){return HeyCyanSdk.setSpeakSoundSwitch(phone);}
+        @JavascriptInterface public String testPlaceInfo(String name,String area){return PhoneTools.placeInfo(key,name,area);}
         @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}

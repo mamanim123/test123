@@ -1,5 +1,29 @@
 # MaMa-AI
 
+## V6.22 Live (262) · 모든 권한 일괄 부여, 동시통역 AGC, 절약형 장소/대표메뉴 안내(`place_info`) 실측 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.22 · `versionCode 262`). 모든 런타임 권한 일괄 요청 및 배터리 최적화 제외, 동시통역 작은 외국어 자동 증폭(AGC), 절약형 장소/대표메뉴 웹 안내(`place_info`)를 구현하고 실기에서 실제 토큰 사용량까지 검증했다.
+
+### 구현 내용
+
+- **모든 권한 일괄 요청 & 자동 부여 (`Main.java`, `glasses-android/build-pc.cmd`)**:
+  - `Main.requestMissing()`이 `coreMissing()` 대신 `allMissing()`(카메라·마이크·블루투스·위치 FINE/COARSE·전화·연락처·알림·근거리Wi-Fi)을 한 번에 요청하도록 변경했다.
+  - `build-pc.cmd update`에 `adb install -r -g`와 함께 `dumpsys deviceidle whitelist +app.glasses.voice.fieldtest`를 추가해 배터리 최적화 제외까지 자동 적용한다.
+- **동시통역 마이크 자동 증폭(AGC) (`Realtime.java`)**:
+  - 통역 모드(`bidi` / `listen`)에서 답변 재생 중이 아닐 때, 원거리 상대방·TV 등 작은 외국어(피크 `80~2500`)를 목표 피크 `4200`(최대 `5.5배`, `±30000` 클리핑 방지)으로 부드럽게 증폭해 VAD 누락을 줄였다.
+- **절약형 장소·대표메뉴 안내 (`PhoneTools.java`, `Realtime.java`, `Main.java`)**:
+  - `place_info(name, area)` 도구 추가: `gemini-3.6-flash` + `google_search` + `maxOutputTokens: 220` + `thinkingConfig.thinkingBudget: 0`으로 호출 시에만 1회 실행하며, 사고 파트(`thought`)를 제외하고 2문장 이내로 요약한다.
+  - `Realtime.java` 지시문에 현재 장소/가게 질문 시 `get_location` + 화면(스트리밍 또는 `take_photo`)으로 상호 확인 후 `place_info`로 대표메뉴·특징을 함께 안내하도록 연결했다.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.22)
+
+- **권한 확인**: `CAMERA`, `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, `CALL_PHONE`, `READ_CONTACTS` 8종 `granted=true` + 배터리 최적화 제외(`user,app.glasses.voice.fieldtest`) 확인.
+- **`place_info("이성당", "군산")` 실측**:
+  - 응답(3.5초): *"군산 이성당의 대표 메뉴는 얇은 쌀가루 피 안에 팥소가 듬뿍 들어간 단팥빵과, 아삭한 양배추와 채소를 볶아 튀기지 않고 오븐에 구워낸 야채빵입니다. 국내에서 가장 오래된 빵집 중 하나로 두 빵 모두 쫄깃하고 담백한 식감과 오랜 전통의 맛으로 전국적인 사랑을 받고 있습니다."*
+  - **실제 토큰(`LiveTools`)**: `in=53 / out=133 / total=186` (불필요한 사고 토큰 0)
+- **단위 테스트**: `node --test` 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+- **참고**: F 드라이브 여유 공간 부족(약 95MB)으로 `빌드 파일/V6.22/` 사본 복사만 생략하고 빌드된 APK를 실기 설치했다.
+
 ## V6.18 Live (258) · Live/로컬 종료 음성 멘트 & 번역 허브 카드형 UI/UX 개편 · 2026-12-25
 
 브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.18 · `versionCode 258`). 화면을 보지 않는 상태에서도 대화 종료 여부를 귀로 바로 알 수 있도록 음성 멘트를 추가하고, `번역` 진입 화면을 카드형 UI/UX로 전면 개편했다.

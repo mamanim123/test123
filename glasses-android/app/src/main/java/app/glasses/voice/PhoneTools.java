@@ -632,4 +632,68 @@ final class PhoneTools {
             return "앱을 열지 못했습니다.";
         }
     }
+    /** 절약형 장소/대표메뉴 안내: 경량 모델(gemini-2.5-flash) + Google Search 1회 호출, 출력 220토큰 제한. */
+    static String placeInfo(String apiKey,String name,String area){
+        String target=((area==null?"":area.trim())+" "+(name==null?"":name.trim())).trim();
+        if(target.isEmpty())return "장소 이름을 알려 주세요.";
+        if(apiKey==null||apiKey.trim().isEmpty())return "Gemini API 키가 설정되어 있지 않습니다.";
+        java.net.HttpURLConnection conn=null;
+        try{
+            java.net.URL url=new java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent");
+            conn=(java.net.HttpURLConnection)url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(6000);conn.setReadTimeout(10000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+            conn.setRequestProperty("x-goog-api-key",apiKey.trim());
+            String prompt="장소 '"+target+"'의 대표메뉴나 추천메뉴 2~3가지와 주요 특징을 한국어 2문장 이내로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
+            JSONObject body=new JSONObject()
+                .put("contents",new JSONArray().put(new JSONObject().put("parts",new JSONArray().put(new JSONObject().put("text",prompt)))))
+                .put("tools",new JSONArray().put(new JSONObject().put("google_search",new JSONObject())))
+                .put("generationConfig",new JSONObject().put("maxOutputTokens",220).put("temperature",0.2)
+                    .put("thinkingConfig",new JSONObject().put("thinkingBudget",0)));
+            byte[] payload=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try(java.io.OutputStream os=conn.getOutputStream()){os.write(payload);}
+            int code=conn.getResponseCode();
+            java.io.InputStream is=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
+            String resp="";
+            if(is!=null){
+                java.io.ByteArrayOutputStream bos=new java.io.ByteArrayOutputStream();
+                byte[] buf=new byte[4096];int n;
+                while((n=is.read(buf))>0)bos.write(buf,0,n);
+                resp=bos.toString("UTF-8");
+            }
+            if(code<200||code>=300){
+                android.util.Log.w("LiveTools","place_info HTTP "+code);
+                return target+" 정보를 지금 불러오지 못했습니다.";
+            }
+            JSONObject json=new JSONObject(resp);
+            JSONObject usage=json.optJSONObject("usageMetadata");
+            int inTok=usage==null?0:usage.optInt("promptTokenCount",0);
+            int outTok=usage==null?0:usage.optInt("candidatesTokenCount",0);
+            int totTok=usage==null?0:usage.optInt("totalTokenCount",0);
+            android.util.Log.i("LiveTools","place_info -> "+target+" | tokens in="+inTok+" out="+outTok+" total="+totTok);
+            Listen.logEvent("장소안내 완료 · "+target+" · 토큰 입력 "+inTok+" / 출력 "+outTok+" / 합계 "+totTok);
+            JSONArray cands=json.optJSONArray("candidates");
+            if(cands!=null&&cands.length()>0){
+                JSONObject content=cands.getJSONObject(0).optJSONObject("content");
+                JSONArray parts=content==null?null:content.optJSONArray("parts");
+                if(parts!=null){
+                    StringBuilder sb=new StringBuilder();
+                    for(int k=0;k<parts.length();k++){
+                        JSONObject pObj=parts.getJSONObject(k);
+                        if(pObj.optBoolean("thought"))continue;
+                        String t=pObj.optString("text","");
+                        if(!t.isEmpty())sb.append(t);
+                    }
+                    String ans=sb.toString().replaceAll("\\*+","").trim();
+                    if(!ans.isEmpty())return ans;
+                }
+            }
+            return target+"의 상세 메뉴 정보를 찾지 못했습니다.";
+        }catch(Exception e){
+            android.util.Log.w("LiveTools","place_info error",e);
+            return target+" 정보를 조회하는 중 오류가 발생했습니다.";
+        }finally{if(conn!=null)conn.disconnect();}
+    }
 }
