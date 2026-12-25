@@ -1,5 +1,59 @@
 # MaMa-AI
 
+## V6.30 Live (270) · 음악 고음질(`MODE_NORMAL`) 자동 전환·내비 종료/홈 이동 보강·무선 끊김 일시중지(재연결 자동복귀) · 2026-12-26
+
+브랜치 `master` (실기 `R3CXA0PPGAK` / `SM-S926N` Android 17 · `app.glasses.voice.fieldtest` V6.30 · `versionCode 270`). Live·호출 대기 중 음악이 통화 음질(저음질)로 나오던 문제, 네이버 지도 전면 상태에서 `go_home`이 동작하지 않던 문제, 무선 기기 끊김 시 폰 스피커로 자동 전환되거나 오디오 경로 실패가 무한 재시도되던 문제를 수정했다.
+
+### 구현 내용
+
+- **음악 고음질(`MODE_NORMAL`) 자동 전환 (`Listen.java`, `Realtime.java`)**:
+  - `Listen.java`: 음악 재생 시 통화 모드를 해제(`clearCommunicationDevice()` + `MODE_NORMAL`)하는 `musicBreak` 로직을 블루투스 헤드셋뿐 아니라 휴대폰 내장 스피커/수화기(`TYPE_BUILTIN_SPEAKER`, `TYPE_BUILTIN_EARPIECE`)에도 적용했다.
+  - `Realtime.java`: Live 중 `play_music` 재생이 시작되면 짧은 안내 후 2.8초 뒤 Live를 자동 종료(`Live 음악 고음질 전환 · 호출 대기 복귀`)해 호출 대기의 `MODE_NORMAL` 고음질 모드로 즉시 전환되도록 했다.
+- **내비 종료 및 백그라운드 홈 이동 보강 (`MapControl.java`, `PhoneTools.java`)**:
+  - `MapControl.goHomeOrStopNav()`: 접근성 서비스가 켜져 있고 네이버 지도가 전면에 있으면 `"안내종료"`/`"안내취소"`/`"경로취소"`/`"종료"` 버튼 클릭을 시도한 뒤 `GLOBAL_ACTION_HOME`으로 이동한다.
+  - `PhoneTools.home()`: 접근성 미활성 상태에서도 `SYSTEM_ALERT_WINDOW`(`Settings.canDrawOverlays`)가 허용돼 있으면 포커스가 없어도(`hasWindowFocus() == false`) 홈 인텐트를 직접 실행한다.
+- **무선 기기 끊김 시 일시 중지(재연결 자동 복귀) 및 경로 실패 폭주 방지 (`AudioRecovery.java`, `Listen.java`)**:
+  - `AudioRecovery.wantsWireless()` / `preferredWireless()`: 무선 이어폰·안경을 선택한 상태에서 연결이 끊기면 휴대폰 스피커로 자동 전환하지 않고 `null`을 반환한다(폰 사용은 사용자가 직접 선택).
+  - `Listen.java`: 경로 실패(`catch (Lost)`) 시 즉시 `clearCommunicationDevice()` + `MODE_NORMAL`로 통화 모드를 해제한다. 무선 끊김 시 일시 중지 상태로 2.5초마다 원래 무선 기기 재연결만 감지해 자동 복귀하며, 일반 경로 실패는 점진적 백오프(`2s→15s`) 후 5회 연속 실패 시 무한 재시도를 중단한다.
+
+### 실기 검증 결과 (`SM-S926N`, V6.30)
+
+- **홈 이동 (`go_home`)**: `03:58:23` `LiveTools: request go_home` → `topResumedActivity`가 `com.sec.android.app.launcher/.activities.LauncherActivity`로 즉시 이동 확인.
+- **음악 고음질 전환 (`play_music`)**: `03:58:35` `play_music -> media active` → `03:58:38` `Live 음악 고음질 전환 · 호출 대기 복귀` → `03:58:44` `음악 음질 우선 · 통화 경로 해제` → `dumpsys audio`에서 **`mAudioModeOwner: mMode=0 (MODE_NORMAL)`** 확인.
+- **경로 실패 폭주**: `음성 입력 경로 실패` 반복 0회.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+### 아직 확인 못 한 것
+
+- 실제 블루투스 이어폰/안경 연결 상태에서 전원 차단 → 일시 중지 유지 → 재연결 시 자동 복귀 흐름은 실물 블루투스 기기 연결 상태에서 추가 확인이 필요하다.
+- 네이버 지도 안내 중 `MapControl` 접근성 서비스를 켠 상태에서의 `"안내 종료"` 버튼 직접 클릭은 메인폰 접근성 활성화 후 확인이 필요하다.
+
+## V6.29 Live (269) · LTE Live 30초 끊김(`pingInterval`) 해소 및 내장 마이크 호출 대기 1분 주기 리셋 방지 · 2026-12-26
+
+브랜치 `master` (실기 `R3CXA0PPGAK` / `SM-S926N` Android 17 · `app.glasses.voice.fieldtest` V6.29 · `versionCode 269`). 메인폰 LTE 환경에서 Live 세션이 정확히 30초(또는 60초)마다 `SocketTimeoutException`으로 끊기던 원인과, 호출어 대기 중 1분마다 마이크·Vosk가 강제 리셋되던 문제를 수정했다.
+
+### 원인 및 구현 내용
+
+- **LTE Live 30초/60초 끊김 해소 (`Realtime.java`)**:
+  - 기존 `OkHttpClient`의 `.pingInterval(15, TimeUnit.SECONDS)`가 LTE 환경에서 15초 내 PONG 미수신 시 멀쩡히 통신 중인 세션을 정확히 `30.00초`(`29.995s`, `30.003s`, `30.004s`) 또는 `59.98초`에 `SocketTimeoutException`으로 강제 종료하던 문제를 확인했다.
+  - `pingInterval`을 제거하고 `connectTimeout(15s)` / `readTimeout(0)`으로 설정했다.
+  - `onFailure` 진단 로그에 `error.getMessage()`(최대 120자)를 함께 남기도록 보강했다.
+  - 오디오 업링크 전송을 20ms 단건(~40패킷/초)에서 80ms 묶음(`2560B` / GPT `3840B`, 최대 95ms, ~10~12패킷/초)으로 변경해 모바일 망 패킷 오버헤드를 줄였다.
+- **내장 마이크 호출어 대기 1분 주기 강제 리셋 방지 (`Listen.java`)**:
+  - Galaxy S24+(Android 17)의 `AudioSource.VOICE_COMMUNICATION` 노이즈 게이트가 조용한 환경에서 PCM을 `0`으로 누를 때 `digitalSilence >= 12초` 조건이 매 1분마다 발동해 `AudioRecord` 재생성 및 Vosk `decoder.reset()`을 반복하던 문제를 확인했다.
+  - 내장 스피커/수화기 경로(`TYPE_BUILTIN_SPEAKER`, `TYPE_BUILTIN_EARPIECE`)는 디지털 무음 먹통 재시작 대상에서 제외하고, 블루투스 경로의 무음 임계치도 20초로 완화했다.
+
+### 실기 검증 결과 (`SM-S926N`, V6.29)
+
+- **LTE 연속 대화 (PC 한국어 TTS 입력)**: `03:40:06` ~ `03:41:37` **91초 연속 유지** (기존 30.00초 끊김 → `SocketTimeoutException` **0회**, 수동 종료 시점까지 생존, `get_datetime`·`get_location` 정상).
+- **Wi-Fi 연속 대화 (PC 한국어 TTS + 사진 촬영)**: 45초 테스트(`0.19~0.28초` 응답 지연, `get_datetime`·`get_location` 정상) 및 **75초 연속 대화**(`take_photo` 촬영 2172ms + 분석 3705ms + 음성 전송 일시 중단/재개 + 끼어들기 모두 정상, 오류 **0회**).
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+### 아직 확인 못 한 것
+
+- LTE 환경에서 서버 응답 지연(KT IPv6-only + 464XLAT 경로에서 간헐적 수초~20초대 지연 누적) 자체는 통신망/IPv6 경로 특성으로 남아 있어, 필요 시 IPv4 우선 DNS 옵션 검토가 필요하다.
+- 호출어 자동 대기 상태에서 1분 이상 조용히 둔 뒤 `레코더 재생성 0회` 유지 및 사용자 육성 호출어 인식률은 실사용 중 추가 확인이 필요하다.
+
 ## V6.28 Live (268) · 기억 기능(Notebook) Live·로컬 전면 수정 및 실기 검증 · 2026-12-25
 
 브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.28 · `versionCode 268`). 로컬·Live 양쪽에서 기억 저장·검색·목록·삭제가 안정적으로 동작하도록 전면 수정했다.

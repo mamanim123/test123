@@ -295,12 +295,15 @@ final class PhoneTools {
         return "음악 일시정지를 요청했어요.";
     }
     static String home(Context c){
+        String viaAccess=MapControl.goHomeOrStopNav();
+        if(viaAccess!=null)return viaAccess;
         Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try{
             Main screen=Realtime.visible.get();
-            if(screen==null||!screen.hasWindowFocus())return "앱을 강제 종료할 수 없어요. "+Commands.notifyAction(c,home,"홈으로 이동");
+            boolean canBg=android.provider.Settings.canDrawOverlays(c);
+            if((screen==null||!screen.hasWindowFocus())&&!canBg)return "앱을 강제 종료할 수 없어요. "+Commands.notifyAction(c,home,"홈으로 이동");
             c.startActivity(home);
-            return "홈 화면 이동을 요청했어요. 앱은 백그라운드에 남을 수 있어요.";
+            return "홈 화면으로 이동했어요. 내비 안내가 계속되면 알림이나 지도에서 종료해 주세요.";
         }catch(RuntimeException e){return "홈 화면으로 이동하지 못했어요.";}
     }
     static void forgetMusic(){musicWanted=false;}

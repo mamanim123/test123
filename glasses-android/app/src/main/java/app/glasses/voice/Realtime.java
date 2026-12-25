@@ -11,13 +11,15 @@ import org.json.*;
 /** 개인 테스트용. 키는 실행 중에만 보유하고, 연결이 끝나면 자동 재접속하지 않는다. */
 final class Realtime extends WebSocketListener {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-        .followRedirects(false).followSslRedirects(false).pingInterval(15,TimeUnit.SECONDS).build();
+        .followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15,TimeUnit.SECONDS).readTimeout(0,TimeUnit.MILLISECONDS).build();
     private final boolean gpt;
     private final String model;
     // 통역 전용 세션(translationConfig) · 상대 언어명이 들어 있으면 번역 모델로 따로 연결한다.
     volatile String interpreter="";
     // 통역 목소리 고정 · 번역 모델은 지정하지 않으면 턴마다 보이스가 바뀐다(Puck 남성 / Kore 여성).
     volatile String interpreterVoice="";
+    private volatile long musicReleaseAt=0;
     private boolean interpretingMode(){return !interpreter.isEmpty()&&(!gpt||bidiInterpretMode());}
     private boolean bidiInterpretMode(){return interpreter!=null&&interpreter.toLowerCase(java.util.Locale.ROOT).startsWith("bidi");}
     private boolean listenOnlyMode(){return interpretingMode()&&!bidiInterpretMode();}
@@ -363,7 +365,11 @@ final class Realtime extends WebSocketListener {
                         case "pause_music" -> obj("result",PhoneTools.pauseMusic(appContext));
                         case "go_home" -> obj("result",PhoneTools.home(appContext));
                         case "end_live" -> obj("error","대화 종료 의도가 확인되지 않았습니다. 앱 또는 음악 명령을 확인하세요.");
-                        case "play_music" -> obj("result",PhoneTools.playMusic(appContext,q));
+                        case "play_music" -> {
+                            String res=PhoneTools.playMusic(appContext,q);
+                            if(!res.contains("실패")&&!res.contains("없")&&!res.contains("못"))musicReleaseAt=SystemClock.elapsedRealtime()+2800;
+                            yield obj("result",res);
+                        }
                         case "volume" -> obj("result",PhoneTools.volume(appContext,args==null?"":args.optString("action"),args==null?"":args.optString("level")));
                         case "media_control" -> obj("result",PhoneTools.mediaAction(appContext,args==null?q:args.optString("action")));
                         case "app_action" -> {
@@ -581,7 +587,9 @@ final class Realtime extends WebSocketListener {
     private void fail(String message) { if(!done&&!"라이브 중지".equals(message)){Cue.error();Listen.logEvent("Live 오류 · "+message);} result=message; done=true; }
     void stop() { done=true; secret="";tools.shutdownNow();new Thread(vision::cancel).start(); WebSocket ws=socket; if(ws!=null) ws.cancel(); }
     @Override public void onFailure(WebSocket ws, Throwable error, Response response) {
-        if(!done)Listen.logEvent("Live 통신 오류 · "+error.getClass().getSimpleName());
+        String detail=error.getMessage();
+        if(detail!=null&&detail.length()>120)detail=detail.substring(0,120);
+        if(!done)Listen.logEvent("Live 통신 오류 · "+error.getClass().getSimpleName()+(detail==null||detail.isEmpty()?"":" · "+detail));
         if(!done) fail("연결 실패 · 네트워크, 모델 및 키 확인"+(response==null?"":" ("+response.code()+")"));
     }
     @Override public void onClosing(WebSocket ws,int code,String reason) {
@@ -789,6 +797,9 @@ final class Realtime extends WebSocketListener {
                 service.notice((gpt?"GPT Realtime":"Gemini Live")+" · 음성 전송 중"));
             activity=SystemClock.elapsedRealtime();
             byte[] frame=new byte[gpt?4800:3200], playing=null;
+            java.io.ByteArrayOutputStream audioBatch=new java.io.ByteArrayOutputStream(4096);
+            final int batchTarget=gpt?3840:2560;
+            long batchStart=0;
             Listen.streaming=true;
             long heard=0,spoken=0,firstMic=0;
             boolean voiceActive=false,photoPaused=false,replyActive=false;
@@ -894,9 +905,13 @@ final class Realtime extends WebSocketListener {
                     Listen.logEvent("사진 처리 시간 초과 · 로컬 호출 대기로 복귀");
                     fail("사진 처리 시간 초과");break;
                 }
+                if(musicReleaseAt>0&&now>=musicReleaseAt&&(spoken==0||now-spoken>=400)){
+                    Listen.logEvent("Live 음악 고음질 전환 · 호출 대기 복귀");
+                    return "음악 고음질 전환";
+                }
                 if(paused!=photoPaused){
                     if(stop!=null)try{stop.reset();}catch(Exception ignored){}
-                    if(paused)photoSince=now;else stopResume=now+450;
+                    if(paused){photoSince=now;audioBatch.reset();batchStart=0;}else stopResume=now+450;
                     photoPaused=paused;Listen.logEvent(paused?"Live 사진 처리 · 음성 전송 일시 중단":"Live 사진 처리 · 음성 전송 재개");}
                 // Stop locally on a complete command. Earlier audio frames may already have streamed.
                 if(stop!=null&&size>0&&now-start>=750&&now-spoken>=350&&(paused||now>=stopResume)&&stopWord(stop,frame,size)){
@@ -925,10 +940,16 @@ final class Realtime extends WebSocketListener {
                         }
                     }
                     for(int i=1;i<size;i+=2)if(Math.abs((frame[i]<<8)|(frame[i-1]&255))>1400){heard=activity=now;break;}
-                    String data=Base64.encodeToString(frame,0,size,Base64.NO_WRAP);
-                    JSONObject packet=gpt?obj("type","input_audio_buffer.append","audio",data)
-                        :obj("realtimeInput",obj("audio",obj("mimeType","audio/pcm;rate=16000","data",data)));
-                    if(socket.queueSize()>256000||!socket.send(packet.toString())){Listen.logEvent("Live 음성 전송 지연 · 종료");return "전송 지연";}
+                    if(audioBatch.size()==0)batchStart=now;
+                    audioBatch.write(frame,0,size);
+                    if(audioBatch.size()>=batchTarget||now-batchStart>=95){
+                        byte[] chunk=audioBatch.toByteArray();
+                        audioBatch.reset();batchStart=0;
+                        String data=Base64.encodeToString(chunk,0,chunk.length,Base64.NO_WRAP);
+                        JSONObject packet=gpt?obj("type","input_audio_buffer.append","audio",data)
+                            :obj("realtimeInput",obj("audio",obj("mimeType","audio/pcm;rate=16000","data",data)));
+                        if(socket.queueSize()>256000||!socket.send(packet.toString())){Listen.logEvent("Live 음성 전송 지연 · 종료");return "전송 지연";}
+                    }
                 }
                 // 스트리밍 화면이 켜져 있으면 1초에 한 장씩 계속 보내 모델이 상황 변화를 따라가게 한다.
                 if(!gpt&&camera&&pendingPhotos.get()==0){

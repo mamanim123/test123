@@ -113,6 +113,20 @@ final class AudioRecovery {
         return Main.findByKey(Arrays.asList(manager.getDevices(AudioManager.GET_DEVICES_INPUTS)),mic);
     }
 
+    boolean wantsWireless() {
+        return !fixedPhone && primary!=null && !primary.isEmpty();
+    }
+
+    AudioDeviceInfo preferredWireless(AudioManager manager) {
+        if(!wantsWireless()) return null;
+        var routes=manager.getAvailableCommunicationDevices();
+        int p=Main.findByKey(routes,primary);
+        if(p>=0) for(var r:routes) if(r.getId()==p && Listen.allowedOutput(r)) return r;
+        int b=Main.findByKey(routes,backup);
+        if(b>=0) for(var r:routes) if(r.getId()==b && Listen.allowedOutput(r)) return r;
+        return null;
+    }
+
     AudioDeviceInfo target(AudioManager manager,int current,boolean failed){
         long now=SystemClock.elapsedRealtime();
         if(!failed && now<nextCheck) return null;
@@ -135,6 +149,8 @@ final class AudioRecovery {
                     ||type==AudioDeviceInfo.TYPE_BLE_SPEAKER||type==AudioDeviceInfo.TYPE_BLE_BROADCAST;
             if(isWireless) wireless.add(id);
         }
+        // 무선 기기를 선택한 상태에서 연결이 끊기면 폰 스피커로 자동 전환하지 않고 일시 중지한다(사용자 직접 선택).
+        if(wantsWireless() && wireless.isEmpty()) return null;
         int wanted=AudioChoice.recover(wireless,phone,Main.findByKey(routes,primary),
                 Main.findByKey(routes,backup),current,usable,fixedPhone && !failed);
         if(!failed) wanted=stable.observe(wanted,current,now);

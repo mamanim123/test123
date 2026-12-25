@@ -423,9 +423,10 @@ public class Listen extends Service {
     long nextMusicCheck=0;
     boolean musicBreak=false;
     long wakeBytes=0,digitalSilence=0,lastRestart=0;
-    int wakePeak=0;
+    int wakePeak=0,routeFailStreak=0;
     long wakeReportAt=SystemClock.elapsedRealtime()+60000;
     while(!stopped){try{
+    if(!changed){audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;}
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
     // 안경이 없어도 프로그램이 멈추지 않게 다른 무선 → 폰 스피커로 대체해 계속 듣는다.
@@ -448,6 +449,7 @@ public class Listen extends Service {
      if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new Lost();
      boolean firstWakeFrame=true;
      if(!routed(audio,id,rec))throw new Lost();
+     routeFailStreak=0;
      if(stopped)break;waitingWake=false;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+" · 마이크 준비 중"));
      while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0){android.util.Log.w("VoiceService","마이크 읽기 실패 · 코드="+size);throw new Lost();}
       if(SystemClock.elapsedRealtime()>=wakeReportAt){
@@ -467,8 +469,9 @@ public class Listen extends Service {
        AudioDeviceInfo next=recovery.target(audio,id,false);
        if(next!=null)throw new RouteChange(next);
       }
-      // 페어드 오디오(musicMode=2)에서도 음악 재생 중에는 통화 경로(SCO)를 놓아 A2DP 음질을 지킨다.
-      if(automatic&&classicHeadset(route)&&checkTime>=nextMusicCheck){
+      // 블루투스 헤드셋뿐 아니라 휴대폰 내장 스피커에서도 음악 재생 중에는 통화 모드를 풀어 고음질을 지킨다.
+      boolean musicProtect=classicHeadset(route)||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+      if(automatic&&musicProtect&&checkTime>=nextMusicCheck){
        nextMusicCheck=checkTime+300;
        boolean suspend=gate.update(audio.isMusicActive(),checkTime);
        if(suspend!=musicBreak){
@@ -518,7 +521,9 @@ public class Listen extends Service {
        wakeBytes+=size;wakePeak=Math.max(wakePeak,peak);
        digitalSilence=peak==0?digitalSilence+size:0;
       }
-      boolean stalled=automatic&&!musicBreak&&digitalSilence>=32000*12&&SystemClock.elapsedRealtime()-lastRestart>=60000
+      // 내장 마이크의 통화용 DSP 노이즈 게이트는 조용한 방에서 정상적으로 0을 출력하므로 먹통 재시작 대상에서 제외한다.
+      boolean builtinRoute=route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+      boolean stalled=automatic&&!musicBreak&&!builtinRoute&&digitalSilence>=32000*20&&SystemClock.elapsedRealtime()-lastRestart>=60000
         &&!audio.isMicrophoneMute()&&!audio.isMusicActive();
       if(size==0||stalled){
        if(size==0){wakeZero++;wakeZeroStreak++;}
@@ -707,16 +712,46 @@ public class Listen extends Service {
      if(rec!=null){rec.release();rec=null;}
      if(voice!=null)voice.stop();
      if(decoder!=null)decoder.reset();
+     if(changed){try{audio.clearCommunicationDevice();audio.setMode(AudioManager.MODE_NORMAL);}catch(Exception ignored){}changed=false;}
      AudioDeviceInfo backupRoute=lost instanceof RouteChange change?change.next:recovery.target(audio,id,true);
      if(backupRoute==null){
-      waitingWake=false;
-      state="오디오 연결 해제 · 장치 재확인 중";
-      Thread.sleep(1000);
+      if(recovery.wantsWireless()){
+       routeFailStreak=0;
+       state="무선 기기 연결 끊김 · 일시 중지 (재연결 시 자동 복귀 · 폰 사용은 직접 선택)";
+       logEvent("무선 기기 연결 끊김 · 폰 전환 없이 일시 중지");
+       getSystemService(NotificationManager.class).notify(18,notice("무선 연결 끊김 · 일시 중지 (재연결 대기)"));
+       while(!stopped){
+        AudioDeviceInfo back=recovery.preferredWireless(audio);
+        if(back!=null){
+         id=back.getId();follow(audio,back);
+         logEvent("무선 기기 재연결 감지 · 자동 복귀 · "+back.getProductName());
+         getSystemService(NotificationManager.class).notify(18,notice("무선 재연결 · "+back.getProductName()));
+         break;
+        }
+        Thread.sleep(2500);
+       }
+       continue;
+      }
+      routeFailStreak++;
+      if(routeFailStreak>=5){
+       state="오디오 경로 복구 실패 · 다시 시작해 주세요";
+       logEvent("오디오 경로 연속 실패 5회 · 재시도 중단");
+       break;
+      }
+      state="오디오 연결 해제 · 장치 재확인 중 ("+routeFailStreak+"/5)";
+      Thread.sleep(Math.min(15000L,2000L*routeFailStreak));
       continue;
+     }
+     routeFailStreak++;
+     if(!(lost instanceof RouteChange)&&routeFailStreak>=5){
+      state="오디오 경로 복구 실패 · 다시 시작해 주세요";
+      logEvent("오디오 경로 연속 실패 5회 · 재시도 중단");
+      break;
      }
      id=backupRoute.getId();follow(audio,backupRoute);
      logEvent((lost instanceof RouteChange?"호출어 장치 재선택 · ":"오디오 연결 끊김 · 예비 장치로 전환 · ")+backupRoute.getProductName());
      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 · "+backupRoute.getProductName()));
+     if(!(lost instanceof RouteChange)&&routeFailStreak>1)Thread.sleep(Math.min(10000L,2000L*routeFailStreak));
     }
     // 라우팅 실패로 곧바로 재시작하면 setCommunicationDevice 요청이 27ms 간격으로 폭주한다.
     // 잠시 쉬어 시스템 오디오 서비스가 장치를 정리할 틈을 준다.
