@@ -130,7 +130,10 @@ final class AudioRecovery {
             String address=route.getAddress();
             if(address!=null && lowUntil.getOrDefault(address.toUpperCase(Locale.ROOT),0L)>now) continue;
             if(id==current) usable=true;
-            if(Listen.bluetooth(route)) wireless.add(id);
+            int type=route.getType();
+            boolean isWireless=Listen.bluetooth(route)||type==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    ||type==AudioDeviceInfo.TYPE_BLE_SPEAKER||type==AudioDeviceInfo.TYPE_BLE_BROADCAST;
+            if(isWireless) wireless.add(id);
         }
         int wanted=AudioChoice.recover(wireless,phone,Main.findByKey(routes,primary),
                 Main.findByKey(routes,backup),current,usable,fixedPhone && !failed);

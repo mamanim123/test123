@@ -347,6 +347,8 @@ public class Main extends Activity {
     private String lastQuestion="";
     // 통역 전용 세션(translationConfig) 상대 언어 · 빈 값이면 일반 대화
     private String lastInterpreter="";
+    // 통역 목소리 고정(Puck/Kore) · 빈 값이면 서버 기본(턴마다 바뀜)
+    private String lastInterpreterVoice="";
     private final AudioProbe audioProbe=new AudioProbe();
     static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
@@ -496,7 +498,8 @@ public class Main extends Activity {
                     if(wireless&&!allowed)continue;
                     ids.add(d.getId());
                     routeList.add(d);
-                    if(bt)headsets.add(d.getId());else if(!wireless&&!wired)phoneRoute=d.getId();
+                    // A2DP 로만 붙은 무선이어폰도 통신 후보에 올려야 우선순위(이어폰>안경>폰)가 산다.
+                    if(bt||wireless)headsets.add(d.getId());else if(!wireless&&!wired)phoneRoute=d.getId();
                     JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",wireless)
                         .put("name",wireless||wired?d.getProductName().toString():"휴대폰 스피커");
                     devices.put(row);
@@ -1228,6 +1231,7 @@ public class Main extends Activity {
         // 대시보드에서 동시통역을 누르면 첫 발화로 통역 모드를 켠다.
         lastQuestion=data.optString("question");
         lastInterpreter=data.optString("interpreter");
+        lastInterpreterVoice=data.optString("voice");
         nextAuto=auto;nextLive=target;
         switching="음성 시작 확인 중";
         int ticket=++switchId;
@@ -1286,6 +1290,7 @@ public class Main extends Activity {
             .putExtra("visionModel",model)
             .putExtra("question",streaming?lastQuestion:"")
             .putExtra("interpreter",lastInterpreter)
+            .putExtra("interpreterVoice",lastInterpreterVoice)
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);
