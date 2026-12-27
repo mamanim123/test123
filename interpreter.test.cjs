@@ -79,11 +79,13 @@ test('Interpreter.shareKakao는 MyAI.shareToKakao가 있으면 네이티브로 �
   assert.match(shared, /감사합니다/);
 });
 
-test('Interpreter.open과 close는 예외 없이 동작하며 방향 전환 UI를 렌더링한다', () => {
+test('Interpreter.open과 close는 예외 없이 동작하며 방향 전환·드롭다운 UI를 렌더링한다', () => {
   const { Interpreter, ctx } = load();
   Interpreter.syncState({ active: true, phase: '통역 중' });
   Interpreter.open();
   const root = ctx.document.body.children[0];
   assert.match(root.innerHTML, /⇅ 내 방향/);
+  assert.match(root.innerHTML, /interp-kakao-btn/);
+  assert.match(root.innerHTML, /<select class="interp-lang-select/);
   Interpreter.close();
 });

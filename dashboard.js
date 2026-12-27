@@ -568,24 +568,29 @@ if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
-talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-share="talk" title="대화 내용을 카카오톡으로 보냅니다" style="padding:4px 10px;font-size:12px;border-radius:10px;background:#fee500;color:#191919;border:none;font-weight:700">카톡</button><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
+talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><div id="talk-select-bar" class="talk-select-bar" hidden><span data-talk-cnt>0개 선택</span><div class="interp-pane-actions"><button type="button" data-share="selected" class="talk-kakao-mini">💬 선택 카톡</button><button type="button" data-talk-del="selected">선택 삭제</button><button type="button" data-reset="talk">전체 삭제</button><button type="button" data-talk-sel="cancel">취소</button></div></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line" style="flex-wrap:wrap"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요" style="min-width:140px"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" data-share="talk" class="talk-kakao-btn" title="대화 내용을 카카오톡으로 보냅니다">💬</button><button type="button" data-talk-sel="toggle" title="대화 내용 선택 삭제·카톡 보내기">기록</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
-window.shareTalkToKakao=()=>{
- const liveTxt=window.LiveTalk?.exportText?.()||'';
+window.shareTalkToKakao=(onlySelected=false)=>{
+ const useSel=onlySelected===true||(window.LiveTalk?.hasSelected?.()&&onlySelected!=='all');
+ const liveTxt=window.LiveTalk?.exportText?.(useSel)||'';
  const items=typeof history!=='undefined'&&Array.isArray(history)?history.slice(0,15):[];
  let txt=liveTxt;
- if(!txt&&items.length){
+ if(!useSel&&!txt&&items.length){
   txt='[MaMa-AI 대화 기록 · '+new Date().toLocaleString('ko-KR')+']\n\n'
    +items.slice().reverse().map(x=>'Q: '+(x.q||'')+'\nA: '+(x.a||'')).join('\n\n');
- }else if(!txt){
+ }else if(!useSel&&!txt){
   const pTxt=(talk.querySelector('#answer p')?.textContent||'').trim();
   if(pTxt)txt='[MaMa-AI 대화 · '+new Date().toLocaleString('ko-KR')+']\n\n'+pTxt;
  }
- if(!txt){alert('공유할 대화 내용이 아직 없습니다.');return}
+ if(!txt){alert(useSel?'카톡으로 보낼 대화를 선택하세요.':'공유할 대화 내용이 아직 없습니다.');return}
  if(typeof MyAI!=='undefined'&&MyAI?.shareToKakao){MyAI.shareToKakao(txt);return}
  navigator.clipboard?.writeText(txt).then(()=>alert('대화 내용을 복사했습니다. 카카오톡에 붙여넣으세요.')).catch(()=>{});
 };
 talk.querySelector('[data-share="talk"]')?.addEventListener('click',()=>window.shareTalkToKakao());
+talk.querySelector('[data-share="selected"]')?.addEventListener('click',()=>window.shareTalkToKakao(true));
+talk.querySelector('[data-talk-sel="toggle"]')?.addEventListener('click',()=>window.LiveTalk?.toggleSelect?.());
+talk.querySelector('[data-talk-sel="cancel"]')?.addEventListener('click',()=>window.LiveTalk?.toggleSelect?.(false));
+talk.querySelector('[data-talk-del="selected"]')?.addEventListener('click',()=>window.LiveTalk?.deleteSelected?.());
 $('main').after(talk);
 // 기기 사용 상태: 배터리 시험을 앱에서 보려고 이 탭 메모리에만 모은다.
 const usageStat={since:Date.now(),micMs:0,micAt:0,liveMs:0,liveAt:0,lives:0,photos:0,batt:[]};

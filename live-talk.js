@@ -125,7 +125,7 @@ function begin(pcm){
 }
 // 대화 기록과 최근 사진을 같은 항목으로 저장한다. 대화 지우기로 함께 삭제한다.
 const TALK_KEY='glasses.talk.v1';
-let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0;
+let cur={heard:'',said:'',shot:''},fresh=true,noText=false,lean=0,selectMode=false,selectedIdx=new Set();
 const savedTurn=t=>({id:t.id||'',heard:t.heard||'',said:t.said||'',heardAt:t.heardAt||0,saidAt:t.saidAt||0});
 const past=[];
 try{
@@ -197,19 +197,64 @@ function photoCard(t,img){
  for(const m of modes){const b=add(bar,'button',m,'color:white;border:0;border-radius:12px;padding:10px 16px');b.type='button';b.onclick=()=>show(m)}
  show(modes.includes(t.view)?t.view:'비교');return box;
 }
-function row(t,done){
+function row(t,done,idx=-1){
  const out=[];
+ if(selectMode&&idx>=0&&(t.heard.trim()||t.said.trim())){
+  const chk=document.createElement('label');
+  chk.className='talk-pick-row';
+  const cb=document.createElement('input');
+  cb.type='checkbox';
+  cb.checked=selectedIdx.has(idx);
+  cb.onchange=()=>{if(cb.checked)selectedIdx.add(idx);else selectedIdx.delete(idx);paintSelectBar()};
+  const span=document.createElement('span');
+  span.textContent=(t.heard.trim()?t.heard.trim().slice(0,24):t.said.trim().slice(0,24))||'대화';
+  chk.append(cb,span);
+  out.push(chk);
+ }
  if(t.shot){const img=document.createElement('img');img.src=t.shot;img.alt='보낸 사진';img.style.cssText='display:block;width:100%;max-height:38vh;object-fit:contain;border-radius:14px;margin:8px 0';out.push(img)}
  if(t.translation)out.push(photoCard(t,out.pop()));
  if(t.heard.trim()){const d=document.createElement('div');d.textContent=t.heard.trim();d.className='me';timeLabel(d,t.heardAt);out.push(d)}
  if(done&&t.said.trim()){const d=document.createElement('div');d.textContent=t.said.trim();d.className='ai';timeLabel(d,t.saidAt,t.heardAt);out.push(d)}
  return out;
 }
+function allTurns(){
+ const list=past.slice();
+ if(cur&&(cur.heard.trim()||cur.said.trim()||cur.shot))list.push(cur);
+ return list;
+}
+function paintSelectBar(){
+ const bar=document.querySelector('#talk-select-bar');
+ if(!bar)return;
+ bar.hidden=!selectMode;
+ const cnt=bar.querySelector('[data-talk-cnt]');
+ if(cnt)cnt.textContent=selectedIdx.size+'개 선택';
+}
+function toggleSelect(on){
+ selectMode=typeof on==='boolean'?on:!selectMode;
+ if(!selectMode)selectedIdx.clear();
+ paintSelectBar();
+ paintTalk();
+}
+function deleteSelected(){
+ if(!selectedIdx.size){alert('삭제할 대화를 선택하세요.');return}
+ const all=allTurns();
+ const nextPast=[];
+ for(let i=0;i<all.length;i++){
+  if(selectedIdx.has(i))continue;
+  if(all[i]===cur)continue;
+  nextPast.push(all[i]);
+ }
+ if(selectedIdx.has(all.length-1)&&all[all.length-1]===cur){cur={heard:'',said:'',shot:''};fresh=true}
+ past.length=0;past.push(...nextPast);
+ selectedIdx.clear();selectMode=false;
+ saveTalk();paintSelectBar();paintTalk();
+ if(!past.length&&!cur.heard&&!cur.said)clearTalk();
+}
 function paintTalk(){
  // render()가 #answer를 다시 그려도 기록이 사라지지 않도록 컨테이너를 고정한다.
  let box=document.querySelector('#answer');
  if(!box)return;
- if(!past.length&&!cur.heard&&!cur.said&&!cur.shot)return;
+ if(!past.length&&!cur.heard&&!cur.said&&!cur.shot){paintSelectBar();return}
  const follow=box.scrollHeight-box.scrollTop-box.clientHeight<65;
  box.dataset.live='1';
  let p=box.querySelector('p');
@@ -218,9 +263,10 @@ function paintTalk(){
  // 촬영 미리보기(#cam-shot)를 여기서 지우면 전사문이 올 때마다 사진이 사라져 확인할 수 없다.
  let log=box.querySelector('#talk-log');
  if(!log){log=document.createElement('div');log.id='talk-log';p.before(log)}
- log.replaceChildren(...past.flatMap(t=>row(t,true)),...row(cur,false));
+ log.replaceChildren(...past.flatMap((t,i)=>row(t,true,i)),...row(cur,false,past.length));
  p.textContent=cur.said.trim();
  if(cur.said.trim())timeLabel(p,cur.saidAt,cur.heardAt);
+ paintSelectBar();
  if(follow)box.scrollTop=box.scrollHeight;
  saveTalk();
 }
@@ -261,9 +307,10 @@ function setShot(url,id){
  return !!document.querySelector('#answer');
 }
 function clearTalk(){
- past.length=0;cur={heard:'',said:'',shot:''};fresh=true;
+ past.length=0;cur={heard:'',said:'',shot:''};fresh=true;selectedIdx.clear();selectMode=false;
  try{localStorage.removeItem(TALK_KEY)}catch{}
  document.querySelector('#talk-log')?.remove();
+ paintSelectBar();
  const p=document.querySelector('#answer p');if(p)p.textContent='대화를 지웠습니다.';
 }
 function handle(m){
@@ -322,13 +369,13 @@ function feed(frame){
  sendPcm(frame);
 }
 for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>{player?.resume().catch(()=>{})},true);
-function exportText(){
- const all=past.slice(-15);
- if(cur&&(cur.heard||cur.said))all.push(cur);
- const rows=all.filter(t=>t&&(t.heard||t.said));
+function exportText(onlySelected=false){
+ const all=allTurns();
+ const picked=onlySelected?all.filter((_,i)=>selectedIdx.has(i)):all.slice(-15);
+ const rows=picked.filter(t=>t&&(t.heard||t.said));
  if(!rows.length)return '';
  return '[MaMa-AI 대화 기록 · '+new Date().toLocaleString('ko-KR')+']\n\n'
   +rows.map(t=>(t.heard?'나: '+t.heard+'\n':'')+(t.said?'AI: '+t.said:'')).join('\n\n');
 }
-window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,nativeTurn,next,reply,shot:setShot,clear:clearTalk,exportText,active:()=>!!ws};
+window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,nativeTurn,next,reply,shot:setShot,clear:clearTalk,exportText,toggleSelect,deleteSelected,hasSelected:()=>selectedIdx.size>0,active:()=>!!ws};
 })();

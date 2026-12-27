@@ -449,6 +449,24 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
   border:1px solid #ffffff14;font-size:14px;line-height:1;flex:none;
 }
 .interp-icon-btn.on{background:#65e2dc26;border-color:#65e2dc;color:#65e2dc}
+.interp-kakao-btn,.talk-kakao-btn,.talk-kakao-mini{background:#fee500!important;color:#191919!important;border:none!important;font-weight:700}
+.talk-kakao-btn{padding:8px 11px;border-radius:12px;font-size:15px;line-height:1}
+.talk-kakao-mini{padding:5px 10px;border-radius:99px;font-size:11px}
+.talk-select-bar,.interp-select-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 12px;border-radius:12px;background:#23283c;border:1px solid #65e2dc44;
+  font-size:12px;color:#dce1f2;flex:none;
+}
+.talk-select-bar[hidden]{display:none}
+.talk-select-bar button{padding:5px 9px;border-radius:99px;font-size:11px;background:#ffffff14;border:none;color:#dce1f2}
+.talk-pick-row{display:flex;align-items:center;gap:8px;font-size:12px;color:#9ad0ff;margin:4px 0 2px;cursor:pointer}
+.talk-pick-row input,.interp-pick-item input{
+  appearance:auto;-webkit-appearance:checkbox;width:18px;height:18px;min-width:18px;
+  border-radius:4px;background:transparent;box-shadow:none;accent-color:#65e2dc;margin:0;
+}
+.talk-pick-row input::before,.talk-pick-row input::after,.interp-pick-item input::before,.interp-pick-item input::after{content:none}
+.talk-pick-row input:checked,.interp-pick-item input:checked{background:transparent;box-shadow:none}
+.interp-pick-item{cursor:pointer}
 .interp-modes{
   display:flex;background:#151824;padding:3px;border-radius:12px;
   border:1px solid #ffffff10;gap:3px;flex:none;
@@ -461,10 +479,8 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
 .interp-tools{display:flex;gap:5px}
 
 .interp-langs{
-  display:flex;gap:6px;overflow-x:auto;padding:10px 14px 6px;
-  scrollbar-width:none;flex:none;
+  display:flex;gap:8px;align-items:center;padding:8px 14px 4px;flex:none;
 }
-.interp-langs::-webkit-scrollbar{display:none}
 .interp-langs button{
   flex:none;padding:6px 12px;border-radius:99px;font-size:12px;
   background:#1f2334;border:1px solid #ffffff12;color:#b7bacd;
@@ -473,6 +489,11 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
   background:linear-gradient(120deg,#65e2dc33,#ffd48726);
   border-color:#65e2dc;color:#fff;
 }
+.interp-lang-select{
+  flex:1;min-width:0;padding:6px 12px;border-radius:99px;font-size:12px;
+  background:#1f2334;border:1px solid #ffffff18;color:#dce1f2;outline:none;
+}
+.interp-lang-select.on{border-color:#65e2dc;color:#fff;background:#242b3d}
 .interp-listen-banner{
   margin:10px 14px 4px;padding:8px 12px;border-radius:12px;
   background:#65e2dc1a;border:1px solid #65e2dc33;

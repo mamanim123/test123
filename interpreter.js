@@ -22,6 +22,7 @@
  try{Object.assign(prefs,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch{}
  let turns=[];
  let active=false;
+ let selectMode=false, selectedIds=new Set();
  let phaseText='통역을 시작하려면 아래 버튼을 누르세요';
  let root=null;
 
@@ -110,7 +111,26 @@
   root.setAttribute('aria-label','실시간 동시통역');
   phone.appendChild(root);
   root.addEventListener('click',onClick);
+  root.addEventListener('change',onChange);
   return root;
+ }
+
+ function onChange(e){
+  const sel=e.target.closest('[data-interp-lang]');
+  if(sel){
+   prefs.lang=sel.value||'auto';savePrefs();paint();
+   const p=nativePhone();
+   if(active&&prefs.mode==='bidi'&&p?.send){
+    p.send('voice',{camera:false,question:'',interpreter:buildInterpreterParam(),voice:getVoice()});
+   }
+   return;
+  }
+  const pick=e.target.closest('[data-interp-pick]');
+  if(pick){
+   const id=pick.dataset.interpPick;
+   if(pick.checked)selectedIds.add(id);else selectedIds.delete(id);
+   paint();
+  }
  }
 
  function onClick(e){
@@ -141,8 +161,25 @@
    prefs.size=SIZES[idx];savePrefs();paint();return;
   }
   if(act==='voice'){toggleVoice();return}
-  if(act==='kakao'){shareKakao();return}
-  if(act==='clear'){turns=[];paint();return}
+  if(act==='kakao'){shareKakao(false);return}
+  if(act==='kakaoSelected'){shareKakao(true);return}
+  if(act==='clear'){
+   if(!turns.length){selectMode=false;paint();return}
+   selectMode=!selectMode;
+   if(!selectMode)selectedIds.clear();
+   paint();return;
+  }
+  if(act==='deleteSelected'){
+   if(!selectedIds.size){alert('삭제할 대화를 선택하세요.');return}
+   turns=turns.filter(t=>!selectedIds.has(String(t.id)));
+   selectedIds.clear();selectMode=false;paint();return;
+  }
+  if(act==='deleteAll'){
+   turns=[];selectedIds.clear();selectMode=false;paint();return;
+  }
+  if(act==='cancelSelect'){
+   selectedIds.clear();selectMode=false;paint();return;
+  }
   if(act==='toggle'){toggleSession();return}
   if(act==='speak'){
    const t=turns.find(x=>String(x.id)===btn.dataset.id);
@@ -182,20 +219,48 @@
     </div>
     <div class="interp-tools">
      ${prefs.view==='split'&&prefs.mode==='bidi'?`<button type="button" class="interp-icon-btn ${prefs.flipped?'on':''}" data-interp="flip" title="상대 화면 180도 뒤집기">⇅</button>`:''}
-     <button type="button" class="interp-icon-btn" data-interp="kakao" title="카카오톡 공유">💬</button>
+     <button type="button" class="interp-icon-btn interp-kakao-btn" data-interp="kakao" title="카카오톡 공유">💬</button>
      <button type="button" class="interp-icon-btn" data-interp="size" title="글자 크기">Aa</button>
-     <button type="button" class="interp-icon-btn" data-interp="clear" title="대화 지우기">🗑</button>
+     <button type="button" class="interp-icon-btn ${selectMode?'on':''}" data-interp="clear" title="선택 삭제 / 전체 지우기">🗑</button>
     </div>
    </div>`;
 
+  const otherLangs=LANGS.filter(l=>l.id!=='auto');
   const langBar=prefs.mode==='bidi'?`
    <div class="interp-langs" role="group" aria-label="상대 언어 선택">
-    ${LANGS.map(l=>`<button type="button" class="${prefs.lang===l.id?'on':''}" data-interp="lang" data-val="${l.id}">${l.label}</button>`).join('')}
+    <button type="button" class="${prefs.lang==='auto'?'on':''}" data-interp="lang" data-val="auto">자동 감지</button>
+    <select class="interp-lang-select ${prefs.lang!=='auto'?'on':''}" data-interp-lang aria-label="외국어 선택">
+     <option value="auto"${prefs.lang==='auto'?' selected':''}>외국어 선택…</option>
+     ${otherLangs.map(l=>`<option value="${l.id}"${prefs.lang===l.id?' selected':''}>${l.label}</option>`).join('')}
+    </select>
    </div>`:`
    <div class="interp-listen-banner">어떤 외국어가 들려도 실시간 한국어 자막과 음성으로 통역합니다</div>`;
 
   let body='';
-  if(prefs.view==='split'){
+  if(selectMode){
+   body=`
+   <div class="interp-select-bar">
+    <span>${selectedIds.size}개 선택됨</span>
+    <div class="interp-pane-actions">
+     <button type="button" class="interp-mini interp-kakao-btn" data-interp="kakaoSelected">💬 선택 카톡</button>
+     <button type="button" class="interp-mini" data-interp="deleteSelected">선택 삭제</button>
+     <button type="button" class="interp-mini" data-interp="deleteAll">전체 삭제</button>
+     <button type="button" class="interp-mini" data-interp="cancelSelect">취소</button>
+    </div>
+   </div>
+   <div class="interp-chat size-${prefs.size}">
+    ${turns.length?turns.map(t=>{
+     const idStr=String(t.id),checked=selectedIds.has(idStr);
+     return `<label class="interp-bubble ${t.dir} interp-pick-item">
+      <div class="interp-b-head">
+       <span><input type="checkbox" data-interp-pick="${esc(idStr)}" ${checked?'checked':''}> ${t.dir==='out'?'나 → 상대':'상대 → 나'}</span>
+      </div>
+      ${t.heard?`<div class="interp-sub-txt">${esc(t.heard)}</div>`:''}
+      <div class="interp-main-txt">${esc(t.said||'')}</div>
+     </label>`;
+    }).join(''):'<div class="interp-placeholder" style="margin:auto">저장된 통역 대화가 없습니다</div>'}
+   </div>`;
+  }else if(prefs.view==='split'){
    if(prefs.mode==='bidi'){
     body=`
     <div class="interp-split size-${prefs.size}">
@@ -302,10 +367,11 @@
   if(root&&!root.hidden)paint();
  }
 
- function exportText(){
-  if(!turns.length)return '';
+ function exportText(onlySelected=false){
+  const list=onlySelected?turns.filter(t=>selectedIds.has(String(t.id))):turns;
+  if(!list.length)return '';
   const header='[MaMa-AI 동시통역 기록 · '+new Date().toLocaleString('ko-KR')+']';
-  const lines=turns.map(t=>{
+  const lines=list.map(t=>{
    const tag=t.dir==='out'?'[나 → 상대]':'[상대 → 나]';
    const parts=[tag];
    if(t.heard)parts.push('원문: '+t.heard);
@@ -315,9 +381,9 @@
   return header+'\n\n'+lines.join('\n\n');
  }
 
- function shareKakao(){
-  const txt=exportText();
-  if(!txt){alert('공유할 통역 기록이 아직 없습니다.');return}
+ function shareKakao(onlySelected=false){
+  const txt=exportText(onlySelected);
+  if(!txt){alert(onlySelected?'카톡으로 보낼 대화를 선택하세요.':'공유할 통역 기록이 아직 없습니다.');return}
   if(typeof MyAI!=='undefined'&&MyAI?.shareToKakao){
    MyAI.shareToKakao(txt);
    return;
