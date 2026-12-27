@@ -410,7 +410,7 @@ async function saveRecording(result){
 }
 function mount(host){
  if(!host||q('#cam-row'))return;
- host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>카메라<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">카메라 목록</button><button type="button" id="cam-test">시험 촬영</button><label>영상 녹화 · 위에서 고른 카메라로 소리와 함께 저장</label><button type="button" id="cam-rec" data-cam-rec="1">● 녹화 시작</button><small id="cam-note"></small><small id="rec-note"></small>');
+ host.insertAdjacentHTML('beforeend','<label id="cam-row"><input id="cam-on" type="checkbox">카메라 사용 · 물어보면 사진 한 장 촬영</label><label>📷 카메라 선택<select id="cam-input"><option value="">기본 카메라</option></select></label><button type="button" id="cam-list">🔄 카메라 목록</button><button type="button" id="cam-test">📸 시험 촬영</button><button type="button" id="cam-rec" data-cam-rec="1">● 영상 녹화 시작</button><small id="cam-note"></small><small id="rec-note"></small>');
  const toggle=q('#cam-on'),box=q('#cam-input');
  toggle.checked=on;
  toggle.onchange=async()=>{

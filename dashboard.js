@@ -10,8 +10,7 @@ const picker=document.createElement('select');picker.ariaLabel='AI 선택';
 Glasses.providers.forEach(name=>picker.add(new Option(name)));
 let alias='마마';try{const n=localStorage.getItem('glasses.name'),ai=localStorage.getItem('glasses.ai');if(Glasses.valid(n))alias=n;if(Glasses.providers.includes(ai))picker.value=ai}catch{}
 function voiceControls(){
- return `<h2 style="grid-column:1/-1;margin:0">음성과 카메라</h2>
- <small id="home-state" role="status" style="grid-column:1/-1;margin:0"></small>
+ return `<small id="home-state" role="status" style="grid-column:1/-1;margin:0"></small>
  <small id="wake-mic" style="grid-column:1/-1"></small>
  <div id="wake-signal">
  <meter id="wake-meter" hidden min="0" max="70" value="0" aria-label="호출 마이크 신호">
@@ -20,17 +19,17 @@ function voiceControls(){
  </small>
  </div>
  <div class="more-body" style="grid-column:1/-1">
- <label>호출 마이크<select id="wake-input">
+ <label>🎤 호출 마이크<select id="wake-input">
  <option value="">브라우저 기본 마이크</option>
  </select>
  </label>
- <button type="button" id="wake-list">마이크 목록</button>
- <select id="engine" aria-label="음성 인식 방식">
+ <button type="button" id="wake-list">🔄 마이크 목록 다시 읽기</button>
+ <label>🧠 음성 인식 방식<select id="engine" aria-label="음성 인식 방식">
  <option value="local">로컬 한국어 · 시간과 날짜</option>
  <option value="gemini">Gemini · 음성 직접 질문</option>
  <option value="gpt">GPT Realtime · 바로 대화</option>
  <option value="browser">브라우저 · AI 자유 질문</option>
- </select>
+ </select></label>
  <small id="ai-route"></small>
  <label id="auto-row" hidden>
  <input id="auto-wake" type="checkbox">“${escapeText(alias)}야” 자동 대기</label>
@@ -74,7 +73,7 @@ function settingsPage(){
    <small role="status" id="update-state" class="dev-card-sub"></small>
   </div>
  </details>`:''}
- <details class="dev-fold">
+ <details class="dev-fold" open>
   <summary><span>🎙️ 음성 · 카메라 세부 설정</span></summary>
   <div class="dev-fold-body">
    <section id="wake-controls">${voiceControls()}</section>
