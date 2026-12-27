@@ -704,12 +704,15 @@ final class Realtime extends WebSocketListener {
             }
         } catch(Exception e) { fail("음성 응답 해석 실패"); }
     }
-    private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size){
+    private static boolean stopWord(org.vosk.Recognizer stop,byte[] frame,int size,String wakeName){
         try{
             if(!stop.acceptWaveForm(frame,size))return false;
             JSONObject res=new JSONObject(stop.getResult());
             String text=res.optString("text");
-            if(StopWord.match(text)&&!text.replace(" ","").equals("들어가")){
+            String compact=text.replace(" ","");
+            String wake=wakeName==null?"":wakeName.replace(" ","");
+            boolean explicit=compact.startsWith("라이브")||compact.startsWith("마마")||compact.startsWith("비서")||(!wake.isEmpty()&&compact.startsWith(wake));
+            if(explicit&&StopWord.match(text)&&!compact.equals("들어가")){
                 if(!StopWord.confident(res)){
                     android.util.Log.i("VoiceService","로컬 중지 오탐 무시(낮은 신뢰도): "+text);
                     return false;
@@ -926,7 +929,7 @@ final class Realtime extends WebSocketListener {
                     if(paused){photoSince=now;audioBatch.reset();batchStart=0;}else stopResume=now+450;
                     photoPaused=paused;Listen.logEvent(paused?"Live 사진 처리 · 음성 전송 일시 중단":"Live 사진 처리 · 음성 전송 재개");}
                 // Stop locally on a complete command. Earlier audio frames may already have streamed.
-                if(stop!=null&&size>0&&now-start>=750&&now-spoken>=350&&(paused||now>=stopResume)&&stopWord(stop,frame,size)){
+                if(stop!=null&&size>0&&now-start>=750&&now-spoken>=350&&(paused||now>=stopResume)&&stopWord(stop,frame,size,service.getSharedPreferences("voice",0).getString("alias","마마"))){
                     // 재생 버퍼까지 비워야 "중지"라고 말한 뒤에 남은 소리가 이어지지 않는다.
                     output.clear();interrupt=true;playing=null;
                     speaker.pause();speaker.flush();speaker.play();

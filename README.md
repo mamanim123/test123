@@ -1,5 +1,388 @@
 # MaMa-AI
 
+## V6.46 Live (286) · 카드형 UI 개편·대중교통 길찾기/화면 읽기·음악 양보/로컬 중지어 오탐 개선 · 2026-12-27
+
+브랜치 `5.40` (`app.glasses.voice.fieldtest` V6.46 · `versionCode 286`). `H:\test\스마트앱`의 V6.35 정본을 `F:\test\스마트앱`으로 동기화한 뒤, UI·대중교통 길찾기·Live 안정성을 실기(`R3CM708PY1E`, `SKY AI Glasses A1`)에서 단계별로 검증하며 개선했다.
+
+### 구현 내용
+
+- **토글 UI 및 기기·설정 탭 카드형 개편 (`dashboard.css`, `dashboard.js`, `android-ui.js`, `camera.js`, `toolbox.js`, V6.36~V6.40)**:
+  - 원클릭 `ON`/`OFF` 배지 토글 스위치 적용 및 기기 탭 `마이크·스피커 자동 전환` 글자 겹침 제거, 음성 대기 중(`audio.active`) 토글 잠금 해제.
+  - 기기 탭 상단을 `👓 내 스마트안경 · 기기` 히어로 카드 + 3열 액션 바로 통합하고 세부 항목·연동·진단을 아코디언(`.dev-fold`)으로 정리, `내 기기`(`myDevices()`) 표시 동기화.
+  - 설정 탭을 2열 카드 버튼 그리드(`#set-home`) → 클릭 시 전용 패널(`.set-sheet`) 열기 → `‹ 뒤로` 복귀 구조로 개편(`document.onclick` `render()` 충돌 및 `.set-grid[hidden]` 보완).
+  - `Live 연결 시험` 소요 시간(`ms`) 표시, `생활 도우미`에 `표지판·메뉴판 핵심` 프리셋 및 `Toolbox.rememberPhoto()` 추가.
+- **대중교통(버스/지하철) 길찾기 및 화면 읽기 보완 (`MapPlan.java`, `PhoneTools.java`, `Realtime.java`, V6.41~V6.44)**:
+  - `MapPlan.transit()` 추가 및 `PhoneTools.showMap()`에 네이버 지도 `nmap://route/public`, 카카오맵 `PUBLICTRANSIT`, 구글 지도 `mode=r` 대중교통 분기 구현.
+  - 네이버 지도 `route/public` · `route/walk` 실행 시 현재 위치(`slat`, `slng`, `sname=현재위치`)를 함께 전달해 도착지 입력 누락 없이 즉시 경로가 계산되도록 보완.
+  - `Realtime.java` 지침에 `map_read` 안내를 추가하고, 지도 실행(`lastMapLaunchAt`) 직후 `map_read` 호출 시 2.8초 로딩 대기 후 화면을 읽도록 개선.
+- **음질 보호 유지 및 Live 오작동/중지어 오탐 차단 (`MusicGate.java`, `Realtime.java`, V6.45~V6.46)**:
+  - `MusicGate(startDelay, stopDelay)` 및 `canYield(..., minQuiet)` 오버로드를 추가해 로컬 대기는 `1.5초` 빠른 음질 보호를 유지하고, Live 중에는 `5초` 이상 연속 음악 재생 + `8초` 이상 대화 없음일 때만 양보하도록 조정.
+  - `Realtime.stopWord()`에서 로컬 Vosk 즉시 끊기는 `라이브`/`마마`/`비서`/호출 이름이 앞에 붙은 2어절 이상 명시적 명령만 허용해 일반 대화(`"자동차로는"` → `"스톱"` 오탐 등) 중 세션이 끊기는 문제를 차단(`"들어가"` 등은 서버 `end_live()`가 정상 처리).
+
+### 검증 결과 (V6.36 ~ V6.46)
+
+- **단위 테스트**: `node --test` 87건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test.py` 56건 + `tests/test_*.py` 20건 통과, Java `MapPlanTest` · `MusicGateTest` 등 통과.
+- **실기(`R3CM708PY1E`) 검증**:
+  - `SKY AI Glasses A1` 연결·배터리(`99%`)·시험 촬영(8초 이내 수신)·Live 연결 시험(`895ms~1115ms`)·설정 카드 전 패널 전환 정상 동작 확인.
+  - `MapControl` 접근성 활성화 후 네이버 지도 대중교통 경로에서 실제 정류장·버스 번호·환승·소요시간 읽기 성공(`"흥남사거리에서 85번 버스를 타고 비응항에서 99번으로 환승해 선유도까지 총 1시간 33분 걸립니다."`).
+  - V6.46(`build-pc.cmd update`) 빌드·v2 서명 검증·데이터 유지 실기 설치(`Success`) 완료.
+
+## V6.35 Live (275) · 음성 확인형 전화·시간 리마인더·안경 저배터리/끊김 안내·테스트/API 개선 · 2026-12-26
+
+브랜치 `master` (`app.glasses.voice` / `app.glasses.voice.fieldtest` V6.35 · `versionCode 275`). 전체 점검에서 확인된 문제점 개선과 핵심 핸즈프리 기능 3종을 추가했다.
+
+### 구현 내용
+
+- **음성 확인형 바로 전화 걸기 및 백그라운드 폴백 (`PhoneTools.java`, `Commands.java`, `Realtime.java`)**:
+  - `PhoneTools.dial()`이 화면 미표시·잠금·백그라운드 상태에서도 연락처(`READ_CONTACTS`)와 전화 별칭을 조회해 `notifyAction` 알림 폴백과 18초 음성 확인(`PendingCall`)을 제공하도록 개선했다.
+  - `Commands.java` 로컬 명령에서도 연락처 이름 조회 및 `"응/걸어/취소"` 음성 확인 응답을 우선 처리하며, 별칭 등록 시 영문·숫자(`1~20자`)를 허용하고 앱 실행 정규식(`APP_VERB_SUFFIX`) 중복을 제거했다.
+  - `Realtime.java`의 `dial_phone` 도구에 `confirm` 파라미터를 추가해 Live 대화 중에도 확인 후 즉시 발신할 수 있도록 했다.
+- **기억 기반 시간 리마인더·타이머 이중 경로 (`ReminderManager.java`, `LocalTimer.java`, `Commands.java`, `Realtime.java`)**:
+  - `LocalTimer.parseReminder()`로 `"30분 뒤에 약 먹으라고 알려줘"` 형태의 시간+내용 발화를 파싱해 `ReminderManager.schedule()`로 고우선순위 알림 및 `Listen.announce()` TTS 음성 안내를 실행한다.
+  - Live 경로(`Realtime.java`)에 `set_reminder(seconds, message)` 도구와 지시문을 추가해 로컬·Live 이중 경로를 모두 지원한다.
+- **안경 배터리 부족·연결 끊김 음성 안내 (`Listen.java`, `Main.java`, `HeyCyanSdk.java`)**:
+  - `Main.glassesBattery()`에서 안경 배터리 15% 이하 감지 시 10분 쿨다운으로 음성 안내를 출력한다.
+  - `HeyCyanSdk.disconnectOnce()`에서 연결 완료(`ready=true`) 후 끊김 발생 시 30초 쿨다운으로 `"안경 연결이 끊어졌습니다."` 음성 안내를 출력한다.
+- **Android Deprecated API 및 Python 테스트 구조 개선 (`PhoneTools.java`, `tests/__init__.py`)**:
+  - `LocationManager.requestSingleUpdate` → `getCurrentLocation`으로 전환하고, `Geocoder` 호출을 API 33+ `GeocodeListener`와 API 31~32 레거시로 분기했다.
+  - 주요 빈 `catch` 블록에 `Log.w` 진단을 보강했고, `tests/__init__.py`를 추가해 `unittest discover -s tests -t .`가 정상 실행되도록 했다.
+
+### 검증 결과 (V6.35)
+
+- **단위 테스트**: `node --test` 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test.py` 56건 + `tests/test_*.py` 20건 통과.
+- **APK 빌드 및 서명**: `build-mama.bat quiet` (`MaMa-AI.apk`, `MaMa-AI-Live.apk` V6.35 `versionCode 275`) 빌드 성공 및 `apksigner` v2 서명 검증 통과.
+- **실기 설치**: `R3CM708PY1E`에 기존 설치본과 현재 PC 디버그 서명 키가 달라 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`로 덮어쓰기 설치 보류(기존 데이터 보존을 위해 삭제하지 않음).
+
+## V6.33 Live (273) · 설정 탭 첫 화면 2×2 퀵 카드·세부 설정 접이식 정리 · 2026-12-26
+
+브랜치 `master` (실기 `R3CM708PY1E` / `SM-G977N` · `app.glasses.voice.fieldtest` V6.33 · `versionCode 273`). 설정 탭 첫 화면 전체를 차지하던 기존 `#wake-controls`를 접이식 카드로 정리하고, 기기 탭과 동일한 2×2 퀵 액션 컬러 카드·호출 이름·AI 모델 카드를 전면에 배치했다.
+
+### 구현 내용
+
+- **설정 탭 상단 2×2 퀵 액션 컬러 카드 (`dashboard.js`, `android-ui.js`)**: `🤖 Live 연결 시험`(민트), `⬆️ PC 업데이트`(블루), `🔐 앱 권한 설정`(에메랄드), `📦 다운로드 APK`(퍼플) 4개 카드를 첫 화면에 배치했다.
+- **세부 설정 접이식 정리 및 CSS 충돌 해소 (`dashboard.js`, `dashboard.css`)**:
+  - 기존 `#wake-controls`(음성과 카메라 세부 항목)를 하단 `🎙️ 음성 · 카메라 세부 설정` 접이식 아코디언(`.dev-fold`)으로 정리하고, 이중 박스 배경/테두리를 제거했다.
+  - `#settings #key-guide`의 기존 밑줄 링크 오버라이드를 제거해 `API 키 발급 ↗` 버튼을 `Live 연결 시험`과 동일한 2열 카드 버튼으로 맞췄다.
+
+### 실기 및 단위 검증 결과 (`R3CM708PY1E`, V6.33)
+
+- **실기 화면 확인**: 테스트폰(`SM-G977N`) 설치 후 설정 탭 상·하단 스크린샷 확인 — 첫 화면 2×2 컬러 카드·호출 이름 카드·AI 모델 카드·하단 아코디언 2종(`음성·카메라 세부 설정`, `시스템 진단`) 모두 겹침·깨짐 없음, WebConsole JS 오류 0건.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.32 Live (272) · 역할 카드 및 설정 탭 카드형 심플 UI/UX 통일 · 2026-12-26
+
+브랜치 `master` (실기 `R3CM708PY1E` / `SM-G977N` · `app.glasses.voice.fieldtest` V6.32 · `versionCode 272`). V6.31 기기 탭에 이어 `역할` 영역과 `설정` 탭도 동일한 그라데이션 카드·배지·2열 버튼·접이식 아코디언 스타일로 통일했다.
+
+### 구현 내용
+
+- **장치 역할 카드 (`dashboard.js`, `dashboard.css`)**: `🎛️ 장치 역할` 단일 카드로 통합하고, `＋ 새 기기` 헤더 버튼, `마이크·스피커 자동 전환` 토글 바, `🎤 마이크`·`🔊 스피커`·`📷 카메라`·`🔁 예비 카메라` 셀렉트, `마이크/스피커 테스트` 2열 그리드로 정리했다.
+- **설정 탭 카드화 (`dashboard.js`, `android-ui.js`, `dashboard.css`)**:
+  - `🗣️ 음성 · 호출 이름` 카드 (`#wake-controls` + Live/로컬 호출 이름 1줄 폼)
+  - `🤖 AI 모델 · API 키` 카드 (제공사 칩 + 초록 암호화 배지 + 2열 `응답 재시험`/`키 삭제·해제`, `Live 연결 시험`/`API 키 발급 ↗`)
+  - `⬆️ 앱 업데이트 · 권한` 카드 (`PC에서 업데이트` 강조 버튼 + `다운로드 APK`/`앱 권한 설정` 2열)
+  - `🛠️ 시스템 진단 · 최근 120건 로그` 하단 접이식 아코디언 카드(`.dev-fold`)로 기본 접힘 처리
+  - 기존 DOM ID 및 이벤트 핸들러 100% 유지.
+
+### 실기 및 단위 검증 결과 (`R3CM708PY1E`, V6.32)
+
+- **실기 화면 확인**: 테스트폰(`SM-G977N`) 설치 후 `기기` 탭(역할 카드) 및 `설정` 탭 상·하단 스크린샷 확인 — 겹침·깨짐 없음, WebConsole JS 오류 0건.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.31 Live (271) · 기기 탭 예쁜 카드형 심플 UI/UX 개편 · 2026-12-26
+
+브랜치 `master` (실기 `R3CM708PY1E` / `SM-G977N` · `app.glasses.voice.fieldtest` V6.31 · `versionCode 271`). 텍스트와 버튼이 세로로 길게 나열되던 `기기` 탭을 기존 번역 허브와 통일된 그라데이션 카드·아이콘·배지 중심의 심플한 카드형 UI로 개편했다.
+
+### 구현 내용
+
+- **상단 2×2 퀵 액션 컬러 카드 (`dashboard.js`, `dashboard.css`)**: `⚙️ 안경 커스텀`(민트), `📡 블루투스 설정`(블루), `🔋 배터리 조회`(에메랄드), `🔄 권한 · 새로고침`(퍼플) 4개 핵심 기능을 2열 컬러 카드로 배치했다.
+- **연결 기기 상태 카드 & 등록 기기 접힘 (`android-ui.js`, `dashboard.css`)**: 기기별 상태 점(`●`/`○`), `사용 중`·`🔋 배터리` 알약 배지, 우측 바로가기 버튼으로 정리하고, `이전에 등록한 기기`는 기본 접힘 아코디언(`.dev-fold`)으로 스크롤을 줄였다.
+- **기능별 카드 그룹화 & 장치 진단 접힘 (`android-ui.js`)**: `🎵 오디오 · 음악 정책`, `🗺️ 네이버 지도 음성 조작`, `🚀 음성 앱 실행 · 📞 전화 권한`(입력+지정 1줄, 연락처/발신 2열)을 독립 카드로 구성하고, `🛠️ 장치 진단`(BLE 검색/안경 판별/사진 정보)은 하단 접이식 카드로 정리했다. 기존 DOM ID와 이벤트 핸들러는 모두 유지했다.
+
+### 실기 및 단위 검증 결과 (`R3CM708PY1E`, V6.31)
+
+- **실기 화면 확인**: 테스트폰(`SM-G977N`) 설치 후 `기기` 탭 상·하단 전체 스크린샷 확인 — 2×2 퀵 카드, 연결 기기 카드, 오디오/지도/앱 실행/전화 권한 카드, 아코디언 모두 겹침·깨짐 없음, WebConsole JS 오류 0건.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.30 Live (270) · 음악 고음질(`MODE_NORMAL`) 자동 전환·내비 종료/홈 이동 보강·무선 끊김 일시중지(재연결 자동복귀) · 2026-12-26
+
+브랜치 `master` (실기 `R3CXA0PPGAK` / `SM-S926N` Android 17 · `app.glasses.voice.fieldtest` V6.30 · `versionCode 270`). Live·호출 대기 중 음악이 통화 음질(저음질)로 나오던 문제, 네이버 지도 전면 상태에서 `go_home`이 동작하지 않던 문제, 무선 기기 끊김 시 폰 스피커로 자동 전환되거나 오디오 경로 실패가 무한 재시도되던 문제를 수정했다.
+
+### 구현 내용
+
+- **음악 고음질(`MODE_NORMAL`) 자동 전환 (`Listen.java`, `Realtime.java`)**:
+  - `Listen.java`: 음악 재생 시 통화 모드를 해제(`clearCommunicationDevice()` + `MODE_NORMAL`)하는 `musicBreak` 로직을 블루투스 헤드셋뿐 아니라 휴대폰 내장 스피커/수화기(`TYPE_BUILTIN_SPEAKER`, `TYPE_BUILTIN_EARPIECE`)에도 적용했다.
+  - `Realtime.java`: Live 중 `play_music` 재생이 시작되면 짧은 안내 후 2.8초 뒤 Live를 자동 종료(`Live 음악 고음질 전환 · 호출 대기 복귀`)해 호출 대기의 `MODE_NORMAL` 고음질 모드로 즉시 전환되도록 했다.
+- **내비 종료 및 백그라운드 홈 이동 보강 (`MapControl.java`, `PhoneTools.java`)**:
+  - `MapControl.goHomeOrStopNav()`: 접근성 서비스가 켜져 있고 네이버 지도가 전면에 있으면 `"안내종료"`/`"안내취소"`/`"경로취소"`/`"종료"` 버튼 클릭을 시도한 뒤 `GLOBAL_ACTION_HOME`으로 이동한다.
+  - `PhoneTools.home()`: 접근성 미활성 상태에서도 `SYSTEM_ALERT_WINDOW`(`Settings.canDrawOverlays`)가 허용돼 있으면 포커스가 없어도(`hasWindowFocus() == false`) 홈 인텐트를 직접 실행한다.
+- **무선 기기 끊김 시 일시 중지(재연결 자동 복귀) 및 경로 실패 폭주 방지 (`AudioRecovery.java`, `Listen.java`)**:
+  - `AudioRecovery.wantsWireless()` / `preferredWireless()`: 무선 이어폰·안경을 선택한 상태에서 연결이 끊기면 휴대폰 스피커로 자동 전환하지 않고 `null`을 반환한다(폰 사용은 사용자가 직접 선택).
+  - `Listen.java`: 경로 실패(`catch (Lost)`) 시 즉시 `clearCommunicationDevice()` + `MODE_NORMAL`로 통화 모드를 해제한다. 무선 끊김 시 일시 중지 상태로 2.5초마다 원래 무선 기기 재연결만 감지해 자동 복귀하며, 일반 경로 실패는 점진적 백오프(`2s→15s`) 후 5회 연속 실패 시 무한 재시도를 중단한다.
+
+### 실기 검증 결과 (`SM-S926N`, V6.30)
+
+- **홈 이동 (`go_home`)**: `03:58:23` `LiveTools: request go_home` → `topResumedActivity`가 `com.sec.android.app.launcher/.activities.LauncherActivity`로 즉시 이동 확인.
+- **음악 고음질 전환 (`play_music`)**: `03:58:35` `play_music -> media active` → `03:58:38` `Live 음악 고음질 전환 · 호출 대기 복귀` → `03:58:44` `음악 음질 우선 · 통화 경로 해제` → `dumpsys audio`에서 **`mAudioModeOwner: mMode=0 (MODE_NORMAL)`** 확인.
+- **경로 실패 폭주**: `음성 입력 경로 실패` 반복 0회.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+### 아직 확인 못 한 것
+
+- 실제 블루투스 이어폰/안경 연결 상태에서 전원 차단 → 일시 중지 유지 → 재연결 시 자동 복귀 흐름은 실물 블루투스 기기 연결 상태에서 추가 확인이 필요하다.
+- 네이버 지도 안내 중 `MapControl` 접근성 서비스를 켠 상태에서의 `"안내 종료"` 버튼 직접 클릭은 메인폰 접근성 활성화 후 확인이 필요하다.
+
+## V6.29 Live (269) · LTE Live 30초 끊김(`pingInterval`) 해소 및 내장 마이크 호출 대기 1분 주기 리셋 방지 · 2026-12-26
+
+브랜치 `master` (실기 `R3CXA0PPGAK` / `SM-S926N` Android 17 · `app.glasses.voice.fieldtest` V6.29 · `versionCode 269`). 메인폰 LTE 환경에서 Live 세션이 정확히 30초(또는 60초)마다 `SocketTimeoutException`으로 끊기던 원인과, 호출어 대기 중 1분마다 마이크·Vosk가 강제 리셋되던 문제를 수정했다.
+
+### 원인 및 구현 내용
+
+- **LTE Live 30초/60초 끊김 해소 (`Realtime.java`)**:
+  - 기존 `OkHttpClient`의 `.pingInterval(15, TimeUnit.SECONDS)`가 LTE 환경에서 15초 내 PONG 미수신 시 멀쩡히 통신 중인 세션을 정확히 `30.00초`(`29.995s`, `30.003s`, `30.004s`) 또는 `59.98초`에 `SocketTimeoutException`으로 강제 종료하던 문제를 확인했다.
+  - `pingInterval`을 제거하고 `connectTimeout(15s)` / `readTimeout(0)`으로 설정했다.
+  - `onFailure` 진단 로그에 `error.getMessage()`(최대 120자)를 함께 남기도록 보강했다.
+  - 오디오 업링크 전송을 20ms 단건(~40패킷/초)에서 80ms 묶음(`2560B` / GPT `3840B`, 최대 95ms, ~10~12패킷/초)으로 변경해 모바일 망 패킷 오버헤드를 줄였다.
+- **내장 마이크 호출어 대기 1분 주기 강제 리셋 방지 (`Listen.java`)**:
+  - Galaxy S24+(Android 17)의 `AudioSource.VOICE_COMMUNICATION` 노이즈 게이트가 조용한 환경에서 PCM을 `0`으로 누를 때 `digitalSilence >= 12초` 조건이 매 1분마다 발동해 `AudioRecord` 재생성 및 Vosk `decoder.reset()`을 반복하던 문제를 확인했다.
+  - 내장 스피커/수화기 경로(`TYPE_BUILTIN_SPEAKER`, `TYPE_BUILTIN_EARPIECE`)는 디지털 무음 먹통 재시작 대상에서 제외하고, 블루투스 경로의 무음 임계치도 20초로 완화했다.
+
+### 실기 검증 결과 (`SM-S926N`, V6.29)
+
+- **LTE 연속 대화 (PC 한국어 TTS 입력)**: `03:40:06` ~ `03:41:37` **91초 연속 유지** (기존 30.00초 끊김 → `SocketTimeoutException` **0회**, 수동 종료 시점까지 생존, `get_datetime`·`get_location` 정상).
+- **Wi-Fi 연속 대화 (PC 한국어 TTS + 사진 촬영)**: 45초 테스트(`0.19~0.28초` 응답 지연, `get_datetime`·`get_location` 정상) 및 **75초 연속 대화**(`take_photo` 촬영 2172ms + 분석 3705ms + 음성 전송 일시 중단/재개 + 끼어들기 모두 정상, 오류 **0회**).
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+### 아직 확인 못 한 것
+
+- LTE 환경에서 서버 응답 지연(KT IPv6-only + 464XLAT 경로에서 간헐적 수초~20초대 지연 누적) 자체는 통신망/IPv6 경로 특성으로 남아 있어, 필요 시 IPv4 우선 DNS 옵션 검토가 필요하다.
+- 호출어 자동 대기 상태에서 1분 이상 조용히 둔 뒤 `레코더 재생성 0회` 유지 및 사용자 육성 호출어 인식률은 실사용 중 추가 확인이 필요하다.
+
+## V6.28 Live (268) · 기억 기능(Notebook) Live·로컬 전면 수정 및 실기 검증 · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.28 · `versionCode 268`). 로컬·Live 양쪽에서 기억 저장·검색·목록·삭제가 안정적으로 동작하도록 전면 수정했다.
+
+### 구현 내용
+
+- **로컬 명령 파싱 순서·자연어 보강 (`Notebook.java`)**:
+  - 판정 순서를 **`삭제` → `명시적 검색` → `최근 목록` → `저장`** 으로 재정렬해 `"저장된 기억 알려줘"` 등 조회 질문이 저장으로 오인되던 문제를 제거했다.
+  - 저장 패턴은 반드시 저장 동사(`해`/`둬`/`놔`)를 요구하고, `"기억좀해줘"`, `"메모해놔"`, `"기억해줘요"` 등 구어체 표현을 지원한다.
+- **Live AI 문맥 검색·삭제 추가 (`Notebook.java`, `Realtime.java`, `Main.java`)**:
+  - `Notebook.searchForAi()`: 일치 항목 최대 5건을 반환하고, 키워드 불일치 시에도 최근 5건을 함께 내려줘 AI가 문맥(*"내 차 어디 댔지?" → "주차는 지하 2층 B12"*)으로 찾아낼 수 있게 했다.
+  - `delete_memory` Live 도구 및 `Notebook.deleteByQuery()`를 추가해 Live에서도 특정 키워드/최근 기억 삭제가 가능하다.
+- **호출어 문법 확장 (`StopWord.java`)**: 대기 문법에 `"기억"`, `"기억해"`, `"기억해 줘"`, `"내 기억"`, `"내 기억 알려 줘"`, `"기억 지워 줘"`, `"메모"`, `"메모해 줘"` 추가.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.28)
+
+- **8단계 전 경로 실측 통과**: 앞쪽 저장 → 뒤쪽 구어체 저장 → 조회(저장 오탐 0) → 로컬 검색 → Live 문맥 검색(`내 차 어디 댔지?`) → Live 전체 조회 → Live 키워드 삭제 → 로컬 키워드 삭제 모두 통과.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.27 Live (267) · 대화·동시통역 내용 카카오톡 공유(‘나에게 보내기’) · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.27 · `versionCode 267`). 대화 내용과 동시통역 기록을 카카오톡 ‘나와의 채팅’으로 간편하게 보낼 수 있는 공유 기능을 추가했다.
+
+### 구현 내용
+
+- **Android 카카오톡 직접 공유 (`Main.java`)**: `MyAI.shareToKakao(text)` 및 `shareChatVoice(interp)` 추가. `Intent.ACTION_SEND` + `com.kakao.talk`으로 카카오톡 공유창을 바로 열고(Android 11+ 패키지 가시성 제약 없이 직접 호출), 카카오톡 미설치 기기에서는 시스템 공유 시트(`ChooserActivity`)로 자동 폴백한다.
+- **UI 공유 버튼 (`dashboard.js`, `interpreter.js`)**:
+  - 대화 탭 상단에 노란 **`카톡`** 버튼 추가 (최근 대화 기록 `Q/A` 정리 전송)
+  - 동시통역 화면 상단 툴바에 **`💬`** 버튼 추가 (통역 타임라인 원문+번역문 정리 전송)
+- **음성 명령 이중 경로 (`Commands.java`, `Realtime.java`)**: 로컬(*"대화 내용 카톡으로 보내줘"*, *"통역 내용 카카오톡으로 공유해 줘"*) + Live(`share_kakao` 도구 및 `systemInstruction`) 동시 연결.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.27)
+
+- 테스트 기기에 카카오톡 미설치 상태에서 `MyAI.shareToKakao(...)` 호출 시 시스템 공유 시트(`ChooserActivity`)가 정상 실행됨을 확인.
+- `node --test`: 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.26 Live (266) · 음성 마이크·스피커 장치 전환 (로컬 + Live 이중 경로) · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.26 · `versionCode 266`). 시끄러운 환경이나 대면 통역 시 손을 쓰지 않고 음성으로 입력 마이크와 출력 스피커를 휴대폰·안경·이어폰 사이에서 바로 전환할 수 있도록 구현했다.
+
+### 구현 내용
+
+- **음성 오디오 장치 전환 (`Main.java`)**: `setAudioDeviceVoice(role, target)` 및 `audioDeviceStatus()` 추가. 휴대폰(`phone`), 안경(`glasses`), 이어폰(`earbuds`) 중 연결된 장치를 찾아 `device`/`micDevice`에 저장하고 UI를 즉시 갱신한다.
+- **로컬 + Live + 호출어 이중 경로 동기화 (`Commands.java`, `Realtime.java`, `StopWord.java`)**:
+  - 로컬 명령: *"마이크 폰으로 바꿔줘"*, *"스피커 안경으로 바꿔줘"*, *"이어폰으로 바꿔줘"*, *"지금 마이크 뭐야?"*
+  - Live 도구: `set_audio_device(role=mic|speaker|both, target=phone|glasses|earbuds)` 선언 및 `systemInstruction` 추가.
+  - 호출어 대기 문법(`StopWord.grammar`): `"마이크"`, `"스피커"`, `"이어폰"`, `"바꿔 줘"` 원샷 구문 추가.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.26)
+
+- **7단계 왕복 실측 통과**: `안경/안경` → `마이크 휴대폰` → `스피커 휴대폰` → `둘 다 안경(복구)` 모두 즉시 반영 및 `MaMaCmd` / `MaMaDiag` 로그 확인.
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.25 Live (265) · Android 12 길안내 크래시 수정, 충전소/주소 누락 폴백, `zoom_photo` 영역 확대 · 2026-12-25
+
+브랜치 `master` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.25 · `versionCode 265`).
+
+### 구현 내용
+
+- **Android 12 백그라운드 길안내 크래시 수정 (`PhoneTools.java`)**: API 34 전용 `setPendingIntentBackgroundActivityStartMode` 호출 두 곳 모두 `Build.VERSION.SDK_INT >= 34` 분기를 추가했다.
+- **맛집·전기차 충전소·시설 주소 보강 (`Realtime.java`, `PhoneTools.java`)**:
+  - `search_place`에서 맛집·추천·충전소·주차장·주유소 요청이거나 결과/주소가 누락된 경우, 현재 지역명(꼬리 문자 정리)을 붙여 절약형 `place_info`로 자동 폴백해 **시설명 + 도로명/지번 주소 + 대표메뉴**를 함께 안내한다.
+- **영역 확대 재분석 도구 `zoom_photo` 추가 (`Realtime.java`)**:
+  - 스트리밍 최신 고해상도 프레임(`1600×1200`) 또는 최근 촬영 사진에서 지정 영역(`center`/`left`/`right`/`top`/`bottom` 등)을 `1.8~4.0배` 크롭 확대해 재분석한다(저해상도 썸네일 `< 400×300`은 안내 메시지 반환).
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.25)
+
+- **`전북특별자치도 군산시 삼학동 주변 전기차 충전소` 실측**:
+  - 4.15초, 실제 3곳(지린성 앞 공영주차장 · 삼학대우아파트 · 삼학동 주민센터)의 **도로명·지번 주소까지 정확히 응답**.
+  - **실제 토큰(`LiveTools`)**: `in=148 / out=191 / total=339`
+- **단위 테스트**: `node --test` 80건(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+
+## V6.22 Live (262) · 모든 권한 일괄 부여, 동시통역 AGC, 절약형 장소/대표메뉴 안내(`place_info`) 실측 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.22 · `versionCode 262`). 모든 런타임 권한 일괄 요청 및 배터리 최적화 제외, 동시통역 작은 외국어 자동 증폭(AGC), 절약형 장소/대표메뉴 웹 안내(`place_info`)를 구현하고 실기에서 실제 토큰 사용량까지 검증했다.
+
+### 구현 내용
+
+- **모든 권한 일괄 요청 & 자동 부여 (`Main.java`, `glasses-android/build-pc.cmd`)**:
+  - `Main.requestMissing()`이 `coreMissing()` 대신 `allMissing()`(카메라·마이크·블루투스·위치 FINE/COARSE·전화·연락처·알림·근거리Wi-Fi)을 한 번에 요청하도록 변경했다.
+  - `build-pc.cmd update`에 `adb install -r -g`와 함께 `dumpsys deviceidle whitelist +app.glasses.voice.fieldtest`를 추가해 배터리 최적화 제외까지 자동 적용한다.
+- **동시통역 마이크 자동 증폭(AGC) (`Realtime.java`)**:
+  - 통역 모드(`bidi` / `listen`)에서 답변 재생 중이 아닐 때, 원거리 상대방·TV 등 작은 외국어(피크 `80~2500`)를 목표 피크 `4200`(최대 `5.5배`, `±30000` 클리핑 방지)으로 부드럽게 증폭해 VAD 누락을 줄였다.
+- **절약형 장소·대표메뉴 안내 (`PhoneTools.java`, `Realtime.java`, `Main.java`)**:
+  - `place_info(name, area)` 도구 추가: `gemini-3.6-flash` + `google_search` + `maxOutputTokens: 220` + `thinkingConfig.thinkingBudget: 0`으로 호출 시에만 1회 실행하며, 사고 파트(`thought`)를 제외하고 2문장 이내로 요약한다.
+  - `Realtime.java` 지시문에 현재 장소/가게 질문 시 `get_location` + 화면(스트리밍 또는 `take_photo`)으로 상호 확인 후 `place_info`로 대표메뉴·특징을 함께 안내하도록 연결했다.
+
+### 실기 검증 결과 (`R3CM708PY1E`, V6.22)
+
+- **권한 확인**: `CAMERA`, `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`, `CALL_PHONE`, `READ_CONTACTS` 8종 `granted=true` + 배터리 최적화 제외(`user,app.glasses.voice.fieldtest`) 확인.
+- **`place_info("이성당", "군산")` 실측**:
+  - 응답(3.5초): *"군산 이성당의 대표 메뉴는 얇은 쌀가루 피 안에 팥소가 듬뿍 들어간 단팥빵과, 아삭한 양배추와 채소를 볶아 튀기지 않고 오븐에 구워낸 야채빵입니다. 국내에서 가장 오래된 빵집 중 하나로 두 빵 모두 쫄깃하고 담백한 식감과 오랜 전통의 맛으로 전국적인 사랑을 받고 있습니다."*
+  - **실제 토큰(`LiveTools`)**: `in=53 / out=133 / total=186` (불필요한 사고 토큰 0)
+- **단위 테스트**: `node --test` 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test` 56건 + `tests/` 20건 통과.
+- **참고**: F 드라이브 여유 공간 부족(약 95MB)으로 `빌드 파일/V6.22/` 사본 복사만 생략하고 빌드된 APK를 실기 설치했다.
+
+## V6.18 Live (258) · Live/로컬 종료 음성 멘트 & 번역 허브 카드형 UI/UX 개편 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.18 · `versionCode 258`). 화면을 보지 않는 상태에서도 대화 종료 여부를 귀로 바로 알 수 있도록 음성 멘트를 추가하고, `번역` 진입 화면을 카드형 UI/UX로 전면 개편했다.
+
+### 구현 내용
+
+- **Live / 로컬 종료 음성 멘트 (`Listen.java`)**:
+  - *"들어가"* / *"라이브 중지"* 등으로 Live가 종료돼 호출 대기로 복귀할 때 `"네, 들어갈게요."`(시간 종료 시 `"대화 시간이 끝나 대기할게요."`, 기타 종료 시 `"대화를 종료하고 대기할게요."`) TTS 멘트를 출력한다.
+  - 로컬 명령 대기 중 *"중지"* / *"그만"* / *"들어가"* 로 취소할 때 `"네, 중지할게요."` 멘트를 출력한다.
+- **`번역` 허브 카드형 UI/UX 개편 (`toolbox.js`, `interpreter.js`, `dashboard.css`)**:
+  - 기존 버튼 나열 UI를 **2열 히어로 카드(`🎧 외국어 실시간 듣기` / `🤝 1:1 양방향 통역`) + `📷 사진·간판·메뉴판 번역` + `✍️ 문장 번역` + 통역 목소리 전환** 카드형 대시보드로 교체했다.
+  - `Interpreter.open(mode, view)`가 모드(`listen`/`bidi`)와 뷰(`split`/`chat`)를 받아 즉시 해당 화면으로 진입한다.
+  - 원탭 언어 칩을 12개 언어+자동 감지(영어·일본어·중국어·베트남어·태국어·스페인어·프랑스어 + **독일어·러시아어·이탈리아어·인도네시아어·카자흐어**)로 확장했다.
+
+### 검증 결과
+
+- `node --test`: 83건 중 80건 통과(3건 USB 스킵, 실패 0건)
+- Python: `bt_bridge_test` 56건 + `unittest discover -s tests` 20건 통과
+- `MaMa-AI V 6.18` v2 서명 검증 및 실기(`R3CM708PY1E`) 설치 `Success`
+- 실기 스크린샷 검수 완료: `번역과 회의` 허브, `1:1 양방향` 대면 분할 화면, `듣기 전용` 화면 3종 확인
+- **아직 확인하지 못한 것**: 실제 음성 발화로 *"들어가"* / *"중지"* 호출 시 종료 멘트 실청취 확인.
+
+## V6.17 Live (257) · 호출어 원샷 문법 확장, 음성 스트리밍·착용감지·안경배터리 이중 경로 동기화, 호출 비프음 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.17 · `versionCode 257`). 호출어 로직 점검 결과를 반영해 음성 제어 정확도와 피드백을 강화하고, `안경 커스텀` 화면의 스트리밍 직접 제어와 2번 누르기 기본값을 정리했다.
+
+### 구현 내용
+
+- **호출어 원샷 문법 확장 (`StopWord.java`)**: `grammar(name, localName)`에 `"스트리밍"`, `"스트리밍 켜 줘"`, `"스트리밍 꺼 줘"`, `"영상"`, `"화면"`, `"안경 배터리"`, `"착용 감지"`, `"동시통역"` 등 원샷 명령을 추가했다. Live 중지어 전용 문법(`grammarForStop`)은 분리 유지해 중지어 오탐 증가를 방지했다.
+- **호출어 승인 비프음 (`Listen.java`)**: `wakeAccepted` 직후 `ToneGenerator(STREAM_NOTIFICATION, 45)`로 80ms 짧은 확인음을 별도 스레드에서 재생해 화면을 보지 않고도 호출 인식 여부를 알 수 있게 했다.
+- **음성 제어 결과 검증 및 이중 경로 동기화 (`Main.java`, `Commands.java`, `Realtime.java`)**:
+  - `Main.streamVoice(boolean)`가 안경 연결·카메라 선택·현재 실행 상태를 검사해 실제 안내 문구를 반환하도록 변경(`Commands.java` 로컬 경로 및 `Realtime.java` `start_stream`/`stop_stream` Live 경로 동시 반영).
+  - `Main.glassesBatteryPercent()`, `Main.wearVoice(boolean)`, `Main.openInterpreterVoice()`를 추가해 로컬(`Commands.java`: 배터리·착용 감지·동시통역 열기)과 Live(`Realtime.java`: `set_wearing_detection`, `get_glasses_battery` 도구 선언 및 `systemInstruction`) 양쪽에서 동일하게 동작하도록 맞췄다.
+- **안경 커스텀 UI 정리 (`GlassesCustom.java`, `glasses-custom.js`, `dashboard.css`)**:
+  - `2번 누르기` 기본값을 `none`(사용 안 함)으로 정리하고 상단 카드에 `스트리밍 시작 / 중지` 버튼을 추가했다. 토글 스위치 CSS 정렬을 수정했다.
+
+### 검증 결과
+
+- `node --test`: 83건 중 80건 통과(3건 USB 스킵, 실패 0건)
+- Python: `bt_bridge_test` 56건 + `unittest discover -s tests` 20건 통과
+- 실기(`R3CM708PY1E`, `MaMa-AI V 6.17` v2 서명 설치):
+  - `SDK 준비 완료 · ready=true`, 볼륨/착용 감지 조회, `안경 커스텀` UI 스크린샷 및 토글 정렬 확인
+  - 스트리밍 시작 → 9.7초 만에 `1600×1200` 첫 프레임 수신 → 스트리밍 중지(`false`) 왕복 검증 완료
+- **아직 확인하지 못한 것**: 실제 음성 발화로 호출어 원샷 명령("비서야 스트리밍 켜줘/꺼줘", "비서야 안경 배터리", "비서야 착용 감지 켜줘") 및 호출 비프음 실청취 확인.
+
+## V6.15 Live (255) · 안경 커스텀 쉬운 UI, 착용 감지·음악 볼륨 실측 제어, 2번 누르기 스트리밍 연결 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.15 · `versionCode 255`). 공식 앱(`com.glasssutdio.wear`) `btsnoop` 풀 원본(`snoop/captures/hci-1798200596782654600.cfa`) 및 벤더 SDK(`glasses_sdk_20250723_v01.aar`) 정적 분석 결과를 바탕으로 실제 동작하는 하드웨어 제어와 쉬운 한국어 UI를 반영했다.
+
+### 확인·구현 내용
+
+- **셔터음/LED 리버스 엔지니어링 결론**:
+  - 공식 앱 APK(`snoop/official-1.0.185.apk`), 벤더 SDK, 실제 사진 촬영 3회(`bc 41 02 01 01` → `02 01 01 ff ff` → `bc 73`) 패킷 모두에 안경 본체 셔터음 무음·LED 제어 BLE 명령은 존재하지 않는다(안경 펌웨어 내부 처리).
+  - `bc` 프레임 `[4..5]` 2바이트가 `payload`의 **`CRC-16/MODBUS` (LE)** 임을 7/7 샘플로 검증했다.
+- **하드웨어 실측 제어 (`HeyCyanSdk.java`, `GlassesCustom.java`, `Main.java`)**:
+  - `착용 감지` (`bc 46`, `wearCheck`): 조회 및 ON/OFF 왕복 실측 성공(`true → false → true`).
+  - `안경 음악 볼륨` (`bc 51`, `getVolumeControl` / `setVolumeControl`): 조회(`음악 10/16 · 통화 15/16 · 시스템 10/16`) 및 음악 채널 변경 왕복 실측 성공(`10 → 6 → 10`).
+  - `GlassesCustom.buildBcFrame(cmd, payload)`(`CRC-16/MODBUS` 자동 계산) 및 `sendBcFrame` 브리지 추가(`0xBC` 시작 프레임은 `cmd=0x41`로 이중 포장하지 않고 GATT 직접 전송).
+- **물리 버튼 2번 누르기 연결 (`HeyCyanSdk.java`, `Main.java`)**:
+  - 실측 `bc 73 kind=0x01` 페이로드(`[01][사진수][00][영상수][00][녹음수][00][01]`)에서 2번 누르기 시 `영상수`(`data[9]`) 증가를 감지해 설정된 보조 동작(`실시간 스트리밍 켜기/끄기` / `동시통역 열기` / `음성 중지` / `사용 안 함`)을 실행한다.
+  - 3번 누르기 전용 BLE 패킷은 안경이 별도로 보내지 않음을 확인했다.
+- **쉬운 한국어 UI & 접이식 BLE 스누퍼 (`glasses-custom.js`)**:
+  - `촬영 결과 음성 안내` → `AI 설명 소리로 읽어주기 (폰/이어폰)`으로 명칭 명확화, 안경 본체 셔터음·LED 펌웨어 고정 안내 추가.
+  - 개발자용 `CRC-16/MODBUS` 프레임 전송기·원시 HEX·BLE 로그는 하단 접이식 `개발자용 BLE 스누퍼 / 역공학 (펼치기)` 안으로 숨김.
+
+### 검증 결과
+
+- `node --test`: 83건 중 80건 통과(3건 USB 스킵, 실패 0건)
+- Python: `bt_bridge_test` 56건 + `unittest discover -s tests` 20건 통과
+- `MaMa-AI V 6.15` v2 서명 검증 및 실기 설치(`Success`), WebView CDP 실측 11/11 항목 통과
+
+## V6.11 Live (251) · 스트리밍·일반 발화 중 로컬 중지어 오탐 끊김 수정 · 2026-12-25
+
+브랜치 `5.40` (실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.11 · `versionCode 251`). 스트리밍을 켜고 "내가 있는 곳 날씨 확인해 줘" 등 일반 질문을 말할 때 로컬 Vosk 중지어 인식기가 `"취소"` / `"중지"`로 오인식해 Live 세션을 강제 종료하던 문제를 수정했다.
+
+### 원인 및 수정 내용
+
+- **원인**: `StopWord.grammar()`에 `"[unk]"` 토큰이 없고 `Realtime.stopWord()`가 단어 신뢰도(`conf`)를 검사하지 않아, 문법에 없는 일반 발화가 2음절 중지어(`"취소"`, `"중지"`)로 강제 매핑되며 세션을 즉시 끊고 있었다(`VoiceService: 로컬 중지 명령 감지: 취소`).
+- **수정**:
+  - `StopWord.java`: `grammarForStop()`에 `"[unk]"` 토큰을 추가하고, Vosk 결과의 단어별 신뢰도(`conf`) 평균이 `0.72` 이상이며 `[unk]`가 포함되지 않은 경우만 허용하는 `confident(JSONObject res)`를 추가했다.
+  - `Listen.java`: 중지어 `Recognizer` 생성 시 `stopUse.setWords(true)`를 설정해 단어 신뢰도를 출력하도록 했다.
+  - `Realtime.java`: `stopWord()`에서 `StopWord.confident(res)`를 통과한 경우에만 세션을 종료하고, 낮은 신뢰도 오탐은 `로컬 중지 오탐 무시(낮은 신뢰도)` 로그만 남기고 무시한다.
+- **검증**: `node --test` 83건 중 80건 통과(3건 USB 스킵, 실패 0건), `glasses-android/build-pc.cmd update`로 `MaMa-AI V 6.11` 실기 설치 완료.
+
+## V6.10 Live (250) · 양방향 동시통역 엔진 및 전용 UI/UX 구현 · 2026-12-25
+
+브랜치 `5.40` (기준 커밋 `f1ded29`, 실기 `R3CM708PY1E` · `app.glasses.voice.fieldtest` V6.10 · `versionCode 250`). 기존 단방향(`targetLanguageCode: "ko"`) 동시통역과 임시 버튼 UI를 전면 개편하여, 어떤 외국어가 들려도 한국어로 말해주고 내가 한국어로 대답하면 상대 외국어로 크게 보여주며 들려주는 양방향 동시통역 시스템과 전용 대면 UI를 구현했다.
+
+### 구현 내용
+
+1. **Android 양방향 통역 엔진 (`Realtime.java`, `Main.java`)**
+   - **`bidi` (1:1 양방향 통역) 모드**: `interpreter`가 `bidi:auto` 또는 `bidi:<언어>`일 때 일반 Live 오디오 모델에 통역 전용 `systemInstruction`(`bidiPrompt()`)과 입·출력 전사(`inputAudioTranscription` / `outputAudioTranscription`)만 적용한다(도구·첫 인사 없음). 한국어 발화는 직전 상대 언어(또는 지정 언어)로, 외국어 발화는 자동 감지해 한국어로 즉시 번역·발화한다.
+   - **`listen` (듣기·자막 전용) 모드**: 기존 `gemini-4-live-translate` + `translationConfig(targetLanguageCode: "ko")` 경로를 `listenOnlyMode()`로 분리 유지해 강연·영상 청취용 단방향 한국어 연속 통역을 지원한다.
+   - **언어별 다시 듣기(TTS)**: `Main.java`에 `speak(String text, String lang)` 및 `Phone.send('speak', { text, lang })`를 추가해 한국어뿐 아니라 영어·일본어·중국어·베트남어·태국어·스페인어·프랑스어 번역문을 해당 언어 억양으로 다시 재생한다.
+
+2. **전용 동시통역 UI/UX (`interpreter.js`, `dashboard.html`, `dashboard.css`, `toolbox.js`, `live-talk.js`, `android-ui.js`)**
+   - **대면 분할 뷰 & 180도 반전**: 상단(상대방 화면 · 한국어→외국어 크게 표시, `⇅` 버튼으로 180도 회전 가능)과 하단(내 화면 · 외국어→한국어 표시)으로 분리하고, 최근 발화 쪽 카드에 초록 하이라이트(`.active-pane`)를 표시한다.
+   - **대화 기록 뷰 & 컨트롤**: 좌/우 말풍선 타임라인(`💬 기록`), `1:1 양방향` / `듣기 전용` 전환, 원탭 언어 칩(`자동 감지`, `영어`, `일본어`, `중국어`, `베트남어`, `태국어`, `스페인어`, `프랑스어`), 글자 크기 3단계(`Aa`), 목소리(`👨 남성`/`👩 여성`), 다시 듣기(`🔊`) 및 복사 지원.
+   - **실시간 상태 동기화**: `live-talk.js` `nativeTurn()`에서 `Interpreter.onTurn()`을, `android-ui.js` `update()`/`changed()`에서 `Interpreter.syncState()`를 호출해 스트리밍 자막·상태 배지·`■ 통역 중지` 버튼을 즉시 반영한다.
+   - **APK 패키징 등록**: `glasses-android/app/build.gradle`의 `sharedDashboard` 태스크에 `interpreter.js`를 포함했다.
+
+### 실기 검증 및 로그 확인 (`R3CM708PY1E`, V6.10)
+
+- **화면·UI 검증**: `번역` → `동시통역` 진입, `⇅` 180도 화면 반전, `🎙 통역 시작` → `■ 통역 중지` 전환 및 상태 배지(`● 통화 장치 연결 중 · 한국어 ↔ 자동 감지`) 실시간 반영 확인.
+- **실제 양방향 발화 로그 (`MaMaDiag`, `19:35~19:36`)**:
+  - `양방향 통역 세션 시작 · 대상 auto · 목소리 Kore` → `Live 연결 완료 · 모델 gemini-live-1`
+  - 6회 연속 발화에서 `ACTIVITY_START/END` → `Live 사용자 전사 수신` → `Live 번역문 수신` → `Live 답변 오디오 출력 시작/종료`(응답 출력 지연 약 `130~210ms`) 정상 동작 확인.
+  - 마이크 `빈읽기 0`, `재생중 피크 0~24`(에코/하울링 없음), 종료 시 `음성 종료 요청` → `음성 서비스 해제`까지 오류 없이 완료.
+- **단위 테스트**: `node --test` 83건 중 80건 통과(3건 USB 스킵, 실패 0건), Python `bt_bridge_test.py` 56건 + `tests/test_*.py` 20건 통과.
+
+### 문제 발생 시 점검 및 수정 가이드
+
+- **동시통역 버튼 클릭 시 전용 화면이 안 열릴 때**:
+  - `glasses-android/app/build.gradle`의 `sharedDashboard` `include` 목록에 `'interpreter.js'`가 포함되어 있는지 확인하고, `dashboard.html`에 `<script src="interpreter.js"></script>`가 `toolbox.js`보다 먼저 로드되는지 확인한다.
+- **`통역 시작` 클릭 시 "Android 앱에서 동작합니다" 안내창이 뜰 때**:
+  - `android-ui.js`가 `const Phone`으로 선언되어 있으므로 `window.Phone`이 아니라 `typeof Phone !== 'undefined' ? Phone : null` (`interpreter.js` `nativePhone()`)로 참조해야 한다.
+- **세션이 켜졌는데 버튼(`■ 통역 중지`)이나 상태 배지가 안 바뀔 때**:
+  - `android-ui.js`의 `update()`(900ms 폴링) 안에 `window.Interpreter?.syncState?.({ active: !!active, phase: state.status || '', streaming: !!state.streaming })`가 유지되고 있는지 확인한다. (`state.phase`가 아니라 `state.status`가 네이티브 상태 문자열이다.)
+- **양방향 통역이 안 되거나 AI가 질문에 대답(잡담)해 버릴 때**:
+  - `Realtime.java`의 `bidiInterpretMode()`에서 `interpreter` 값이 `"bidi:..."`로 시작하는지, `bidiPrompt()`의 통역 전용 지시문이 적용되었는지 확인한다. 듣기 전용(`translationConfig`)은 `listenOnlyMode()`에서만 실행되어야 한다.
+- **번역 음성이 상대방에게 안 들리거나 너무 작을 때**:
+  - 이어폰/안경이 연결돼 있으면 `AudioTrack`(`USAGE_VOICE_COMMUNICATION`)이 이어폰으로만 출력된다. 대면 통역 시 상대에게 들려주려면 기기 탭에서 출력 장치를 폰 스피커로 바꾸거나, 카드의 `🔊 다시 듣기`(`Main.speak(text, lang)`)를 사용한다.
+- **실기 로그 확인 명령**:
+  - `adb logcat -d -s MaMaDiag LiveTools VoiceService MaMaCmd AndroidRuntime`으로 세션 시작·전사·오디오 출력·종료 로그를 확인한다.
+
+## V5.39 동결 규칙 해제 · 회귀 테스트만 유지 · 2026-12-24
+
+- **해제 사유**: V5.39 동결 대상 4가지(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` 매직바이트·끝마커)와 SDK 연결 로그 3줄은 `83dd0fc`→HEAD(`037a3e2`, 45커밋) 동안 한 번도 바뀌지 않았고, 동결이 막고 있던 잔여 과제(패킷 index/total 검증 `0xFD` 핸들러)도 V5.91에서 구현됐다.
+- **유지**: `regression.test.cjs` 3건은 삭제하지 않고 회귀 감시용으로 유지한다(값을 바꿀 때 테스트도 함께 갱신). `AGENTS.md` 4.5 문구를 "동결"에서 "기준선 유지·회귀 감시"로 갱신했다.
+
 ## V5.91 Live (231) · 물리 셔터 자동 원본 수신·AI 설명 실기 검증 · 2026-12-23
 
 브랜치 `5.40` (기준 커밋 `b663a92` / V5.89 `24dd857`). 실기 `R3CM708PY1E` (`app.glasses.voice.fieldtest` V5.91, `versionCode 231`)에서 안경 물리 셔터 1회 촬영 → 원본 수신·갤러리 저장 → 카메라 SDK 복귀 → AI 한국어 설명·음성 출력 경로를 구현하고 실측했다. V5.39 동결 기준선(SDK 연결 로그 3줄, 수동 촬영→썸네일 상수·`isJpeg`)은 유지했다.
