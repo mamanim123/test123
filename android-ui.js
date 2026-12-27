@@ -44,20 +44,19 @@ const Phone = window.MyAI ? (() => {
    $('#secret').placeholder='저장된 키 사용';
    $('#ai-connect').textContent='응답 재시험';
   }
-  $('#settings').insertAdjacentHTML('afterend',`<section id="tools" class="dev-hub" style="margin-top:12px">
-   <details id="diagnostics" class="dev-fold">
-    <summary><span>🛠️ 시스템 진단 · 최근 120건 로그</span></summary>
-    <div class="dev-fold-body">
-     <div class="dev-btn-grid">
-      <button class="tr-btn" data-native="diagRun">진단 실행</button>
-      <button class="tr-btn" data-native="diagCopy">복사</button>
-      <button class="tr-btn" data-native="diagSave">파일 저장</button>
-      <button class="tr-btn" data-native="diagClear">기록 삭제</button>
-     </div>
-     <pre id="diag-lines" class="dev-diag-pre"></pre>
+  $('#settings').insertAdjacentHTML('beforeend',`<div class="set-sheet" data-sheet-panel="diag" hidden>
+   <div class="set-sheet-head"><button type="button" class="set-sheet-back" data-sheet-close="1">‹ 뒤로</button><span class="set-sheet-title">🛠️ 시스템 진단</span><span style="width:48px"></span></div>
+   <div id="diagnostics" class="dev-card">
+    <div class="dev-btn-grid">
+     <button class="tr-btn primary" data-native="diagRun">진단 실행</button>
+     <button class="tr-btn" data-native="diagCopy">복사</button>
+     <button class="tr-btn" data-native="diagSave">파일 저장</button>
+     <button class="tr-btn" data-native="diagClear">기록 삭제</button>
     </div>
-   </details>
-  </section>`);
+    <pre id="diag-lines" class="dev-diag-pre"></pre>
+   </div>
+  </div>`);
+  const badge=$('#set-badge-ai');if(badge)badge.textContent=name+(state.configured?' 저장됨':' 미연결');
  }
  function route(){
   if(!$('#ai-route'))return;

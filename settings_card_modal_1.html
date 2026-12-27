@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MaMa-AI 카드형 설정 시안</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <style>
+    body { font-family: 'Pretendard Variable', Pretendard, sans-serif; background: #0b0d14; color: #f2f4fa; }
+    .phone { max-width: 420px; margin: 0 auto; background: #10131d; border: 1px solid rgba(255,255,255,0.08); border-radius: 28px; overflow: hidden; min-height: 700px; position: relative; }
+    .card-btn {
+      display: flex; flex-direction: column; justify-content: space-between; text-align: left;
+      padding: 16px; border-radius: 20px; min-height: 112px;
+      background: linear-gradient(160deg, #1b2235 0%, #141826 100%);
+      border: 1px solid rgba(255,255,255,0.1);
+      transition: transform 0.12s ease, border-color 0.2s ease;
+      cursor: pointer;
+    }
+    .card-btn:hover { border-color: rgba(255,209,123,0.45); }
+    .card-btn:active { transform: scale(0.97); }
+    .card-val {
+      display: inline-block; margin-top: 8px; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.08); color: #cbd5ee;
+    }
+    .card-val.on { background: rgba(110,240,168,0.15); color: #6ef0a8; }
+    .card-val.amber { background: rgba(255,209,123,0.18); color: #ffd17b; }
+    .sheet {
+      position: absolute; inset: 0; background: #10131d; z-index: 20;
+      display: flex; flex-direction: column; padding: 20px;
+      animation: slideUp 0.18s ease-out;
+    }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+    .opt-btn {
+      display: flex; align-items: center; justify-content: space-between;
+      width: 100%; padding: 14px 16px; border-radius: 16px;
+      background: #171c2b; border: 1px solid rgba(255,255,255,0.08);
+      font-size: 14px; font-weight: 600; color: #f1f2fa; cursor: pointer;
+    }
+    .opt-btn.selected {
+      background: linear-gradient(135deg, rgba(255,182,72,0.16), rgba(255,140,50,0.08));
+      border-color: rgba(255,182,72,0.5); color: #ffd17b;
+    }
+  </style>
+</head>
+<body class="p-4 sm:p-8">
+  <div class="max-w-md mx-auto mb-3 text-center">
+    <h1 class="text-base font-bold text-white">설정 탭 — 카드 버튼 클릭 방식 시안</h1>
+    <p class="text-xs text-slate-400">텍스트 나열 없이 예쁜 카드를 눌러 그 안에서 심플하게 선택합니다</p>
+  </div>
+
+  <div class="phone p-5">
+    <!-- 헤더 -->
+    <div class="flex items-center justify-between mb-5">
+      <div>
+        <div class="text-lg font-bold text-white">설정</div>
+        <div class="text-xs text-slate-400">원하는 카드를 눌러 바로 설정하세요</div>
+      </div>
+      <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-400/15 text-amber-300">V 6.38</span>
+    </div>
+
+    <!-- 2열 예쁜 카드 버튼 그리드 (텍스트 나열 제로!) -->
+    <div class="grid grid-cols-2 gap-3">
+      <button class="card-btn" onclick="openSheet('voice')">
+        <div class="text-2xl">🎙️</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">음성 · Live</div>
+          <span class="card-val on" id="val-voice">Gemini Live · ON</span>
+        </div>
+      </button>
+
+      <button class="card-btn" onclick="openSheet('cam')">
+        <div class="text-2xl">📷</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">카메라 · 촬영</div>
+          <span class="card-val amber" id="val-cam">안경 카메라</span>
+        </div>
+      </button>
+
+      <button class="card-btn" onclick="openSheet('ai')">
+        <div class="text-2xl">🤖</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">AI 모델 · 시험</div>
+          <span class="card-val on">Gemini 저장됨</span>
+        </div>
+      </button>
+
+      <button class="card-btn" onclick="openSheet('alias')">
+        <div class="text-2xl">🗣️</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">호출 이름</div>
+          <span class="card-val">마마야 · 비서</span>
+        </div>
+      </button>
+
+      <button class="card-btn" onclick="openSheet('update')">
+        <div class="text-2xl">⬆️</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">업데이트 · 권한</div>
+          <span class="card-val">모두 허용됨</span>
+        </div>
+      </button>
+
+      <button class="card-btn" onclick="openSheet('diag')">
+        <div class="text-2xl">🛠️</div>
+        <div>
+          <div class="text-sm font-bold text-white mt-2">시스템 진단</div>
+          <span class="card-val">로그 120건</span>
+        </div>
+      </button>
+    </div>
+
+    <!-- 카드 클릭 시 열리는 심플 서브 화면 (예시: 음성·카메라) -->
+    <div id="sheet-voice" class="sheet hidden">
+      <div class="flex items-center justify-between mb-5">
+        <button onclick="closeSheets()" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold text-white">‹ 뒤로</button>
+        <div class="text-base font-bold text-white">🎙️ 음성 · Live 설정</div>
+        <div class="w-12"></div>
+      </div>
+      <div class="space-y-2.5">
+        <button class="opt-btn selected" onclick="pickOpt(this, 'val-voice', 'Gemini Live · ON')">
+          <span>Gemini · 자연스러운 대화</span><span>✓</span>
+        </button>
+        <button class="opt-btn" onclick="pickOpt(this, 'val-voice', 'GPT Realtime')">
+          <span>GPT Realtime · 바로 대화</span><span></span>
+        </button>
+        <button class="opt-btn" onclick="pickOpt(this, 'val-voice', '로컬 한국어')">
+          <span>로컬 한국어 · 시간/날짜</span><span></span>
+        </button>
+        <div class="pt-3 grid grid-cols-2 gap-2.5">
+          <button class="opt-btn justify-center">🔄 마이크 목록</button>
+          <button class="opt-btn justify-center">🔊 음성 테스트</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sheet-cam" class="sheet hidden">
+      <div class="flex items-center justify-between mb-5">
+        <button onclick="closeSheets()" class="px-3 py-1.5 rounded-xl bg-white/10 text-xs font-bold text-white">‹ 뒤로</button>
+        <div class="text-base font-bold text-white">📷 카메라 · 촬영 설정</div>
+        <div class="w-12"></div>
+      </div>
+      <div class="space-y-2.5">
+        <button class="opt-btn selected" onclick="pickOpt(this, 'val-cam', '안경 카메라')">
+          <span>👓 안경 카메라</span><span>✓</span>
+        </button>
+        <button class="opt-btn" onclick="pickOpt(this, 'val-cam', '휴대폰 카메라')">
+          <span>📱 휴대폰 기본 카메라</span><span></span>
+        </button>
+        <div class="pt-3 grid grid-cols-2 gap-2.5">
+          <button class="opt-btn justify-center">📸 시험 촬영</button>
+          <button class="opt-btn justify-center">● 녹화 시작</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function openSheet(name) {
+      closeSheets();
+      const el = document.getElementById('sheet-' + name);
+      if (el) el.classList.remove('hidden');
+      else alert('실제 앱에서는 해당 설정 패널이 열립니다!');
+    }
+    function closeSheets() {
+      document.querySelectorAll('.sheet').forEach(s => s.classList.add('hidden'));
+    }
+    function pickOpt(btn, badgeId, label) {
+      btn.parentElement.querySelectorAll('.opt-btn').forEach(b => {
+        b.classList.remove('selected');
+        if (b.children[1]) b.children[1].textContent = '';
+      });
+      btn.classList.add('selected');
+      if (btn.children[1]) btn.children[1].textContent = '✓';
+      document.getElementById(badgeId).textContent = label;
+    }
+  </script>
+</body>
+</html>

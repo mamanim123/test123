@@ -42,29 +42,55 @@ function aiChip(id,name,status,kind,current){
  return `<button type="button" data-ai="${id}" data-kind="${kind}" aria-pressed="${current}"><strong>${escapeText(name)}</strong><small>${escapeText(status)}</small></button>`;
 }
 function settingsPage(){
+ const camLbl=window.Cam?.current?.()?.label||'기본 카메라';
  return `<section id="settings" class="dev-hub">
- <div class="dev-card">
-  <div class="dev-card-head"><span class="dev-card-title">🤖 AI 모델 · 연결</span><span class="dev-pill">암호화 저장</span></div>
-  <article id="auth"></article>
-  <details class="dev-fold">
-   <summary><span>🔑 모델 · API 키 변경</span></summary>
-   <div class="dev-fold-body">
-    <div id="ai-overview" aria-label="AI 연결 상태"></div>
-   </div>
-  </details>
+ <div id="set-home" class="set-grid">
+  <button type="button" class="set-card-btn" data-sheet="voice">
+   <span class="set-card-ic">🎙️</span>
+   <div><div class="set-card-name">음성 · 카메라</div><span class="set-card-val amber">${escapeText(camLbl)}</span></div>
+  </button>
+  <button type="button" class="set-card-btn" data-sheet="ai">
+   <span class="set-card-ic">🤖</span>
+   <div><div class="set-card-name">AI 모델 · 시험</div><span class="set-card-val on" id="set-badge-ai">연결 확인</span></div>
+  </button>
+  <button type="button" class="set-card-btn" data-sheet="alias">
+   <span class="set-card-ic">🗣️</span>
+   <div><div class="set-card-name">호출 이름</div><span class="set-card-val">${escapeText(alias)}야</span></div>
+  </button>
+  ${Phone?`<button type="button" class="set-card-btn" data-sheet="update">
+   <span class="set-card-ic">⬆️</span>
+   <div><div class="set-card-name">업데이트 · 권한</div><span class="set-card-val">앱 관리</span></div>
+  </button>
+  <button type="button" class="set-card-btn" data-sheet="diag">
+   <span class="set-card-ic">🛠️</span>
+   <div><div class="set-card-name">시스템 진단</div><span class="set-card-val">로그 120건</span></div>
+  </button>`:''}
  </div>
- <div class="dev-card">
-  <div class="dev-card-head"><span class="dev-card-title">🗣️ 호출 이름</span><span class="dev-pill">야/아 제외</span></div>
-  <label class="dev-field">Live 호출 이름
-   <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button class="tr-btn primary">저장</button></form>
-  </label>
-  ${Phone?`<label class="dev-field">로컬 대기 호출 이름
-   <form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button class="tr-btn">저장</button></form>
-  </label><p class="dev-card-sub">Live 종료 후에도 두 호출 이름을 구분합니다.</p>`:''}
+ <div class="set-sheet" data-sheet-panel="voice" hidden>
+  <div class="set-sheet-head"><button type="button" class="set-sheet-back" data-sheet-close="1">‹ 뒤로</button><span class="set-sheet-title">🎙️ 음성 · 카메라</span><span style="width:48px"></span></div>
+  <div class="dev-card"><section id="wake-controls">${voiceControls()}</section></div>
  </div>
- ${Phone?`<details class="dev-fold">
-  <summary><span>⬆️ 앱 업데이트 · 권한 설정</span></summary>
-  <div class="dev-fold-body">
+ <div class="set-sheet" data-sheet-panel="ai" hidden>
+  <div class="set-sheet-head"><button type="button" class="set-sheet-back" data-sheet-close="1">‹ 뒤로</button><span class="set-sheet-title">🤖 AI 모델 · 시험</span><span style="width:48px"></span></div>
+  <div class="dev-card">
+   <article id="auth"></article>
+   <div id="ai-overview" aria-label="AI 연결 상태"></div>
+  </div>
+ </div>
+ <div class="set-sheet" data-sheet-panel="alias" hidden>
+  <div class="set-sheet-head"><button type="button" class="set-sheet-back" data-sheet-close="1">‹ 뒤로</button><span class="set-sheet-title">🗣️ 호출 이름</span><span style="width:48px"></span></div>
+  <div class="dev-card">
+   <label class="dev-field">Live 호출 이름
+    <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button class="tr-btn primary">저장</button></form>
+   </label>
+   ${Phone?`<label class="dev-field">로컬 대기 호출 이름
+    <form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button class="tr-btn">저장</button></form>
+   </label>`:''}
+  </div>
+ </div>
+ ${Phone?`<div class="set-sheet" data-sheet-panel="update" hidden>
+  <div class="set-sheet-head"><button type="button" class="set-sheet-back" data-sheet-close="1">‹ 뒤로</button><span class="set-sheet-title">⬆️ 업데이트 · 권한</span><span style="width:48px"></span></div>
+  <div class="dev-card">
    <div class="dev-btn-grid">
     <button class="tr-btn primary" data-native="update">PC 업데이트</button>
     <button class="tr-btn" data-native="downloads">다운로드 APK</button>
@@ -72,15 +98,22 @@ function settingsPage(){
    <button class="tr-btn" data-native="permissions">앱 권한 설정</button>
    <small role="status" id="update-state" class="dev-card-sub"></small>
   </div>
- </details>`:''}
- <details class="dev-fold" open>
-  <summary><span>🎙️ 음성 · 카메라 세부 설정</span></summary>
-  <div class="dev-fold-body">
-   <section id="wake-controls">${voiceControls()}</section>
-  </div>
- </details>
+ </div>`:''}
  </section>`;
 }
+document.addEventListener('click',e=>{
+ const openBtn=e.target.closest?.('[data-sheet]');
+ if(openBtn){
+  const target=openBtn.dataset.sheet;
+  const home=$('#set-home');if(home)home.hidden=true;
+  document.querySelectorAll('.set-sheet').forEach(p=>p.hidden=p.dataset.sheetPanel!==target);
+  return;
+ }
+ if(e.target.closest?.('[data-sheet-close]')){
+  document.querySelectorAll('.set-sheet').forEach(p=>p.hidden=true);
+  const home=$('#set-home');if(home)home.hidden=false;
+ }
+});
 function keyFields(){
  return `<label>모델 ID<input id="model" aria-label="모델 ID" autocomplete="off"></label>
  <label>API 키<input id="secret" type="password" aria-label="API 키" placeholder="이 제공사의 API 키" autocomplete="off"></label>

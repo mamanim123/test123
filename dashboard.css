@@ -676,6 +676,27 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
   background:#ffffff0a;color:#eef2ff;font-size:12px;font-weight:700;cursor:pointer;margin:0;width:100%;
 }
 .dev-quick-pill:active{transform:scale(.97)}
+.set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.set-card-btn{
+  display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left;
+  padding:15px 14px;border-radius:18px;min-height:106px;margin:0;width:100%;
+  background:linear-gradient(160deg,#1b2235 0%,#141826 100%);
+  border:1px solid #ffffff16;color:#f2f5ff;cursor:pointer;transition:transform .12s ease,border-color .2s ease;
+}
+.set-card-btn:active{transform:scale(.97)}
+.set-card-ic{font-size:22px;line-height:1}
+.set-card-name{font-size:14px;font-weight:700;color:#fff;margin-top:8px}
+.set-card-val{
+  display:inline-block;margin-top:6px;padding:3px 9px;border-radius:999px;
+  font-size:11px;font-weight:700;background:#ffffff14;color:#cbd5ee;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.set-card-val.on{background:#163d2d;color:#6ef0a8}
+.set-card-val.amber{background:#ffb64829;color:#ffd17b}
+.set-sheet{display:flex;flex-direction:column;gap:12px}
+.set-sheet[hidden]{display:none}
+.set-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid #ffffff12}
+.set-sheet-back{padding:7px 12px;border-radius:11px;border:1px solid #ffffff18;background:#1c2235;color:#eef2ff;font-size:12.5px;font-weight:700;cursor:pointer;margin:0;width:auto}
+.set-sheet-title{font-size:15px;font-weight:700;color:#fff}
 .dev-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dev-card-title{display:flex;align-items:center;gap:7px;font-size:14.5px;font-weight:700;color:#f2f5ff}
 .dev-card-sub{font-size:11.5px;line-height:1.4;color:#93a0bd;margin:0}
