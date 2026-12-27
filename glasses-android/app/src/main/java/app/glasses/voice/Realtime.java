@@ -19,6 +19,8 @@ final class Realtime extends WebSocketListener {
     volatile String interpreter="";
     // 통역 목소리 고정 · 번역 모델은 지정하지 않으면 턴마다 보이스가 바뀐다(Puck 남성 / Kore 여성).
     volatile String interpreterVoice="";
+    private volatile boolean bidiPartnerOut=false;
+    private static boolean hasHangul(String s){if(s==null)return false;for(int i=0;i<s.length();i++){char c=s.charAt(i);if(c>='\uAC00'&&c<='\uD7A3')return true;}return false;}
     private volatile long musicReleaseAt=0;
     private boolean interpretingMode(){return !interpreter.isEmpty()&&(!gpt||bidiInterpretMode());}
     private boolean bidiInterpretMode(){return interpreter!=null&&interpreter.toLowerCase(java.util.Locale.ROOT).startsWith("bidi");}
@@ -590,6 +592,7 @@ final class Realtime extends WebSocketListener {
                     heard.append(in.optString("text"));
                     if(!in.optString("text").isEmpty()){
                         turnSpokeAt=SystemClock.elapsedRealtime();
+                        if(bidiInterpretMode())bidiPartnerOut=hasHangul(heard.toString());
                         Listen.logEvent("Live 사용자 전사 수신 · "+heard.length()+"자 · 턴 "+turn);
                     }
                     // 부분 전사 "중지" 뒤에 "하지 마"가 이어질 수 있다.
@@ -734,6 +737,11 @@ final class Realtime extends WebSocketListener {
             }
             mic.startRecording();
             for(int i=0;i<30&&!service.routed(manager,id,mic);i++) Thread.sleep(100);
+            AudioDeviceInfo builtinSpeaker=null;
+            for(var dev:manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)){
+                if(dev.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER){builtinSpeaker=dev;break;}
+            }
+            boolean speakerToPhone=false;
             if(service.recovery.paired) speaker.setPreferredDevice(manager.getCommunicationDevice());
             speaker.play();
             long outputMismatch=0;
@@ -773,9 +781,15 @@ final class Realtime extends WebSocketListener {
                         return "음악 재생 중";
                     }
                 }
+                boolean wantPhone=bidiInterpretMode()&&bidiPartnerOut&&builtinSpeaker!=null;
+                if(wantPhone!=speakerToPhone){
+                    speakerToPhone=wantPhone;
+                    speaker.setPreferredDevice(wantPhone?builtinSpeaker:(service.recovery.paired?manager.getCommunicationDevice():null));
+                    Listen.logEvent(wantPhone?"양방향 통역 · 상대방용 폰 스피커 출력":"양방향 통역 · 내 이어폰/안경 출력");
+                }
                 AudioDeviceInfo nextRoute=service.recovery.target(manager,id,false);
                 var playingDevice=service.recovery.paired?speaker.getRoutedDevice():null;
-                if(playingDevice==null||playingDevice.getId()==id) outputMismatch=0;
+                if(speakerToPhone||playingDevice==null||playingDevice.getId()==id) outputMismatch=0;
                 else if(outputMismatch==0) outputMismatch=now;
                 if(nextRoute!=null||!service.routed(manager,id,mic)||outputMismatch!=0&&now-outputMismatch>=800){
                     Listen.logEvent("Live 오디오 경로 변경 · 복구 시도");

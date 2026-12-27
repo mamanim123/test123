@@ -46,6 +46,17 @@ py -3 -m unittest discover -s tests -t .
 
 ---
 
+## V6.51 Live (291) · 양방향 동시통역 상대방용 폰 스피커 자동 분리 출력 · 2026-12-27
+
+브랜치 `master` (`app.glasses.voice.fieldtest` V6.51 · `versionCode 291`).
+
+- **양방향 동시통역 출력 분리 (`Realtime.java`)**:
+  - `1:1 양방향 통역`(`bidi`) 모드에서 직전 사용자 전사(`inputAudioTranscription`)에 한글이 포함되면(= 내가 한국어로 말한 뒤 외국어 번역이 나올 차례) `AudioTrack` 출력을 **휴대폰 내장 스피커(`TYPE_BUILTIN_SPEAKER`)**로 자동 전환해 상대방이 직접 들을 수 있게 했다.
+  - 반대로 외국어 발화 후 한국어 번역이 나올 때는 기존 통화/음성 장치(**이어폰/안경**)로 자동 복귀하며, 분리 출력 중에는 `outputMismatch` 복구 오탐이 개입하지 않도록 보호했다.
+- **검증 결과**:
+  - 단위 테스트 `node --test` **93건 통과**(3건 USB 스킵), Python `56 + 20건` 통과.
+  - 메인폰(`SM-S926N`, Android 17)에 V6.51(`291`) 데이터 유지 덮어쓰기 설치(`Success`) 후 실제 한국어·영어 음성을 들려주어 `양방향 통역 · 상대방용 폰 스피커 출력` ↔ `양방향 통역 · 내 이어폰/안경 출력` 자동 전환을 logcat으로 확인했다.
+
 ## V6.50 Live (290) · 동시통역 상대방 화면 방향 선택 버튼 추가 및 상단 모드 버튼 줄바꿈 개선 · 2026-12-27
 
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.50 · `versionCode 290`).
