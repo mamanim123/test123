@@ -237,6 +237,11 @@ function reply(heard,said){
 }
 // 네이티브가 찍은 사진을 대화 기록에 남긴다. 화면이 그려졌으면 true를 돌려준다.
 function nativeTurn(id,h,s,end=false,shot='',translation=''){
+ // 동시통역 화면이 열려 있으면 통역 기록에만 남기고 일반 대화 창과 섞지 않는다.
+ if(window.Interpreter?.isOpen?.()){
+  if(h||s)window.Interpreter.onTurn(id,h,s,end);
+  return;
+ }
  let t=cur.id===id?cur:past.find(r=>r.id===id);
  if(!t){
   if(!h&&!s&&!shot)return;
@@ -247,7 +252,6 @@ function nativeTurn(id,h,s,end=false,shot='',translation=''){
  if(shot)t.shot=shot;
  if(translation)t.translation=translation;
  if(end&&t===cur)fresh=true;
- window.Interpreter?.onTurn?.(id,t.heard||h,t.said||s,end);
  paintTalk();
 }
 function setShot(url,id){
@@ -318,5 +322,13 @@ function feed(frame){
  sendPcm(frame);
 }
 for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>{player?.resume().catch(()=>{})},true);
-window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,nativeTurn,next,reply,shot:setShot,clear:clearTalk,active:()=>!!ws};
+function exportText(){
+ const all=past.slice(-15);
+ if(cur&&(cur.heard||cur.said))all.push(cur);
+ const rows=all.filter(t=>t&&(t.heard||t.said));
+ if(!rows.length)return '';
+ return '[MaMa-AI 대화 기록 · '+new Date().toLocaleString('ko-KR')+']\n\n'
+  +rows.map(t=>(t.heard?'나: '+t.heard+'\n':'')+(t.said?'AI: '+t.said:'')).join('\n\n');
+}
+window.LiveTalk={enabled,setEnabled,start,stop,feed,paint:paintTalk,nativeTurn,next,reply,shot:setShot,clear:clearTalk,exportText,active:()=>!!ws};
 })();

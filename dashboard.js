@@ -571,12 +571,13 @@ const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=t
 talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-share="talk" title="대화 내용을 카카오톡으로 보냅니다" style="padding:4px 10px;font-size:12px;border-radius:10px;background:#fee500;color:#191919;border:none;font-weight:700">카톡</button><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
 window.shareTalkToKakao=()=>{
+ const liveTxt=window.LiveTalk?.exportText?.()||'';
  const items=typeof history!=='undefined'&&Array.isArray(history)?history.slice(0,15):[];
- let txt='';
- if(items.length){
+ let txt=liveTxt;
+ if(!txt&&items.length){
   txt='[MaMa-AI 대화 기록 · '+new Date().toLocaleString('ko-KR')+']\n\n'
    +items.slice().reverse().map(x=>'Q: '+(x.q||'')+'\nA: '+(x.a||'')).join('\n\n');
- }else{
+ }else if(!txt){
   const pTxt=(talk.querySelector('#answer p')?.textContent||'').trim();
   if(pTxt)txt='[MaMa-AI 대화 · '+new Date().toLocaleString('ko-KR')+']\n\n'+pTxt;
  }
@@ -641,7 +642,7 @@ function render(){
  if(ver&&(!Phone||ver.textContent==='v?'))ver.textContent='PC'+(Phone?'':' 미리보기');
  $('nav').innerHTML=tabOrder.map(i=>`<button class="${page===i?'on':''}" data-page="${i}">${icon(i===2?6:i===4?2:i)}${tabs[i]}</button>`).join('');
  const screens=[home(),page===1?deviceScreen():'','',page===3?settingsPage():'',
- '<h2>기기 사용 상태</h2><small>이 화면을 연 뒤부터 잰 값입니다. 배터리는 4분마다 읽습니다.</small><article id="usage-body" style="margin-top:10px"></article><button data-reset="usage" style="padding:9px 14px;margin-bottom:18px">측정 다시 시작</button><h2>최근 상태 기록</h2><small>음성 상태가 바뀐 순서입니다. 최근 것이 위에 있고, 초기화를 누르거나 새로고침하면 지워집니다.</small><button data-reset="log" style="margin-top:10px;padding:9px 14px">기록 초기화</button><article style="margin-top:10px"><small id="wake-log-body" style="display:block;white-space:pre-wrap;line-height:1.7"></small></article>'];
+ '<h2>카카오톡으로 대화 보내기</h2><small>기본 대화와 동시통역 내용을 각각 카카오톡(나와의 채팅)으로 보낼 수 있습니다.</small><div class="line" style="margin:10px 0 18px;gap:8px"><button type="button" onclick="window.shareTalkToKakao?.()" style="padding:10px 14px;border-radius:12px;background:#fee500;color:#191919;border:none;font-weight:700">💬 기본 대화 카톡 보내기</button><button type="button" onclick="window.Interpreter?.shareKakao?.()" style="padding:10px 14px;border-radius:12px;background:#fee500;color:#191919;border:none;font-weight:700">🌐 동시통역 카톡 보내기</button></div><h2>기기 사용 상태</h2><small>이 화면을 연 뒤부터 잰 값입니다. 배터리는 4분마다 읽습니다.</small><article id="usage-body" style="margin-top:10px"></article><button data-reset="usage" style="padding:9px 14px;margin-bottom:18px">측정 다시 시작</button><h2>최근 상태 기록</h2><small>음성 상태가 바뀐 순서입니다. 최근 것이 위에 있고, 초기화를 누르거나 새로고침하면 지워집니다.</small><button data-reset="log" style="margin-top:10px;padding:9px 14px">기록 초기화</button><article style="margin-top:10px"><small id="wake-log-body" style="display:block;white-space:pre-wrap;line-height:1.7"></small></article>'];
  if(!Phone&&page===3)screens[3]+='<article id="pc-update"><h2>휴대폰 업데이트</h2><small>USB 또는 무선 디버깅으로 연결한 휴대폰 한 대에서 업데이트 요청을 받습니다. 기존 앱과 같은 서명을 사용합니다.</small><p role="status">연결 상태 확인 중…</p><button type="button" disabled>업데이트 대기 시작</button></article>';
  talk.hidden=page!==2;$('main').hidden=page===2;$('main').innerHTML=screens[page];if(page===2){window.LiveTalk?.paint?.();$('#answer').scrollTop=1e9}
  if(page===0){window.Cam?.paint?.();window.Cam?.attachLive?.();const hn=$('#home-rec-note');if(hn&&window.Cam?.lastNote?.())hn.textContent=window.Cam.lastNote();homeCamList(true)}

@@ -46,6 +46,20 @@ py -3 -m unittest discover -s tests -t .
 
 ---
 
+## V6.52 Live (292) · 기본 대화·동시통역 분리 저장 및 기록 탭 카톡 보내기 UI 추가 · 2026-12-27
+
+브랜치 `master` (`app.glasses.voice.fieldtest` V6.52 · `versionCode 292`).
+
+- **기본 대화 vs 동시통역 분리 (`live-talk.js`, `interpreter.js`)**:
+  - `Interpreter.isOpen()`을 추가하고, `LiveTalk.nativeTurn()`에서 동시통역 화면이 열려 있을 때는 `Interpreter.onTurn()`에만, 닫혀 있을 때는 `LiveTalk`에만 기록되도록 분리해 두 대화 내용이 서로 섞이지 않게 수정했다.
+- **카카오톡 보내기 보강 (`live-talk.js`, `dashboard.js`, `AndroidManifest.xml`)**:
+  - `LiveTalk.exportText()`를 추가해 `shareTalkToKakao()`가 실제 실시간 음성 대화(`LiveTalk`) 목록을 읽어 `나 / AI` 형식으로 전송하도록 수정했다.
+  - `기록` 탭 상단에 **`💬 기본 대화 카톡 보내기`** · **`🌐 동시통역 카톡 보내기`** 버튼을 추가했다.
+  - `AndroidManifest.xml` `<queries>`에 `com.kakao.talk` 패키지를 추가했다.
+- **검증 결과**:
+  - 단위 테스트 `node --test` **93건 통과**(3건 USB 스킵), Python `56 + 20건` 통과.
+  - 메인폰(`SM-S926N`)에 V6.52(`292`) 설치(`Success`) 후 일반 대화/동시통역 분리 저장(`normalOnlyInTalk=true`, `interpOnlyInInterp=true`) 및 `기록` 탭 카톡 보내기 버튼 2종 표시를 스크린샷으로 확인했다.
+
 ## V6.51 Live (291) · 양방향 동시통역 상대방용 폰 스피커 자동 분리 출력 · 2026-12-27
 
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.51 · `versionCode 291`).

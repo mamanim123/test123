@@ -334,5 +334,5 @@
   if(root&&!root.hidden)paint();
  }
 
- window.Interpreter={open,close,onTurn,syncState,exportText,shareKakao};
+ window.Interpreter={open,close,onTurn,syncState,exportText,shareKakao,isOpen:()=>!!(root&&!root.hidden)};
 })();
