@@ -21,12 +21,14 @@
 - **로컬 백엔드 / 브리지**: Python (`bt_bridge.py`, `bt_audio.py`, `device_profiles.py`, `phone_update.py`, 각종 `*_probe.py`)
   - **기본 포트**: `8778` (`http://127.0.0.1:8778/dashboard.html`)
 - **JS 런타임 / 테스트**: Node.js 내장 테스트 러너 (`node --test` 기반 루트 `*.test.cjs`) — `package.json` 없음
-- **모바일 앱**: Android 12 이상, 패키지 `app.glasses.voice`, 소스 루트 `glasses-android/` (Gradle 빌드, `build-mama.bat`, `glasses-android/build-pc.cmd`)
-  - 음성 계층 핵심: `glasses-android/app/src/main/java/app/glasses/voice/` 아래 `PhoneTools.java`, `Realtime.java`, `Commands.java` (README 기록 기준), `VoiceService`(logcat 태그)
-  - 버전 기준 파일: `glasses-android/version-code.txt` (README 최신 실기 설치 기준 V4.66 = `versionCode` 106)
+- **모바일 앱**: Android 12 이상(minSdk 31 · targetSdk 35), 패키지 `app.glasses.voice`(`debug` → `MaMa-AI.apk`) / `app.glasses.voice.fieldtest`(`fieldTest` 빌드타입 → `MaMa-AI-Live.apk`, 현재 실기 설치본), 소스 루트 `glasses-android/` (Gradle 빌드, `build-mama.bat`, `glasses-android/build-pc.cmd [debug|both|live|update]`)
+  - 음성 계층 핵심: `glasses-android/app/src/main/java/app/glasses/voice/` 아래 Java 44개. 상세는 3.4 참고
+  - 안경 연결: 제조사 SDK `glasses-android/app/libs/glasses_sdk_20250723_v01.aar` (`HeyCyanSdk.java`), 실기 안경 `SKY AI Glasses A1`
+  - 버전 기준 파일: `glasses-android/version-code.txt` — 빌드 성공 시 +1 자동 증가, `versionName = 4 + (code-40)/100 . (code-40)%100` (예: 286 → V6.46). 최신 값은 README 최상단 회차를 기준으로 확인
 - **로컬 한국어 호출어 모델**: Vosk 경량 한국어 모델 (`vosk-model-small-ko-0.22/`, 14개 파일, `vosk-model-small-ko-0.22.zip`)
-- **빌드 산출물 보관**: 루트 `빌드 파일/V4.63`·`V4.64`·`V4.66`·`V4.67`·`V4.68`·`V4.69`·`V5.0` 의 `MaMa-AI.apk` / `V5.0`은 `MaMa-AI-Live.apk` 포함
-- **기기 확인 환경**: USB 디버깅 연결 Galaxy 실기(SM-S926N), `app.glasses.voice` 설치·검증 기준
+- **빌드 산출물 보관**: 루트 `빌드 파일/V<버전>/` 에 `MaMa-AI.apk`·`MaMa-AI-Live.apk` 자동 복사 (V4.63 ~ 최신, Git 제외)
+- **기기 확인 환경**: USB 디버깅 연결 Galaxy 실기 `R3CM708PY1E`(SM-G977N, Android 12) — `app.glasses.voice.fieldtest` 설치·검증 기준 (과거 기록: SM-S926N)
+- **새 PC 빌드 준비물(Git 제외 파일)**: `vosk-model-small-ko-0.22.zip`(Gradle `speechAssets` 가 APK에 포함), `vosk-model-small-ko-0.22/`(`build-pc.cmd update voice` 푸시용). 서명은 PC별 debug 키이므로 PC가 바뀌면 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 가 날 수 있다(데이터 보존을 위해 임의 삭제 설치 금지)
 
 ---
 
@@ -38,7 +40,7 @@
 - **Node.js 테스트 실행**:
   - `node --test` — 루트의 `ai.test.cjs`, `camera-ble.test.cjs`, `camera-source.test.cjs`, `glasses.test.cjs`, `glasses-scan.test.cjs`, `live.test.cjs`, `live-mobile.test.cjs`, `live-session.test.cjs`, `mock-glasses.test.cjs`, `travel.test.cjs` 검증
 - **Python 단위 시험 실행**:
-  - `bt_bridge_test.py` 및 `tests/test_ai_bridge.py`, `tests/test_bt_audio.py`, `tests/test_phone_update.py`, `tests/test_profiles.py`, `tests/test_saved_ai.py` (기존 Python 56건 + 6건 통과 유지)
+  - `bt_bridge_test.py` 및 `tests/test_ai_bridge.py`, `tests/test_bt_audio.py`, `tests/test_phone_update.py`, `tests/test_profiles.py`, `tests/test_saved_ai.py` (Python `py -3 bt_bridge_test.py` 56건 + `py -3 -m unittest discover -s tests -t .` 20건 통과 유지 — `bt_bridge_test` 는 모듈명 실행 시 import 실패하므로 파일 경로로 실행, 기본 `python` 은 WindowsApps 스텁일 수 있어 `py -3` 권장)
 - **보조 검증 스크립트(수동 실행용)**:
   - 브라우저/음성 E2E: `tests/ai_browser.py`, `tests/apk_dashboard.py`, `tests/earbuds_browser.py`, `tests/auto_wake.py`, `tests/voice_once.py`, `tests/toolbox_browser.py`, `tests/live_translate_audio.py`
   - Vosk 문법·인식 점검: `tests/vosk_grammar_check.py`, `tests/vosk_grammar_final.py`, `tests/vosk_app_grammar_check.py`, `tests/vosk_conf_check.py`, `tests/vosk_local_check.py`, `tests/vosk_stop_grammar.py`, `tests/vosk_vocab_check.py`
@@ -62,6 +64,9 @@
 - `camera.js`, `capture-ko.js`: 촬영/사진 입력 처리 및 한국어 캡처 흐름
 - `wake.js`: 호출어 대기 및 로컬 한국어 모델 기반 호출 인식 연계
 - `toolbox.js`: 기능 모음(내 기억 저장·검색·삭제, 사진/문서 질문, 번역·회의 도구) 제어
+- `interpreter.js`: 양방향 동시통역 화면(대면 분할·180도 반전·실시간 자막·대화 타임라인)
+- `glasses-custom.js`: 안경 커스터마이징 화면(물리 버튼·카메라·소리·LED 설정 + 접이식 BLE 스누퍼, 네이티브 `GlassesCustom.java`)
+- `glasses-link.js`: 안경 연결 — BLE 탐색 후 Wi-Fi 로 파일 목록을 받아 폰 갤러리로 내려받기(네이티브 `GlassesLink.java` 가 `devices/protocols.json` 으로 판단)
 
 ### 3.2. 기기 프로필·스캔·어댑터 계층
 - `glasses-core.js`: 기기 어댑터 공통 인터페이스(`createTurn` 계약) 및 어댑터 등록표(`standard`, `mock`만 등록) 관리
@@ -82,14 +87,15 @@
 - `Realtime.java`: Live 세션 측 도구 계층. `functionDeclarations`에 도구(`get_location`, `convert_currency`, `get_weather`, 및 찾아줘·내비·음악 도구) 등록, `systemInstruction`에 "현재 위치·주소는 `get_location`, 외화 원화 환산은 `convert_currency`, 지금 날씨·기온은 `get_weather`를 반드시 사용하세요" 류 지시문 유지
 - `Commands.java`: Live 세션 없이도 동작하는 로컬 명령 분기. 날씨(날씨·기온·더워·추워·춥), 현재 위치(현재위치·내위치·지금위치·여기어디·지금어디·어디야 — 장소 검색을 가로채지 않도록 `^(여기|지금|현재|내가)?어디(야|…)` 형태로 범위 축소), 환율(환율·환전·원화로 + 달러·엔·위안·유로·텡게·바트·동·파운드 + 금액). 한국어 금액 파서 `koreanAmount()`로 "만 오천 텡게", "삼만", "1만5천" 해석
 - `VoiceService`: 음성 서비스 본체(로그 태그 `VoiceService`로 단계별 오류 진단)
+- 그 밖의 주요 클래스(크기순): `Main.java`(WebView 액티비티·JS 브리지, 최대 파일) · `Listen.java`(포그라운드 음성 서비스·호출어 대기) · `HeyCyanSdk.java`(제조사 SDK 연결·촬영) · `GlassesLink.java`(안경 BLE 연결) · `AutoPhoto.java` · `GlassesVideo.java`/`RtspVideo.java`(영상) · `BatteryMonitor.java` · `Notebook.java`(기억) · `GlassesPhoto.java`/`PhotoQuestion.java` · `StopWord.java`(로컬 중지어) · `MapPlan.java`/`MapControl.java`(지도·길찾기·화면 읽기 접근성 서비스) · `LocalTimer.java`/`ReminderManager.java`(타이머·리마인더) · `MusicGate.java`(음악 양보) · `Keys.java`(AndroidKeyStore API 키 암호화)
 - 표준 로그 태그: `MaMaDiag`, `MaMaCmd`, `LiveTools`, `VoiceService` — 변경 시 기존 확인 절차(`adb logcat -s …`)가 깨지므로 임의 제거 금지
 - 외부 API 의존: `open.er-api.com/v6/latest/USD`(환율), `open-meteo.com`(현재 기온·체감·WMO 코드 → 한글 하늘상태)
 
 ### 3.5. Android 빌드 설정 및 산출물
 - `glasses-android/app/build.gradle`, `glasses-android/build.gradle`, `glasses-android/settings.gradle`, `glasses-android/gradle.properties`: 앱 모듈·서명(v2)·빌드 설정
-- `glasses-android/version-code.txt`: `versionCode` 원본(현재 README 기준 106, V4.66)
+- `glasses-android/version-code.txt`: `versionCode` 원본(빌드 시 자동 증가, README 최상단 회차와 일치시킬 것)
 - `glasses-android/build-pc.cmd`, `build-mama.bat`: PC에서 APK 빌드·서명 검증·실기 업데이트까지 수행하는 스크립트
-- `빌드 파일/V4.63` … `빌드 파일/V5.0`: 회차별 `MaMa-AI.apk`(V5.0은 `MaMa-AI-Live.apk` 포함) 보관 — 과거 산출물 임의 덮어쓰기·삭제 금지
+- `빌드 파일/V4.63` … 최신: 회차별 `MaMa-AI.apk` / `MaMa-AI-Live.apk` 보관 — 과거 산출물 임의 덮어쓰기·삭제 금지
 
 ### 3.6. 테스트 및 참고 자료
 - 루트 `*.test.cjs`: `ai.test.cjs`, `camera-ble.test.cjs`, `camera-source.test.cjs`, `glasses.test.cjs`, `glasses-scan.test.cjs`, `live.test.cjs`, `live-mobile.test.cjs`, `live-session.test.cjs`, `mock-glasses.test.cjs`, `travel.test.cjs` — JS 핵심 모듈 단위 테스트
@@ -129,16 +135,18 @@
 ### 4.4. 수정 주의 및 검증 수칙
 - **인코딩**: 모든 소스·JSON·문서 파일은 UTF-8 인코딩을 유지한다.
 - **레퍼런스/백업/아카이브 보존**: `reference/`, `archive/`, `AGENTS.md.bak-map*` 파일은 참고/보존용이므로 임의로 수정하거나 삭제하지 않는다.
-- **작업 후 필수 검증**: 코드 변경 후 `node --test`와 Python 단위 시험(`bt_bridge_test.py`, `tests/test_*.py`)을 모두 실행하여 기존 통과 건수(Node 45건, Python 56건·6건 등)가 깨지지 않았는지 확인한다.
+- **작업 후 필수 검증**: 코드 변경 후 `node --test`와 Python 단위 시험(`bt_bridge_test.py`, `tests/test_*.py`)을 모두 실행하여 기존 통과 건수(2026-12-27 기준 Node 87건 통과·3건 USB 스킵, Python 56건·20건)가 깨지지 않았는지 확인한다.
 - **문서 최신성**: `README.md`는 최신 회차 기록이 최상단에 오는 누적형 문서이므로, 새 회차 작업 시 기존 회차 기록을 삭제하지 말고 상단에 추가한다.
 - **버전 관리**: APK 버전을 올릴 때는 `glasses-android/version-code.txt`와 README의 버전 표기를 함께 맞춘다.
 - **금지 사항**: 존재하지 않는 파일·스크립트·npm 명령을 새로 지어내지 않는다(`package.json` 없음). 빌드 산출물(`빌드 파일/`)과 `vosk-model-small-ko-0.22/` 구성 파일을 임의로 삭제·변조하지 않는다.
 
-### 4.5. V5.39 동결 기준선 · `5.40` 분기 규칙 (2026-12-20 확정)
-- **기준선**: `app.glasses.voice` **V5.39 (`versionCode` 179)** — 커밋 `83dd0fc` (`master`), 이후 작업 브랜치 **`5.40`**.
-- **동결 대상**: V5.39 에서 확정된 **연결 로그 3줄**(`SDK 연결 시작` / `SDK 블루투스 연결됨` / `SDK 준비 완료 · ready=true`) · **촬영→썸네일 경로**(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` `FF D8 FF` + `FF D9` 끝마커).
+### 4.5. V5.39 기준선 · 브랜치 규칙 (2026-12-27 실제 상태 반영)
+- **기준선**: `app.glasses.voice` **V5.39 (`versionCode` 179)** — 태그 **`v5.39`** (커밋 `83dd0fc`, 로컬 태그).
+- **브랜치 실제 상태(2026-12-27)**: 이 작업 폴더(`F:\test\스마트앱`)는 **`5.40`** 브랜치에서 V6.36~V6.46 을 진행했다. `origin/master` 는 H: 사본에서 진행된 커밋(~V6.33)을 따로 갖고 있어 서로 갈라져 있다. `master` 단일 브랜치 통합은 **사용자 결정 후** 병합으로 진행하며, 그 전까지는 현재 브랜치에서 작업하고 임의로 push·강제 병합하지 않는다.
+- **기준선 유지 항목(동결 해제 후에도 회귀 감시)**: V5.39 에서 확정된 **연결 로그 3줄**(`SDK 연결 시작` / `SDK 블루투스 연결됨` / `SDK 준비 완료 · ready=true`) · **촬영→썸네일 경로**(`PHOTO_TIMEOUT_MS` 10000 · `PHOTO_MAX_TRIES` 1 · `PHOTO_SETTLE_MS` 250 · `isJpeg` `FF D8 FF` + `FF D9` 끝마커). 이 값들은 `regression.test.cjs` 3건이 자동 검사한다.
 - **스트리밍 동결 해제**: 사용자 지시에 따라 Wi-Fi Direct P2P 스트리밍은 수정 가능하다.
-- **규칙**: V5.40 이후 회차는 **새 기능만 추가**하고, 위 V5.39 동작·상수·로그 문구를 수정하지 않는다. 부득이 손대야 하면 **이유·근거·실기 결과를 README 최상단 새 회차에 기록**하고 사용자 승인을 받는다.
-- **버전 표기**: 다음 회차부터 **V5.40** (`versionCode` 180 이상). 빌드가 `version-code.txt` 를 자동 증가시키므로 커밋 전 실제 값과 README 표기를 맞춘다.
-- **분기**: `5.40` 브랜치에서 작업하고, V5.39 로 되돌아가야 하면 `master` 또는 커밋 `83dd0fc` 를 기준으로 한다.
+- **동결 해제(2026-12-24)**: V5.39 동결 규칙을 해제한다. 위 항목도 이제 수정할 수 있으며, 수정 시 **이유·근거·실기 결과를 README 최상단 새 회차에 기록**한다. `regression.test.cjs` 3건은 삭제하지 않고 회귀 감시용으로 유지하고, 값을 바꿨다면 해당 테스트도 함께 갱신한다.
+- **버전 표기**: 빌드가 `version-code.txt` 를 자동 증가시키므로 커밋 전 실제 값과 README 표기를 맞춘다.
+- **분기**: 통합 완료 후 **`master`** 단일 브랜치를 목표로 하며, V5.39 로 되돌아가야 하면 태그 **`v5.39`** (커밋 `83dd0fc`)를 기준으로 한다.
+- **줄바꿈**: `.gitattributes`(`* text=auto`, `.bat/.cmd/.ps1` CRLF)로 저장소는 LF 정규화한다. 줄바꿈만 바뀐 파일을 내용 변경과 섞어 커밋하지 않는다.
 - **V5.39 잔여 과제(동결 대상 아님, 5.40 에서 진행)**: 패킷 index/total 검증(`0xFD` 핸들러 직접 설치) · 분석 6.2초(`vision.ask()`) 단축 · 통화 오디오 HFP 거부(`InvocationTargetException`) · `get_location` 실패 · `err=1` 응답 코드 해독.
