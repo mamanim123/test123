@@ -126,6 +126,107 @@ final class HeyCyanSdk {
     }
 
     static boolean readyNow(){HeyCyanSdk sdk=active;return sdk!=null&&sdk.ready;}
+    static boolean sendRawControl(byte[] command){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready||command==null||command.length==0)return false;
+        try{
+            GlassesCustom.recordBle("TX sdk",command);
+            LargeDataHandler.getInstance().glassesControl(command.clone(),new ILargeDataResponse<GlassModelControlResponse>(){
+                @Override public void parseData(int type,GlassModelControlResponse rsp){
+                    if(rsp!=null)GlassesCustom.recordText("TX 응답 · type="+rsp.getDataType()+" err="+rsp.getErrorCode());
+                }
+            });
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("TX 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
+    static boolean readVolume(){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready)return false;
+        try{
+            LargeDataHandler.getInstance().getVolumeControl(new ILargeDataResponse<com.oudmon.ble.base.communication.bigData.resp.VolumeControlResponse>(){
+                @Override public void parseData(int type,com.oudmon.ble.base.communication.bigData.resp.VolumeControlResponse r){
+                    if(r==null)return;
+                    try{
+                        org.json.JSONObject v=new org.json.JSONObject()
+                            .put("musicMin",r.getMinVolumeMusic()).put("musicMax",r.getMaxVolumeMusic()).put("music",r.getCurrVolumeMusic())
+                            .put("callMin",r.getMinVolumeCall()).put("callMax",r.getMaxVolumeCall()).put("call",r.getCurrVolumeCall())
+                            .put("sysMin",r.getMinVolumeSystem()).put("sysMax",r.getMaxVolumeSystem()).put("sys",r.getCurrVolumeSystem())
+                            .put("type",r.getCurrVolumeType());
+                        GlassesCustom.updateHw("volume",v);
+                        String msg="볼륨 수신 · 음악="+r.getCurrVolumeMusic()+"/"+r.getMaxVolumeMusic()
+                            +" 통화="+r.getCurrVolumeCall()+"/"+r.getMaxVolumeCall()
+                            +" 시스템="+r.getCurrVolumeSystem()+"/"+r.getMaxVolumeSystem()
+                            +" type="+r.getCurrVolumeType();
+                        GlassesCustom.recordText(msg);
+                        Listen.logEvent(msg);
+                    }catch(org.json.JSONException ignored){}
+                }
+            });
+            GlassesCustom.recordText("TX 볼륨 조회 (bc 51)");
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("볼륨 조회 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
+    static boolean setVolume(int music,int call,int system){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready)return false;
+        try{
+            org.json.JSONObject prev=GlassesCustom.hw().optJSONObject("volume");
+            int mMin=prev!=null?prev.optInt("musicMin",0):0, mMax=prev!=null?prev.optInt("musicMax",16):16;
+            int cMin=prev!=null?prev.optInt("callMin",0):0, cMax=prev!=null?prev.optInt("callMax",16):16;
+            int sMin=prev!=null?prev.optInt("sysMin",0):0, sMax=prev!=null?prev.optInt("sysMax",16):16;
+            int vType=prev!=null?prev.optInt("type",2):2;
+            int m=Math.max(mMin,Math.min(mMax,music)), c=Math.max(cMin,Math.min(cMax,call)), s=Math.max(sMin,Math.min(sMax,system));
+            LargeDataHandler.getInstance().setVolumeControl(mMin,mMax,m,cMin,cMax,c,sMin,sMax,s,vType);
+            String msg="TX 볼륨 설정 · 음악="+m+" 통화="+c+" 시스템="+s+" type="+vType;
+            GlassesCustom.recordText(msg);
+            Listen.logEvent(msg);
+            new Handler(Looper.getMainLooper()).postDelayed(HeyCyanSdk::readVolume,400);
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("볼륨 설정 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
+    static boolean wearCheck(boolean write,boolean open){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready)return false;
+        try{
+            LargeDataHandler.getInstance().wearCheck(write,open,new ILargeDataResponse<com.oudmon.ble.base.communication.bigData.resp.GlassesWearRsp>(){
+                @Override public void parseData(int type,com.oudmon.ble.base.communication.bigData.resp.GlassesWearRsp r){
+                    if(r==null)return;
+                    GlassesCustom.updateHw("wear",r.isOpen());
+                    String msg="착용 감지 수신 · "+(r.isOpen()?"켜짐":"꺼짐");
+                    GlassesCustom.recordText(msg);
+                    Listen.logEvent(msg);
+                }
+            });
+            GlassesCustom.recordText("TX 착용 감지 "+(write?(open?"켜기":"끄기"):"조회")+" (bc 46)");
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("착용 감지 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
+    static boolean setSpeakSoundSwitch(boolean phone){
+        HeyCyanSdk cur=active;
+        if(cur==null||!cur.ready)return false;
+        try{
+            LargeDataHandler.getInstance().speakSoundSwitch(phone);
+            String msg="TX 소리 스위치(speakSoundSwitch) · phone="+phone;
+            GlassesCustom.recordText(msg);
+            Listen.logEvent(msg);
+            return true;
+        }catch(RuntimeException e){
+            GlassesCustom.recordText("소리 스위치 오류 · "+e.getClass().getSimpleName());
+            return false;
+        }
+    }
     /** SDK 연결 중(준비 완료 전)인지 · 중복 정리·재연결을 막기 위한 것. */
     static boolean startingNow(){HeyCyanSdk sdk=active;return sdk!=null&&!sdk.ready&&sdk.openedAt>0&&android.os.SystemClock.elapsedRealtime()-sdk.openedAt<20000;}
     static java.util.concurrent.CompletableFuture<String> takeSelected() {
@@ -246,6 +347,7 @@ final class HeyCyanSdk {
     }
     /** 촬영 알림 뒤 썸네일 요청까지 두는 안정화 시간 · 참고 구현 기본값 250ms. */
     private static final long PHOTO_SETTLE_MS = 250;
+    private static int lastVideoCount = -1;
     private final Runnable shutterCheck = this::shutterRetry;
     /** 촬영 알림이 안 오면 비전 모드 + 셔터를 다시 보낸다. */
     private void shutterRetry() {
@@ -336,11 +438,22 @@ final class HeyCyanSdk {
         }
     }
 
+    private static long lastDisconnectNoticeAt=0L;
+
     private void disconnectOnce(String reason){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->disconnectOnce(reason));return;}
         if(active!=this)return;
+        boolean wasReady=ready;
+        Context ctx=context;
         close();
         if(listener!=null)listener.status(reason);
+        if(wasReady&&ctx!=null){
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(lastDisconnectNoticeAt==0L||now-lastDisconnectNoticeAt>=30000L){
+                lastDisconnectNoticeAt=now;
+                Listen.announce(ctx,"안경 연결이 끊어졌습니다.");
+            }
+        }
     }
 
     private void registerReceivers() {
@@ -381,7 +494,11 @@ final class HeyCyanSdk {
         notifyListener = new GlassesDeviceNotifyListener() {
             @Override public void parseData(int cmdType, GlassesDeviceNotifyRsp rsp) {
                 byte[] data = rsp == null ? null : rsp.getLoadData();
-                if (data == null || data.length < 7) { Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return; }
+                if (data == null || data.length < 7) {
+                    if (data != null && data.length > 0) GlassesCustom.recordBle("RX cmd=" + cmdType, data);
+                    Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+(data==null?0:data.length)); return;
+                }
+                GlassesCustom.recordBle("RX cmd=" + cmdType, data);
                 Listen.logEvent("BLE 알림 수신 · cmd="+cmdType+" 길이="+data.length+" kind=0x"+Integer.toHexString(data[6]&0xff));
                 MediaObserver observer=mediaObserver;
                 if(observer!=null){
@@ -402,6 +519,16 @@ final class HeyCyanSdk {
                     // 참고 구현: 촬영 알림 뒤 250ms 안정화 시간을 두고 썸네일을 요청한다.
                     main.removeCallbacks(settlePhoto);
                     main.postDelayed(settlePhoto, PHOTO_SETTLE_MS);
+                }
+                else if (kind == 0x01 && data.length >= 10) {
+                    int videoCount = data[9] & 0xff;
+                    boolean videoAdded = lastVideoCount >= 0 ? videoCount > lastVideoCount : videoCount > 0;
+                    if (videoAdded) {
+                        GlassesCustom.recordText("물리 버튼 2번 누르기 감지 (영상 " + Math.max(0, lastVideoCount) + "→" + videoCount + ")");
+                        Listen.logEvent("물리 버튼 2번 누르기 감지 · 영상 " + Math.max(0, lastVideoCount) + "→" + videoCount);
+                        main.post(Main::onGlassesDoublePress);
+                    }
+                    lastVideoCount = videoCount;
                 }
             }
         };

@@ -11,7 +11,37 @@ final class LocalTimer {
     private static final String DURATION="(?:"+NUMBER+"시간)?(?:"+NUMBER+"분)?(?:"+NUMBER+"초)?";
     private static final String POLITE="(?:줘|주세요|주십시오|요)?";
     private static final Pattern REQUEST=Pattern.compile("^(?:지금부터)?("+DURATION+")(?:(?:후|뒤)(?:에)?(?:알려"+POLITE+"|(?:타이머|알람)(?:을|를)?(?:설정해|맞춰|켜|해|울려)?"+POLITE+")|(?:타이머|알람)(?:을|를)?(?:설정해|맞춰|켜|해)?"+POLITE+")$");
+    private static final Pattern REMINDER=Pattern.compile("^(?:지금부터)?\\s*("+DURATION+")\\s*(?:후|뒤)(?:에)?\\s+(.+?)\\s*(?:라고|하라고)?\\s*(?:알려|기억해|메모해|리마인드해|알림(?:을|를)?(?:설정해|맞춰|켜|해|울려))\\s*"+POLITE+"[.!]?$");
     private static final Pattern PART=Pattern.compile("("+NUMBER+")(시간|분|초)");
+
+    static final class Reminder {
+        final int seconds;
+        final String message;
+        Reminder(int seconds, String message){ this.seconds=seconds; this.message=message; }
+    }
+
+    static Reminder parseReminder(String raw){
+        if(raw==null)return null;
+        String text=Normalizer.normalize(raw,Normalizer.Form.NFKC).trim();
+        var compact=Pattern.compile("^(?:지금부터)?\\s*((?:[0-9]{1,6}|[일이삼사오육칠팔구십백천한두세네다섯여섯일곱여덟아홉스물서른마흔쉰예순일흔여든아흔열\\s]+)(?:시간|분|초)(?:\\s*(?:[0-9]{1,6}|[일이삼사오육칠팔구십백천한두세네다섯여섯일곱여덟아홉스물서른마흔쉰예순일흔여든아흔열\\s]+)(?:시간|분|초))*)\\s*(?:후|뒤)(?:에)?\\s+(.+?)(?:라고|하라고)?\\s*(?:알려|기억해|메모해|리마인드해|알림(?:을|를)?(?:설정해|맞춰|켜|해|울려))\\s*(?:줘|주세요|주십시오|요)?[.!]?$").matcher(text);
+        if(!compact.matches())return null;
+        int sec=parseDuration(compact.group(1).replaceAll("[\\s\\p{Z}]+",""));
+        String msg=compact.group(2).trim();
+        if(sec<=0||msg.isEmpty())return null;
+        return new Reminder(sec,msg);
+    }
+
+    private static int parseDuration(String duration){
+        if(duration.isEmpty())return 0;
+        var part=PART.matcher(duration);
+        long total=0;
+        while(part.find()){
+            int value=number(part.group(1));
+            if(value<0)return 0;
+            total+=value*(switch(part.group(2)){case "시간"->3600L;case "분"->60L;default->1L;});
+        }
+        return total>86400?0:(int)total;
+    }
 
     // null: not a timer request; 0: recognized, but invalid or outside Android's range.
     static Integer seconds(String raw){

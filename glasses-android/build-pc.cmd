@@ -24,6 +24,7 @@ if errorlevel 1 exit /b 1
 if /i not "%~1"=="update" exit /b 0
 "%ANDROID_HOME%\platform-tools\adb.exe" install -r -g "%APK%"
 if errorlevel 1 exit /b 1
+"%ANDROID_HOME%\platform-tools\adb.exe" shell dumpsys deviceidle whitelist +app.glasses.voice.fieldtest >nul 2>&1
 if /i not "%~2"=="voice" exit /b 0
 "%ANDROID_HOME%\platform-tools\adb.exe" shell mkdir -p /sdcard/Android/data/app.glasses.voice.fieldtest/files/ko
 if errorlevel 1 exit /b 1

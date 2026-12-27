@@ -30,12 +30,7 @@ final class Commands {
   java.util.Map.entry("달력",new String[]{"캘린더","calendar"}),
   java.util.Map.entry("사진첩",new String[]{"갤러리","gallery","포토","photos"}),
   java.util.Map.entry("전화기",new String[]{"전화","phone","다이얼"}),
-  java.util.Map.entry("음악",new String[]{"뮤직","music","유튜브뮤직","멜론","지니"}),
-  java.util.Map.entry("계산기",new String[]{"calculator"}),
-  java.util.Map.entry("시계",new String[]{"알람","clock","alarm"}),
-  java.util.Map.entry("메모",new String[]{"노트","삼성노트","notes","memo"}),
-  java.util.Map.entry("쿠팡",new String[]{"coupang"}),
-  java.util.Map.entry("당근",new String[]{"당근마켓","karrot"})
+  java.util.Map.entry("음악",new String[]{"뮤직","music","유튜브뮤직","멜론","지니"})
  );
  private static int editDistance(String a,String b){
   int n=a.length(),m=b.length();
@@ -101,6 +96,8 @@ final class Commands {
  static String normalized(String name){
   return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[ _·-]","").trim();
  }
+ static final String APP_VERB_SUFFIX="(?:앱|어플)?(?:을|를)?(?:실행시켜|실행해|실행|켜|열어|틀어|띄워|들어가)(?:줘|주세요|해줘)?$";
+
  static String appRequest(String text){
   var match=java.util.regex.Pattern.compile("(?i)^open +([a-z0-9._ -]{1,60})$|^(.{1,40}?)(?: 앱| 어플)?(?:을|를)? *(?:실행시켜|실행해|실행|열어|켜|틀어|띄워|들어가)(?: *줘| *주세요| *해줘)?[.!]?$").matcher(text.trim());
   return match.matches()?(match.group(1)!=null?match.group(1):match.group(2)).trim():null;
@@ -123,15 +120,15 @@ final class Commands {
  static void open(Main m,Intent action){try{m.startActivity(action);}catch(RuntimeException e){m.status.setText("실행할 앱이 없거나 접근이 제한됩니다");}}
  static SharedPreferences prefs(Context c){return c.getSharedPreferences("shortcuts",0);}
  static void settings(Main m){
-  var alias=m.field("앱 또는 전화 별칭 · 한글");
+  var alias=m.field("앱 또는 전화 별칭 (한글/영문/숫자)");
   var number=m.field("전화 등록 시에만 번호 입력");number.setInputType(android.text.InputType.TYPE_CLASS_PHONE);number.setSaveEnabled(false);
   m.button("별칭에 설치 앱 지정",()->{
-   String a=alias.getText().toString().trim();if(!a.matches("[가-힣]{1,15}")){m.status.setText("한글 별칭을 입력하세요");return;}
+   String a=alias.getText().toString().trim();if(!a.matches("[가-힣a-zA-Z0-9 _-]{1,20}")){m.status.setText("별칭을 1~20자로 입력하세요");return;}
    chooseAlias(m,a);
   });
   m.button("별칭에 전화번호 저장 · 기존 번호 대체",()->{
    String a=alias.getText().toString().trim(),n=number.getText().toString().replaceAll("[- ]","");
-   if(!a.matches("[가-힣]{1,15}")||!n.matches("[+]?[0-9]{7,15}")){m.status.setText("한글 별칭과 번호를 확인하세요");return;}
+   if(!a.matches("[가-힣a-zA-Z0-9 _-]{1,20}")||!n.matches("[+]?[0-9]{7,15}")){m.status.setText("별칭과 번호를 확인하세요");return;}
    prefs(m).edit().putString("tel:"+a,n).apply();number.setText("");m.status.setText(a+" 전화 등록 완료");
   });
   m.button("해당 별칭의 앱·전화 삭제",()->{String a=alias.getText().toString().trim();prefs(m).edit().remove("app:"+a).remove("tel:"+a).apply();m.getSystemService(NotificationManager.class).cancel(19);m.status.setText("별칭 삭제 요청 완료");});
@@ -158,6 +155,8 @@ final class Commands {
   return any?total:-1;
  }
  static String handle(Listen service,String raw){
+  String pending=PhoneTools.confirmPendingCall(service,raw);
+  if(pending!=null)return pending;
   String q=raw.replace(" ","");Intent target=null;String label;
   android.util.Log.i("MaMaCmd","local command: "+raw);
   if(q.contains("배터리")){
@@ -165,13 +164,42 @@ final class Commands {
    int level=bat==null?-1:bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
    int scale=bat==null?100:bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,100);
    int pct=level<0?-1:(level*100/Math.max(1,scale));
-   return pct<0?"배터리 정보를 확인할 수 없습니다.":"현재 배터리는 "+pct+"퍼센트입니다.";
+   int glPct=Main.glassesBatteryPercent();
+   if(q.contains("안경")){
+    return glPct>=0?"안경 배터리는 "+glPct+"퍼센트입니다.":"안경 배터리 정보를 확인할 수 없습니다.";
+   }
+   String phoneMsg=pct<0?"휴대폰 배터리 정보를 확인할 수 없습니다.":"휴대폰 배터리는 "+pct+"퍼센트";
+   if(glPct>=0)return phoneMsg+", 안경 배터리는 "+glPct+"퍼센트입니다.";
+   return pct<0?phoneMsg:phoneMsg+"입니다.";
   }
   if(q.contains("스트리밍")||q.matches(".*(영상|안경카메라|안경화면).*(켜|틀어|시작|보여|꺼|끄|중지|정지|종료|멈춰).*")){
    boolean off=q.contains("꺼")||q.contains("끄")||q.contains("중지")||q.contains("정지")||q.contains("종료")||q.contains("멈춰");
    android.util.Log.i("MaMaCmd","local stream -> "+(off?"off":"on"));
-   Main.streamVoice(!off);
-   return off?"안경 영상 스트리밍을 멈췄습니다.":"안경 영상 스트리밍을 시작합니다.";
+   return Main.streamVoice(!off);
+  }
+  if(q.contains("착용감지")&&q.matches(".*(켜|꺼|끄|중지|종료|해제|시작).*")){
+   boolean off=q.contains("꺼")||q.contains("끄")||q.contains("중지")||q.contains("종료")||q.contains("해제");
+   android.util.Log.i("MaMaCmd","local wear -> "+(off?"off":"on"));
+   return Main.wearVoice(!off);
+  }
+  if(q.contains("동시통역")&&(q.contains("켜")||q.contains("열어")||q.contains("시작"))){
+   android.util.Log.i("MaMaCmd","local interpreter open");
+   return Main.openInterpreterVoice();
+  }
+  if((q.contains("카톡")||q.contains("카카오톡"))&&(q.contains("보내")||q.contains("공유")||q.contains("전송"))){
+   boolean isInterp=q.contains("통역")||q.contains("번역");
+   android.util.Log.i("MaMaCmd","local share_kakao -> "+(isInterp?"interp":"talk"));
+   return Main.shareChatVoice(isInterp);
+  }
+  if((q.contains("마이크")||q.contains("스피커")||q.contains("오디오")||q.contains("출력")||q.contains("이어폰"))
+    &&q.matches(".*(바꿔|변경|전환|연결|선택|들려|써|사용|뭐야|어디).*")){
+   if(q.contains("뭐야")||q.contains("어디"))return Main.audioDeviceStatus();
+   String role=q.contains("마이크")&&!q.contains("스피커")?"mic":(q.contains("스피커")||q.contains("출력")||q.contains("들려"))&&!q.contains("마이크")?"speaker":"both";
+   String devTarget=q.contains("안경")?"glasses":(q.contains("이어폰")||q.contains("버즈")||q.contains("에어팟"))?"earbuds":(q.contains("폰")||q.contains("휴대"))?"phone":"";
+   if(!devTarget.isEmpty()){
+    android.util.Log.i("MaMaCmd","local audio -> "+role+" "+devTarget);
+    return Main.setAudioDeviceVoice(role,devTarget);
+   }
   }
   if(q.contains("날씨")||q.contains("기온")||q.contains("더워")||q.contains("추워")||q.contains("춥")){
    android.util.Log.i("MaMaCmd","local weather");
@@ -185,7 +213,7 @@ final class Commands {
   if(!MapPlan.screenCommand(raw).isEmpty())return MapControl.perform(raw);
   String destName=MapPlan.destination(q);
   if(destName!=null)return PhoneTools.navigate(service,destName,raw,service.places);
-  String appName=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행해|실행|띄워)(줘|주세요|해줘)?$","");
+  String appName=q.replaceFirst(APP_VERB_SUFFIX,"");
   if(MapPlan.mapApp(appName))return PhoneTools.showMap(service,raw,"",null,false);
   if(MapPlan.index(q)>=0)return PhoneTools.searchPlace(service,q,service.places);
   String mapQuery=MapPlan.mapSearch(raw);
@@ -221,7 +249,7 @@ final class Commands {
    try{
     var cm=(android.hardware.camera2.CameraManager)service.getSystemService(Context.CAMERA_SERVICE);
     if(cm!=null&&cm.getCameraIdList().length>0){boolean on=q.contains("켜");cm.setTorchMode(cm.getCameraIdList()[0],on);return on?"손전등을 켰습니다.":"손전등을 껐습니다.";}
-   }catch(Exception ignored){}
+   }catch(Exception ex){android.util.Log.w("MaMaCmd","torch failed "+ex.getClass().getSimpleName());}
    return "손전등을 제어할 수 없습니다.";
   }
   if(q.matches("(음악|노래|뮤직|삼성뮤직)(을|를)?(좀)?(틀어|들려|재생해|시작해)(줘|주세요)?")){
@@ -249,19 +277,16 @@ final class Commands {
   }
   var inApp=java.util.regex.Pattern.compile("^(.{1,24}?)에서(.+?)(?:을|를)?검색(?:해)?(?:줘|주세요)?$").matcher(q);
   if(inApp.matches())return PhoneTools.appAction(service,inApp.group(1),"search",inApp.group(2));
+  LocalTimer.Reminder reminder=LocalTimer.parseReminder(raw);
+  if(reminder!=null)return ReminderManager.schedule(service,reminder.seconds,reminder.message);
   Integer sec=LocalTimer.seconds(raw);
   if(sec!=null){
    if(sec==0)return "타이머는 1초에서 24시간 사이로 말씀해 주세요.";
    Intent ti=new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH,sec).putExtra(AlarmClock.EXTRA_SKIP_UI,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
    try{service.startActivity(ti);return "시계 앱에 타이머 설정을 요청했어요.";}
-   catch(RuntimeException e){return "시계 앱을 열 수 없어요. 휴대폰의 시계 앱에서 타이머를 설정해 주세요.";}
+   catch(RuntimeException e){return ReminderManager.schedule(service,sec,"설정한 타이머가 끝났습니다.");}
   }
   if(q.matches(".*(닫아|종료해|종료|홈으로|나가)(줘|주세요)?"))return PhoneTools.home(service);
-  if(q.matches("^(내)?기억(에서)?.+(찾아|검색|알려)(줘|주세요)?$")){
-   String key=q.replaceFirst("^(내)?기억(에서)?","").replaceFirst("(을|를|은|는|이|가)?(찾아|검색|알려)(줘|주세요)?$","").trim();
-   android.util.Log.i("MaMaCmd","local memory search -> "+key);
-   return key.isEmpty()?"찾을 기억의 단어를 말해 주세요.":Notebook.search(service,key);
-  }
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
    String dest=q.replaceFirst("(까지|으로|로)?(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
    android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
@@ -273,7 +298,7 @@ final class Commands {
    return PhoneTools.searchPlace(service,key,service.places);
   }else if(q.matches("((스마트폰|휴대폰|폰|핸드폰)(으로)?)?(사진|카메라)(으로|로|을|를)?(찍어|열어|켜|촬영)(줘|주세요)?")){target=camera();label="폰 카메라 열기";}
   else if(q.matches(".+(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?")){
-   String a=q.replaceFirst("(앱|어플)?(을|를)?(켜|열어|실행시켜|실행해|실행|틀어|띄워|들어가)(줘|주세요|해줘)?$","");
+   String a=q.replaceFirst(APP_VERB_SUFFIX,"");
    if(a.equals("설정"))target=new Intent(Settings.ACTION_SETTINGS);
    else if(a.matches(".*(음악|뮤직|멜론|유튜브뮤직).*")){
      android.util.Log.i("MaMaCmd","local music play (resume) -> "+a);
@@ -284,9 +309,10 @@ final class Commands {
     if(target==null)return "'"+a+"'(을)를 찾지 못했어요. 이름을 짧게 말하거나 설정에서 앱 별칭을 등록하세요.";}
    label="앱 열기 · "+a;
   }else if(q.contains("전화")){
-   String a=q.replaceFirst("(한테|에게|에)?전화(를)?(연결|걸어|걸|해|하기)?(줘|주세요)?$","");String n=prefs(service).getString("tel:"+a,null);
-   if(n==null||a.equals(q))return "전화 별칭을 확인하세요.";
-   target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
+   String a=q.replaceFirst("(한테|에게|에)?전화(를)?(걸어|해|하기)?(줘|주세요|해줘)?$","").trim();
+   if(a.isEmpty()||a.equals(q))return "전화할 상대나 별칭을 말해 주세요.";
+   try{return PhoneTools.dial(service,Realtime.visible.get(),a,false,()->true);}
+   catch(Exception ex){android.util.Log.w("MaMaCmd","dial failed "+ex.getClass().getSimpleName());return "전화를 연결할 수 없습니다.";}
   }else return null;
   Main screen=Realtime.visible.get();
   boolean dial=Intent.ACTION_DIAL.equals(target.getAction());

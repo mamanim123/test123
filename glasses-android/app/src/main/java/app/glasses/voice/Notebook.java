@@ -25,7 +25,50 @@ final class Notebook {
     static String search(Context c,String query){
         var hits=find(c,query==null?"":query.trim());
         Listen.logEvent("기억 검색 · "+hits.size()+"건");
-        return hits.isEmpty()?"기억을 찾지 못했어요.":notes(c).getString(hits.get(0),"");
+        if(hits.isEmpty())return "기억을 찾지 못했어요.";
+        int n=Math.min(3,hits.size());
+        StringBuilder sb=new StringBuilder();
+        for(int i=0;i<n;i++){
+            if(i>0)sb.append(" / ");
+            sb.append(notes(c).getString(hits.get(i),""));
+        }
+        return sb.toString();
+    }
+    /** Live AI용 기억 검색: 일치 항목 최대 5건을 반환하고, 불일치 시에도 최근 5건을 함께 전달해 AI가 문맥으로 찾을 수 있게 한다. */
+    static String searchForAi(Context c,String query){
+        SharedPreferences p=notes(c);
+        List<String> all=new ArrayList<>(p.getAll().keySet());
+        all.sort(Collections.reverseOrder());
+        if(all.isEmpty())return "저장된 기억이 없습니다.";
+        String q=query==null?"":query.trim();
+        List<String> hits=q.isEmpty()?all:find(c,q);
+        Listen.logEvent("기억 AI검색 · 일치 "+hits.size()+"건 / 전체 "+all.size()+"건");
+        StringBuilder sb=new StringBuilder();
+        if(!hits.isEmpty()){
+            int n=Math.min(5,hits.size());
+            sb.append("일치하는 기억(").append(hits.size()).append("건): ");
+            for(int i=0;i<n;i++){
+                if(i>0)sb.append(" | ");
+                sb.append(i+1).append(") ").append(p.getString(hits.get(i),""));
+            }
+            return sb.toString();
+        }
+        int n=Math.min(5,all.size());
+        sb.append("정확히 일치하는 단어는 없지만 최근 저장된 기억(").append(all.size()).append("건 중 ").append(n).append("건): ");
+        for(int i=0;i<n;i++){
+            if(i>0)sb.append(" | ");
+            sb.append(i+1).append(") ").append(p.getString(all.get(i),""));
+        }
+        return sb.toString();
+    }
+    /** 특정 키워드와 일치하는 기억(또는 비어 있으면 가장 최근 기억)을 삭제한다. */
+    static String deleteByQuery(Context c,String query){
+        SharedPreferences p=notes(c);
+        List<String> keys=(query==null||query.trim().isEmpty())?find(c,""):find(c,query.trim());
+        if(keys.isEmpty())return (query==null||query.trim().isEmpty())?"지울 기억이 없습니다.":"'"+query.trim()+"' 관련 기억을 찾지 못했어요.";
+        String k=keys.get(0),removed=p.getString(k,"");
+        if(!forget(c,k))return "기억 삭제에 실패했어요.";
+        return "기억을 지웠습니다. "+removed;
     }
     static boolean forget(Context c,String id){
         if(!notes(c).contains(id))return false;
@@ -88,13 +131,39 @@ final class Notebook {
         return "기억한 내용입니다. "+notes(c).getString(keys.get(0),"");
     }
     static String command(Context c,String text){
-        String t=text.trim().replaceAll("[.!?]$","").trim();
-        var lookup=java.util.regex.Pattern.compile("^(?:기억|메모)\\s*(?:검색(?:해줘|해)?|찾아줘|찾아|알려줘)\\s*(.*)$").matcher(t);
+        String t=text==null?"":text.trim().replaceAll("[.!?]$","").trim();
+        if(t.isEmpty())return null;
+        // 1) 삭제 먼저 판정 (저장 오탐 방지)
+        if(java.util.regex.Pattern.compile("(?:기억|메모).*(?:지워|삭제)|(?:지워|삭제).*(?:기억|메모)").matcher(t).find()){
+            String q=t.replaceAll("(?:방금|최근|내|저장된|저장한)?\\s*(?:기억|메모)\\s*(?:에서|을|를)?"," ")
+                      .replaceAll("(?:지워|삭제)(?:해)?(?:줘|주세요|해줘|해요)?"," ").trim();
+            return deleteByQuery(c,q);
+        }
+        // 2) 명시적 검색 ("기억 검색 X", "기억에서 X 찾아줘", "X 기억 찾아줘")
+        var lookup=java.util.regex.Pattern.compile("^(?:내\\s*)?(?:기억|메모)(?:에서)?\\s*(?:검색(?:해줘|해)?|찾아줘|찾아|알려줘)\\s*(.+)$").matcher(t);
         if(lookup.matches())return search(c,lookup.group(1));
-        if(t.matches("(?:기억|메모)\\s*(?:목록|리스트|읽어줘|보여줘|뭐야)"))t="최근 기억 알려줘";
-        // "기억해/메모해/저장해/적어둬 ..." (앞쪽 명령)
-        var save=java.util.regex.Pattern.compile("^(?:(?:이거|이것|이걸|방금|지금)\\s*)?(?:기억|메모|저장|적어)\\s*(?:해|둬|놔)?\\s*(?:줘|둬|놔|두세요|주세요)?\\s*(.*)$").matcher(t);
-        if(save.matches()&&!t.matches("(?:기억|메모).*?(?:삭제|지워).*")){
+        var findTail=java.util.regex.Pattern.compile("^(.+?)\\s*(?:기억|메모)\\s*(?:찾아|찾아줘|검색해|검색|알려줘|뭐였지|뭐지|뭐야)$").matcher(t);
+        if(findTail.matches()){
+            String q=findTail.group(1).replaceAll("^(?:내|아까|방금|최근|저장된|저장한)\\s*","").trim();
+            if(!q.isEmpty())return search(c,q);
+        }
+        // 3) 최근 기억 목록/읽기 ("내 기억 알려줘", "저장된 기억 뭐 있어", "기억 목록")
+        if(java.util.regex.Pattern.compile("(?:아까|방금|최근|내|저장된|저장한).*(?:기억|메모)|(?:기억|메모)\\s*(?:목록|리스트|뭐\\s*있|뭐야|알려|보여|읽어)").matcher(t).find()
+           &&!t.matches(".*(?:기억|메모|저장|적어)\\s*(?:좀\\s*)?(?:해|둬|놔).*")){
+            List<String> all=new ArrayList<>(notes(c).getAll().keySet());
+            all.sort(Collections.reverseOrder());
+            if(all.isEmpty())return "저장된 기억이 없습니다.";
+            StringBuilder sb=new StringBuilder("최근 기억입니다. ");
+            int n=Math.min(5,all.size());
+            for(int i=0;i<n;i++){
+                if(i>0)sb.append(". ");
+                sb.append(notes(c).getString(all.get(i),""));
+            }
+            return sb.toString();
+        }
+        // 4) 저장 (앞쪽 명령: "기억해 ...", "기억좀해줘 ...", "메모해놔 ...") — 반드시 저장 동사(해/둬/놔) 포함!
+        var save=java.util.regex.Pattern.compile("^(?:(?:이거|이것|이걸|방금|지금)\\s*)?(?:기억|메모|저장|적어)\\s*(?:좀\\s*)?(?:해|둬|놔)\\s*(?:줘|둬|놔|두세요|주세요|줘요|요)?\\s*(.*)$").matcher(t);
+        if(save.matches()){
             String body=save.group(1).trim();
             if(body.isEmpty()||body.equals("사진")||body.equals("방금 사진")){
                 if(!Main.lastPhotoNote.isEmpty())return save(c,"[사진] "+Main.lastPhotoNote);
@@ -102,44 +171,14 @@ final class Notebook {
             }
             return save(c,body);
         }
-        // "... 기억해/메모해/저장해/적어둬" (뒤쪽 명령)
-        var saveTail=java.util.regex.Pattern.compile("^(.+?)\\s*(?:라고\\s*)?(?:기억|메모|저장|적어)\\s*(?:해|둬|놔)?\\s*(?:줘|둬|놔|두세요|주세요)?$").matcher(t);
+        // 5) 저장 (뒤쪽 명령: "... 기억해줘", "... 메모해 놔", "... 라고 기억해")
+        var saveTail=java.util.regex.Pattern.compile("^(.+?)\\s*(?:라고\\s*)?(?:기억|메모|저장|적어)\\s*(?:좀\\s*)?(?:해|둬|놔)\\s*(?:줘|둬|놔|두세요|주세요|줘요|요)?$").matcher(t);
         if(saveTail.matches()){
             String body=saveTail.group(1).trim();
             if((body.equals("이거")||body.equals("이것")||body.equals("이걸")||body.equals("사진")||body.equals("방금 사진"))&&!Main.lastPhotoNote.isEmpty()){
                 return save(c,"[사진] "+Main.lastPhotoNote);
             }
             if(!body.isEmpty())return save(c,body);
-        }
-        // "기억 검색 X", "X 기억 찾아"
-        var find=java.util.regex.Pattern.compile("^(?:(?:기억|메모)\\s*(?:검색|찾아|찾아줘|알려줘)\\s*(.+)|(.+?)\\s*(?:기억|메모)\\s*(?:찾아|찾아줘|검색해|알려줘|뭐였지|뭐지|뭐야)?)$").matcher(t);
-        if(find.matches()){
-            String q=find.group(1)!=null?find.group(1):find.group(2);
-            if(q==null||q.trim().isEmpty())return null;
-            var keys=find(c,q.trim());
-            return keys.isEmpty()?"기억을 찾지 못했어요.":notes(c).getString(keys.get(0),"");
-        }
-        // 최근 기억 목록/읽기
-        if(java.util.regex.Pattern.compile("(?:아까|방금|최근|내).*(?:기억|메모)|(?:기억|메모).*(?:뭐|알려|보여|읽어|목록|리스트)").matcher(t).find()){
-            List<String> all=new ArrayList<>(notes(c).getAll().keySet());
-            all.sort(Collections.reverseOrder());
-            if(all.isEmpty())return "저장된 기억이 없습니다.";
-            StringBuilder sb=new StringBuilder("최근 기억입니다. ");
-            int n=Math.min(3,all.size());
-            for(int i=0;i<n;i++){
-                if(i>0)sb.append(". ");
-                sb.append(notes(c).getString(all.get(i),""));
-            }
-            return sb.toString();
-        }
-        // 최근 기억 삭제
-        if(java.util.regex.Pattern.compile("(?:기억|메모).*(?:지워|삭제)|(?:지워|삭제).*(?:기억|메모)").matcher(t).find()){
-            List<String> all=new ArrayList<>(notes(c).getAll().keySet());
-            all.sort(Collections.reverseOrder());
-            if(all.isEmpty())return "지울 기억이 없습니다.";
-            String k=all.get(0),removed=notes(c).getString(k,"");
-            if(!forget(c,k))return "기억 삭제에 실패했어요.";
-            return "최근 기억을 지웠습니다. "+removed;
         }
         return null;
     }

@@ -65,7 +65,12 @@ final class StopWord {
         String base=grammarForStop(name,localName).replace("이게","이 게").replace("이건","이 건");
         String n=name==null||name.isEmpty()?"마마":name;
         String extra=String.join("\",\"", "엄마 야","마음 이 아파","지금 어디 야","어디 있는지 확인 해 줘","내 위치 알려 줘",
-                n+" 야 이 게 뭐야",n+" 야 음악 틀어 줘",n+" 야 어디 있는지 확인 해 줘",n+" 야 "+n+" 야",n+" 야",n+" 야 안녕",n+" 야 지금 몇 시야",n+" 야 오늘 날씨");
+                "스트리밍","스트리밍 켜 줘","스트리밍 꺼 줘","영상","영상 켜 줘","영상 꺼 줘","화면","안경 화면","안경 카메라","꺼","꺼 줘",
+                "배터리","안경","안경 배터리","착용 감지","착용 감지 켜 줘","착용 감지 꺼 줘","동시통역","동시통역 켜 줘","통역","번역",
+                "마이크","스피커","이어폰","바꿔 줘","마이크 폰 으로 바꿔 줘","마이크 안경 으로 바꿔 줘","스피커 폰 으로 바꿔 줘","스피커 안경 으로 바꿔 줘",
+                "기억","기억해","기억해 줘","내 기억","내 기억 알려 줘","기억 지워 줘","메모","메모해 줘",
+                n+" 야 이 게 뭐야",n+" 야 음악 틀어 줘",n+" 야 어디 있는지 확인 해 줘",n+" 야 "+n+" 야",n+" 야",n+" 야 안녕",n+" 야 지금 몇 시야",n+" 야 오늘 날씨",
+                n+" 야 스트리밍 켜 줘",n+" 야 스트리밍 꺼 줘");
         base=base.substring(0,base.length()-1)+",\""+extra+"\"]";
         return base.substring(0,base.length()-1)+",\"음악 틀어 줘\",\"유튜브 종료 해 줘\",\"중지 하지 마\"]";
     }
@@ -75,7 +80,7 @@ final class StopWord {
         String l = localName == null || localName.isEmpty() ? "비서" : localName;
         StringBuilder b = new StringBuilder("[");
         // Live 호출어와 사용자 지정 로컬 호출어, 중지어, 자주 쓰는 명령어를 함께 넣는다.
-        for (String w : new String[]{n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
+        for (String w : new String[]{"[unk]", n, n + " 야", n + " 아", l, l + " 야", l + " 아", "중지", "정지", "멈춰", "그만", "취소", "중단", "스톱", "스탑", "종료", "라이브 스톱", "라이브 스탑",
                 "라이브 중지", "라이브 정지", "라이브 취소", "라이브 그만", "라이브 종료", "라이브 들어가", "라이브", "들어가", "회의", "노래", "음악 정지", "음악 중지", "음악 멈춰", "유튜브 종료",
                 "이게 뭐야", "이거 뭐야", "이건 뭐야", "앞에 이게 뭐야", "앞에 뭐가 보여", "앞에 있는 건 뭐야", "뭐가 보여", "다시 봐",
                 "유튜브", "유튜브 열어", "열어", "켜", "켜줘", "오늘", "날씨", "지금", "사진", "카메라", "아니", "네", "다시", "전화", "음악", "뭐",
@@ -109,4 +114,21 @@ final class StopWord {
     }
 
     static boolean loose(String text){return match(text);}
+
+    /** Vosk 단어별 신뢰도(conf) 평균이 0.72 이상일 때만 로컬 중지어로 인정해 일반 발화 오탐을 막는다. */
+    static boolean confident(org.json.JSONObject res){
+        if(res==null)return false;
+        org.json.JSONArray words=res.optJSONArray("result");
+        if(words==null||words.length()==0)return false;
+        double sum=0;int count=0;
+        for(int i=0;i<words.length();i++){
+            org.json.JSONObject w=words.optJSONObject(i);
+            if(w==null)continue;
+            String word=w.optString("word","");
+            if("[unk]".equals(word))return false;
+            sum+=w.optDouble("conf",0);
+            count++;
+        }
+        return count>0&&(sum/count)>=0.72;
+    }
 }

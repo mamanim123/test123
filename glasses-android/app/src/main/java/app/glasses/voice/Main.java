@@ -284,7 +284,7 @@ public class Main extends Activity {
         return Arrays.stream(all).filter(p->checkSelfPermission(p)!=0).toArray(String[]::new);
     }
     void requestMissing(){
-        String[] missing=coreMissing();
+        String[] missing=allMissing();
         if(missing.length>0)requestPermissions(missing,1);
     }
     private boolean videoPermissionPending;
@@ -345,6 +345,10 @@ public class Main extends Activity {
     private volatile boolean audioTesting;
     private boolean lastCamera,lastOnce;
     private String lastQuestion="";
+    // 통역 전용 세션(translationConfig) 상대 언어 · 빈 값이면 일반 대화
+    private String lastInterpreter="";
+    // 통역 목소리 고정(Puck/Kore) · 빈 값이면 서버 기본(턴마다 바뀜)
+    private String lastInterpreterVoice="";
     private final AudioProbe audioProbe=new AudioProbe();
     static String deviceKey(AudioDeviceInfo d){
         if(d==null)return "";
@@ -494,7 +498,8 @@ public class Main extends Activity {
                     if(wireless&&!allowed)continue;
                     ids.add(d.getId());
                     routeList.add(d);
-                    if(bt)headsets.add(d.getId());else if(!wireless&&!wired)phoneRoute=d.getId();
+                    // A2DP 로만 붙은 무선이어폰도 통신 후보에 올려야 우선순위(이어폰>안경>폰)가 산다.
+                    if(bt||wireless)headsets.add(d.getId());else if(!wireless&&!wired)phoneRoute=d.getId();
                     JSONObject row=new JSONObject().put("id",d.getId()).put("bluetooth",wireless)
                         .put("name",wireless||wired?d.getProductName().toString():"휴대폰 스피커");
                     devices.put(row);
@@ -692,24 +697,244 @@ public class Main extends Activity {
     static boolean glassesSelected(android.content.Context context){
         return context!=null&&context.getSharedPreferences("cameraSource",0).getBoolean("glasses",false);
     }
+    private static long lastLowBatteryNoticeAt=0L;
     /** 안경 SDK 가 알려준 배터리 잔량을 기기 목록에 반영한다. */
     static void glassesBattery(String address,int pct){
         Main m=ui==null?null:ui.get();
-        if(m!=null)m.batteries.sdkReport(address,pct);
+        if(m!=null){
+            m.batteries.sdkReport(address,pct);
+            if(pct>0&&pct<=15){
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(lastLowBatteryNoticeAt==0L||now-lastLowBatteryNoticeAt>=600000L){
+                    lastLowBatteryNoticeAt=now;
+                    Listen.announce(m,"안경 배터리가 "+pct+"퍼센트 남았습니다. 충전해 주세요.");
+                }
+            }
+        }
     }
-    /** 음성 명령(로컬·Live 공용)으로 안경 스트리밍을 켜고 끈다. */
-    static void streamVoice(boolean start){
+    /** 음성 명령(로컬·Live 공용)으로 안경 스트리밍을 켜고 끈다. 실제 가능 여부를 검증해 안내 문구를 돌려준다. */
+    static String streamVoice(boolean start){
         Main m=ui==null?null:ui.get();
-        if(m==null)return;
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        if(start&&GlassesVideo.running())return "이미 안경 영상 스트리밍이 켜져 있습니다.";
+        if(!start&&!GlassesVideo.running())return "안경 영상 스트리밍이 이미 꺼져 있습니다.";
+        if(start&&!glassesSelected(m)){
+            Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");
+            return "기기 탭에서 안경 카메라를 먼저 선택해 주세요.";
+        }
+        if(start&&!HeyCyanSdk.readyNow()){
+            Listen.logEvent("안경이 아직 연결되지 않았습니다");
+            return "안경이 아직 연결되지 않았습니다. 연결 후 다시 말씀해 주세요.";
+        }
         m.runOnUiThread(()->{
-            if(start&&!glassesSelected(m)){Listen.logEvent("안경 카메라가 선택되어 있지 않습니다");return;}
             android.util.Log.i("MaMaCmd","voice stream -> "+(start?"on":"off"));
             if(!start)m.videoPermissionPending=false;
             m.bridge.link().stream(m,start);
         });
+        return start?"안경 영상 스트리밍을 시작합니다.":"안경 영상 스트리밍을 멈췄습니다.";
+    }
+    /** 연결된 안경의 배터리 잔량(%)을 반환한다. 미연결·미확인이면 -1. */
+    static int glassesBatteryPercent(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return -1;
+        String addr=m.getSharedPreferences("cameraSource",0).getString("address","");
+        if(addr==null||addr.isEmpty())return -1;
+        return m.batteries.read(addr);
+    }
+    /** 음성 명령으로 안경 착용 감지를 켜거나 끈다. */
+    static String wearVoice(boolean on){
+        if(!HeyCyanSdk.readyNow())return "안경이 연결되어 있지 않아 착용 감지를 변경할 수 없습니다.";
+        boolean ok=HeyCyanSdk.wearCheck(true,on);
+        android.util.Log.i("MaMaCmd","voice wear -> "+(on?"on":"off")+" ok="+ok);
+        return ok?(on?"안경 착용 감지를 켰습니다.":"안경 착용 감지를 껐습니다."):"안경 착용 감지 설정을 전송하지 못했습니다.";
+    }
+    /** 음성 명령으로 양방향 동시통역 화면을 연다. */
+    static String openInterpreterVoice(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        m.runOnUiThread(()->m.js("window.Interpreter?.open?.()"));
+        return "양방향 동시통역 화면을 열었습니다.";
+    }
+    /** 음성 명령으로 마이크/스피커 장치를 휴대폰·안경·이어폰 중 하나로 전환한다. */
+    static String setAudioDeviceVoice(String role,String target){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        String r=(role==null?"both":role.trim().toLowerCase(java.util.Locale.ROOT));
+        String t=(target==null?"":target.trim().toLowerCase(java.util.Locale.ROOT));
+        AudioManager audio=m.getSystemService(AudioManager.class);
+        if(audio==null)return "오디오 장치를 확인할 수 없습니다.";
+        String glassesAddr=m.getSharedPreferences("cameraSource",0).getString("address","");
+        boolean wantPhone=t.contains("phone")||t.contains("폰")||t.contains("휴대")||t.contains("핸드폰")||t.contains("내장");
+        boolean wantGlasses=t.contains("glass")||t.contains("안경")||t.contains("sky");
+        boolean wantEarbuds=t.contains("ear")||t.contains("bud")||t.contains("이어폰")||t.contains("버즈")||t.contains("에어팟")||t.contains("헤드셋");
+        if(!wantPhone&&!wantGlasses&&!wantEarbuds)return "휴대폰, 안경, 이어폰 중 어떤 장치로 바꿀지 말씀해 주세요.";
+
+        AudioDeviceInfo pickedOut=null,pickedMic=null;
+        if(r.equals("speaker")||r.equals("both")||r.equals("output")){
+            java.util.List<AudioDeviceInfo> outs=new java.util.ArrayList<>(audio.getAvailableCommunicationDevices());
+            for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))outs.add(d);
+            for(AudioDeviceInfo d:outs){
+                int tp=d.getType();
+                boolean isPhone=(tp==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||tp==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+                boolean isBt=(tp==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||tp==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||tp==AudioDeviceInfo.TYPE_BLE_HEADSET||tp==AudioDeviceInfo.TYPE_BLE_SPEAKER);
+                boolean isGlass=isBt&&((!glassesAddr.isEmpty()&&glassesAddr.equalsIgnoreCase(d.getAddress()))||String.valueOf(d.getProductName()).toLowerCase(java.util.Locale.ROOT).contains("glass"));
+                if(wantPhone&&tp==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER){pickedOut=d;break;}
+                if(wantGlasses&&isGlass){pickedOut=d;break;}
+                if(wantEarbuds&&isBt&&!isGlass){pickedOut=d;break;}
+            }
+        }
+        if(r.equals("mic")||r.equals("both")||r.equals("input")){
+            for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS)){
+                int tp=d.getType();
+                boolean isPhone=(tp==AudioDeviceInfo.TYPE_BUILTIN_MIC);
+                boolean isBt=(tp==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||tp==AudioDeviceInfo.TYPE_BLE_HEADSET);
+                boolean isGlass=isBt&&((!glassesAddr.isEmpty()&&glassesAddr.equalsIgnoreCase(d.getAddress()))||String.valueOf(d.getProductName()).toLowerCase(java.util.Locale.ROOT).contains("glass"));
+                if(wantPhone&&isPhone){pickedMic=d;break;}
+                if(wantGlasses&&isGlass){pickedMic=d;break;}
+                if(wantEarbuds&&isBt&&!isGlass){pickedMic=d;break;}
+            }
+        }
+        if((r.equals("speaker")||r.equals("output"))&&pickedOut==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 스피커를 찾지 못했습니다.";
+        if((r.equals("mic")||r.equals("input"))&&pickedMic==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 마이크를 찾지 못했습니다.";
+        if(pickedOut==null&&pickedMic==null)return (wantGlasses?"연결된 안경":wantEarbuds?"연결된 이어폰":"휴대폰")+" 오디오 장치를 찾지 못했습니다.";
+
+        final AudioDeviceInfo fOut=pickedOut,fMic=pickedMic;
+        String outName=fOut==null?"":(fOut.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER?"휴대폰 스피커":String.valueOf(fOut.getProductName()));
+        String micName=fMic==null?"":(fMic.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?"휴대폰 마이크":String.valueOf(fMic.getProductName()));
+        m.runOnUiThread(()->{
+            var ed=m.getPreferences(0).edit();
+            if(fOut!=null){
+                m.device=m.userRoute=fOut.getId();
+                m.userRouteKey=m.deviceKey(fOut);
+                ed.putInt("userRoute",m.userRoute).putString("userRouteKey",m.userRouteKey);
+            }
+            if(fMic!=null){
+                m.micDevice=fMic.getId();
+                m.userMicKey=m.deviceKey(fMic);
+                ed.putString("userMicKey",m.userMicKey);
+            }
+            ed.apply();
+            m.publish();
+            Listen.logEvent("음성 오디오 장치 변경 · 출력="+(outName.isEmpty()?"유지":outName)+" · 입력="+(micName.isEmpty()?"유지":micName));
+        });
+        android.util.Log.i("MaMaCmd","voice audio -> role="+r+" target="+t+" out="+outName+" mic="+micName);
+        if(fOut!=null&&fMic!=null)return "스피커는 "+outName+", 마이크는 "+micName+"으로 변경했습니다.";
+        if(fOut!=null)return "스피커를 "+outName+"으로 변경했습니다.";
+        return "마이크를 "+micName+"으로 변경했습니다.";
+    }
+    /** 현재 선택된 마이크·스피커 장치 이름을 반환한다. */
+    static String audioDeviceStatus(){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        AudioManager audio=m.getSystemService(AudioManager.class);
+        if(audio==null)return "오디오 장치를 확인할 수 없습니다.";
+        String outName="미선택",micName="미선택";
+        for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+            if(d.getId()==m.device){outName=d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER?"휴대폰 스피커":String.valueOf(d.getProductName());break;}
+        for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_INPUTS))
+            if(d.getId()==m.micDevice){micName=d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?"휴대폰 마이크":String.valueOf(d.getProductName());break;}
+        return "현재 스피커는 "+outName+", 마이크는 "+micName+"입니다.";
+    }
+    /** 텍스트를 카카오톡(나와의 채팅 선택)으로 공유한다. 카카오톡 미설치 시 일반 공유 시트를 연다. */
+    static String shareToKakaoStatic(Context c,String text){
+        if(c==null)return "앱 화면이 열려 있지 않습니다.";
+        String body=text==null?"":text.trim();
+        if(body.isEmpty())return "공유할 대화 내용이 아직 없습니다.";
+        Intent send=new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT,body);
+        send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try{
+            send.setPackage("com.kakao.talk");
+            c.startActivity(send);
+            android.util.Log.i("MaMaCmd","share_kakao -> com.kakao.talk ("+body.length()+" chars)");
+            Listen.logEvent("카카오톡 공유 열기 · "+body.length()+"자");
+            return "카카오톡 공유 화면을 열었습니다. 나와의 채팅을 선택해 전송하세요.";
+        }catch(Exception ignored){
+            try{
+                send.setPackage(null);
+                Intent chooser=Intent.createChooser(send,"대화 내용 공유");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(chooser);
+                return "공유 화면을 열었습니다.";
+            }catch(Exception e){
+                return "공유 화면을 열지 못했습니다.";
+            }
+        }
+    }
+    /** 음성 명령으로 현재 대화 또는 동시통역 내용을 카카오톡으로 공유한다. */
+    static String shareChatVoice(boolean interp){
+        Main m=ui==null?null:ui.get();
+        if(m==null)return "앱 화면이 열려 있지 않습니다.";
+        m.runOnUiThread(()->m.js(interp?"window.Interpreter?.shareKakao?.()":"window.shareTalkToKakao?.()"));
+        return interp?"동시통역 내용을 카카오톡 공유 화면으로 열었습니다.":"대화 내용을 카카오톡 공유 화면으로 열었습니다.";
+    }
+    static void onGlassesDoublePress(){
+        Main cur=Realtime.visible.get();
+        if(cur==null||cur.isDestroyed()||cur.isFinishing())return;
+        cur.runOnUiThread(()->{
+            String act=GlassesCustom.load(cur).optString("longPress","stream");
+            Listen.logEvent("물리 버튼 2번 누르기 실행 · "+act);
+            GlassesCustom.recordText("2번 누르기 동작 실행 · "+act);
+            if("stream".equals(act)){
+                if(!glassesSelected(cur)){
+                    android.widget.Toast.makeText(cur,"기기 탭에서 안경 카메라를 먼저 선택하세요",android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                cur.bridge.link().stream(cur,!GlassesVideo.running());
+            }else if("interpreter".equals(act)){
+                cur.js("window.Interpreter?.open?.()");
+            }else if("stop".equals(act)){
+                cur.stopService(new Intent(cur,Listen.class));
+            }
+        });
     }
     private final class Bridge {
         @JavascriptInterface public boolean glassesReady(){return HeyCyanSdk.readyNow();}
+        @JavascriptInterface public String glassesCustomState(){
+            JSONObject out=new JSONObject();
+            try{
+                out.put("config",GlassesCustom.load(Main.this));
+                out.put("hw",GlassesCustom.hw());
+                out.put("logs",GlassesCustom.recentLogs());
+                out.put("ready",HeyCyanSdk.readyNow());
+                out.put("streaming",GlassesVideo.running());
+                out.put("name",glassesLabel());
+                out.put("autoPhoto",autoPhoto.state());
+                String addr=getSharedPreferences("cameraSource",0).getString("address","");
+                out.put("address",addr);
+            }catch(JSONException ignored){}
+            return out.toString();
+        }
+        @JavascriptInterface public String saveGlassesCustom(String json){
+            JSONObject saved=GlassesCustom.save(Main.this,json);
+            GlassesCustom.recordText("설정 저장 · "+saved.toString());
+            return saved.toString();
+        }
+        @JavascriptInterface public String sendGlassesCmd(String hex){
+            byte[] bytes=GlassesCustom.parseHex(hex);
+            if(bytes==null)return "잘못된 HEX 형식입니다 (예: 02 01 01)";
+            boolean isRawFrame=(bytes[0]&0xFF)==0xBC;
+            boolean ok=isRawFrame?link().sendRawGatt(bytes):(HeyCyanSdk.sendRawControl(bytes)||link().sendRawGatt(bytes));
+            return ok?"전송 요청 완료 ("+bytes.length+"B)":"연결된 안경(SDK/BLE)을 찾을 수 없습니다";
+        }
+        @JavascriptInterface public String sendBcFrame(int cmd,String payloadHex){
+            byte[] pay=payloadHex==null||payloadHex.trim().isEmpty()?new byte[0]:GlassesCustom.parseHex(payloadHex);
+            if(pay==null)return "잘못된 payload HEX 형식입니다";
+            byte[] frame=GlassesCustom.buildBcFrame(cmd,pay);
+            boolean ok=link().sendRawGatt(frame);
+            return ok?"bc 전송 완료 ("+frame.length+"B)":"BLE 직접 연결이 없습니다";
+        }
+        @JavascriptInterface public boolean glassesVolumeRead(){return HeyCyanSdk.readVolume();}
+        @JavascriptInterface public boolean glassesVolumeSet(int music,int call,int system){return HeyCyanSdk.setVolume(music,call,system);}
+        @JavascriptInterface public boolean glassesWearRead(){return HeyCyanSdk.wearCheck(false,false);}
+        @JavascriptInterface public boolean glassesWearSet(boolean on){return HeyCyanSdk.wearCheck(true,on);}
+        @JavascriptInterface public boolean glassesSpeakSwitch(boolean phone){return HeyCyanSdk.setSpeakSoundSwitch(phone);}
+        @JavascriptInterface public String testPlaceInfo(String name,String area){return PhoneTools.placeInfo(key,name,area);}
+        @JavascriptInterface public String testSetAudio(String role,String target){return setAudioDeviceVoice(role,target);}
+        @JavascriptInterface public String testAudioStatus(){return audioDeviceStatus();}
+        @JavascriptInterface public String shareToKakao(String text){return shareToKakaoStatic(Main.this,text);}
+        @JavascriptInterface public void clearGlassesBleLog(){GlassesCustom.clearLogs();}
         @JavascriptInterface public String autoPhotoState(){return autoPhoto.state();}
         @JavascriptInterface public void toggleAutoPhoto(){runOnUiThread(()->autoPhoto.toggle(link()));}
         @JavascriptInterface public String glassesName(){return glassesLabel();}
@@ -778,6 +1003,8 @@ public class Main extends Activity {
             catch(JSONException e){return snapshot;}
         }
         @JavascriptInterface public String memory(String q){return Notebook.command(Main.this,q);}
+        @JavascriptInterface public String memoryAiSearch(String q){return Notebook.searchForAi(Main.this,q);}
+        @JavascriptInterface public String memoryDelete(String q){return Notebook.deleteByQuery(Main.this,q);}
         @JavascriptInterface public String notes(){
             JSONArray list=new JSONArray();
             for(String k:Notebook.find(Main.this,"")){
@@ -951,6 +1178,7 @@ public class Main extends Activity {
                     select(provider);changed();
                 }
             }
+            case "speak" -> speak(data.optString("text"),data.optString("lang"));
             case "speakStop" -> {stopSpeaking();Listen.stopReading();android.util.Log.i("MaMaDiag","읽기 중지 · 사용자 요청");}
             case "micCheck", "speakerCheck" -> {
                 if(audioTesting||Listen.active()||testing)return;
@@ -1165,21 +1393,26 @@ public class Main extends Activity {
     private TextToSpeech speech;
     private volatile boolean speechReady;
     private int readGeneration;
-    void speak(String text){
+    void speak(String text){speak(text,"");}
+    void speak(String text,String lang){
         if(text==null)return;
         String raw=text.trim();if(raw.isEmpty())return;
         final String out=raw.length()>1000?raw.substring(0,1000):raw;
+        final Locale targetLocale=(lang!=null&&!lang.trim().isEmpty())?Locale.forLanguageTag(lang.trim()):Locale.KOREAN;
         runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
             int generation=++readGeneration;
             if(speech==null){
                 speech=new TextToSpeech(this,status->{
                     speechReady=status==TextToSpeech.SUCCESS;
-                    if(generation==readGeneration&&speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){speech.setLanguage(Locale.KOREAN);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");}
+                    if(generation==readGeneration&&speechReady&&speech!=null&&!isDestroyed()&&!isFinishing()){
+                        speech.setLanguage(targetLocale);talkListener();speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
+                    }
                 });
                 return;
             }
             if(!speechReady)return;
+            speech.setLanguage(targetLocale);
             talkListener();
             speech.speak(out,TextToSpeech.QUEUE_FLUSH,null,"reply");
         });
@@ -1225,6 +1458,8 @@ public class Main extends Activity {
             : provider==1&&stream&&data.optBoolean("camera");
         // 대시보드에서 동시통역을 누르면 첫 발화로 통역 모드를 켠다.
         lastQuestion=data.optString("question");
+        lastInterpreter=data.optString("interpreter");
+        lastInterpreterVoice=data.optString("voice");
         nextAuto=auto;nextLive=target;
         switching="음성 시작 확인 중";
         int ticket=++switchId;
@@ -1282,6 +1517,8 @@ public class Main extends Activity {
             .putExtra("alias",alias).putExtra("localAlias",localAlias).putExtra("provider",mode).putExtra("model",streaming?LIVE[provider]:model)
             .putExtra("visionModel",model)
             .putExtra("question",streaming?lastQuestion:"")
+            .putExtra("interpreter",lastInterpreter)
+            .putExtra("interpreterVoice",lastInterpreterVoice)
             // 로컬로 시작해도 이름만 부르면 Live로 넘어갈 수 있게 Live provider와 모델을 함께 넘긴다.
             // 토글이 꺼져 있어도 이름을 부르면 Live로 가야 하므로 key만 있으면 항상 넘긴다.
             .putExtra("live",provider!=3&&!key.isEmpty()?provider+3:0).putExtra("liveModel",LIVE[provider]);

@@ -272,6 +272,21 @@ public class Listen extends Service {
    }
   }finally{reading=null;voice.stop();Main.speakingUi(false);}
  }
+ static void announce(Context c,String text){
+  if(text==null||text.trim().isEmpty())return;
+  voiceEvent(text);
+  Listen owner=current;
+  if(owner!=null&&!owner.stopped&&owner.voice!=null){
+   try{
+    owner.voice.speak(text.substring(0,Math.min(500,text.length())),TextToSpeech.QUEUE_ADD,null,"notice-"+SystemClock.elapsedRealtimeNanos());
+    return;
+   }catch(RuntimeException ex){
+    android.util.Log.w("MaMaDiag","Listen announce failed "+ex.getClass().getSimpleName());
+   }
+  }
+  Main m=Realtime.visible.get();
+  if(m!=null)m.runOnUiThread(()->m.speak(text));
+ }
  // 셔터 대기와 패킷 수신을 모두 포함한다. Live 전체 제한 60초 중 분석에 15초 이상을 남긴다.
  static String awaitGlassesPhoto() throws InterruptedException, java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException {
   try{return HeyCyanSdk.takeSelected().get(45,TimeUnit.SECONDS);}
@@ -357,6 +372,12 @@ public class Listen extends Service {
     String chatModel=intent.getStringExtra("model");
     String vModel=intent.getStringExtra("visionModel");
     realtime=new Realtime(provider==5,liveModel==null||liveModel.isEmpty()?chatModel:liveModel);
+    // 통역 전용 세션 · 상대 언어가 지정되면 번역 모델(translationConfig)로 연결한다.
+    String interp=intent.getStringExtra("interpreter");
+    if(interp!=null&&!interp.isEmpty())realtime.interpreter=interp;
+    // 통역 목소리 고정 · 값이 있으면 speechConfig.voiceName 으로 전송한다.
+    String interpVoice=intent.getStringExtra("interpreterVoice");
+    if(interpVoice!=null&&!interpVoice.isEmpty())realtime.interpreterVoice=interpVoice;
     if(vModel!=null&&!vModel.isEmpty()&&!vModel.contains("native-audio"))realtime.visionModel=vModel;
     failure="실시간 대화 연결 또는 재생 실패";state="실시간 서버 연결 중";
     decoder.reset();
@@ -366,6 +387,7 @@ public class Listen extends Service {
     // 종료 전용 문법과 호출어 대기 상태를 공유하지 않는다.
     Recognizer stopUse=stop24;
     if(stopUse==null)stopUse=new Recognizer(model,16000f,StopWord.grammar(wakeName));
+    stopUse.setWords(true);
     try{
      voiceEvent("Live 연결 시도");
      state=realtime.run(this,audio,id,rec,key,camera,question,stopUse);
@@ -386,11 +408,21 @@ public class Listen extends Service {
     if(stopped)return;
     // Live가 중지되거나 시간이 끝나면 Live 세션을 닫고 무조건 로컬 호출어 대기로 돌아간다.
     boolean stoppedLive="라이브 중지".equals(state);
+    boolean timedOutLive="대화 시간 종료".equals(state);
+    String exitPrompt=stoppedLive?"네, 들어갈게요.":timedOutLive?"대화 시간이 끝나 대기할게요.":"대화를 종료하고 대기할게요.";
     provider=0;
     // 자동 대기를 켜 두어야 로컬 복귀 후 30초 뒤에 서비스가 스스로 끝나지 않는다.
     automatic=true;
     state=stoppedLive?"라이브 중지 · 마이크 복귀 중":"라이브 종료 · 마이크 복귀 중";
     voiceEvent(state);
+    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
+    try{
+     if(init!=null&&init.get(1200,java.util.concurrent.TimeUnit.MILLISECONDS)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+      voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+      say(exitPrompt,audio,id);
+      Thread.sleep(200);
+     }
+    }catch(Exception ignored){}
    }
    if(voice==null){var tts=new CompletableFuture<Integer>();voice=new TextToSpeech(this,tts::complete);init=tts;}
    // Do not block the wake listener on the availability of a Korean TTS voice.
@@ -406,9 +438,10 @@ public class Listen extends Service {
     long nextMusicCheck=0;
     boolean musicBreak=false;
     long wakeBytes=0,digitalSilence=0,lastRestart=0;
-    int wakePeak=0;
+    int wakePeak=0,routeFailStreak=0;
     long wakeReportAt=SystemClock.elapsedRealtime()+60000;
     while(!stopped){try{
+    if(!changed){audio.setMode(AudioManager.MODE_IN_COMMUNICATION);changed=true;}
     final int requested=id;
     var route=audio.getAvailableCommunicationDevices().stream().filter(d->d.getId()==requested&&allowedOutput(d)).findFirst().orElse(null);
     // 안경이 없어도 프로그램이 멈추지 않게 다른 무선 → 폰 스피커로 대체해 계속 듣는다.
@@ -431,6 +464,7 @@ public class Listen extends Service {
      if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new Lost();
      boolean firstWakeFrame=true;
      if(!routed(audio,id,rec))throw new Lost();
+     routeFailStreak=0;
      if(stopped)break;waitingWake=false;getSystemService(NotificationManager.class).notify(18,notice(route.getProductName()+" · 마이크 준비 중"));
      while(!stopped){int size=rec.read(frame,0,frame.length,AudioRecord.READ_NON_BLOCKING);if(size<0){android.util.Log.w("VoiceService","마이크 읽기 실패 · 코드="+size);throw new Lost();}
       if(SystemClock.elapsedRealtime()>=wakeReportAt){
@@ -450,8 +484,9 @@ public class Listen extends Service {
        AudioDeviceInfo next=recovery.target(audio,id,false);
        if(next!=null)throw new RouteChange(next);
       }
-      // 페어드 오디오(musicMode=2)에서도 음악 재생 중에는 통화 경로(SCO)를 놓아 A2DP 음질을 지킨다.
-      if(automatic&&classicHeadset(route)&&checkTime>=nextMusicCheck){
+      // 블루투스 헤드셋뿐 아니라 휴대폰 내장 스피커에서도 음악 재생 중에는 통화 모드를 풀어 고음질을 지킨다.
+      boolean musicProtect=classicHeadset(route)||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+      if(automatic&&musicProtect&&checkTime>=nextMusicCheck){
        nextMusicCheck=checkTime+300;
        boolean suspend=gate.update(audio.isMusicActive(),checkTime);
        if(suspend!=musicBreak){
@@ -501,7 +536,9 @@ public class Listen extends Service {
        wakeBytes+=size;wakePeak=Math.max(wakePeak,peak);
        digitalSilence=peak==0?digitalSilence+size:0;
       }
-      boolean stalled=automatic&&!musicBreak&&digitalSilence>=32000*12&&SystemClock.elapsedRealtime()-lastRestart>=60000
+      // 내장 마이크의 통화용 DSP 노이즈 게이트는 조용한 방에서 정상적으로 0을 출력하므로 먹통 재시작 대상에서 제외한다.
+      boolean builtinRoute=route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER||route.getType()==AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+      boolean stalled=automatic&&!musicBreak&&!builtinRoute&&digitalSilence>=32000*20&&SystemClock.elapsedRealtime()-lastRestart>=60000
         &&!audio.isMicrophoneMute()&&!audio.isMusicActive();
       if(size==0||stalled){
        if(size==0){wakeZero++;wakeZeroStreak++;}
@@ -578,6 +615,7 @@ public class Listen extends Service {
        }
        wakeAccepted++;
        voiceEvent("호출어 승인 · "+(called?"Live":"로컬")+" · 이름 신뢰도 "+score);
+       playWakeBeep();
       }
       // 자동 대기에서는 Live 호출어 또는 사용자 지정 로컬 호출어가 없는 발화를 전부 무시한다.
       if(automatic&&!called&&!localCalled&&!StopWord.match(raw)){wakeOther++;continue;}
@@ -648,6 +686,11 @@ public class Listen extends Service {
        break;
       }
       if(StopWord.match(q)){
+       if(init!=null&&init.getNow(TextToSpeech.ERROR)==TextToSpeech.SUCCESS&&voice.setLanguage(Locale.KOREAN)>=0){
+        voice.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        say("네, 중지할게요.",audio,id);
+        Thread.sleep(200);
+       }
        state=localName+"야 · 로컬 호출 대기";
        waitingWake=false;
        deadline=SystemClock.elapsedRealtime()+30000;
@@ -684,16 +727,46 @@ public class Listen extends Service {
      if(rec!=null){rec.release();rec=null;}
      if(voice!=null)voice.stop();
      if(decoder!=null)decoder.reset();
+     if(changed){try{audio.clearCommunicationDevice();audio.setMode(AudioManager.MODE_NORMAL);}catch(Exception ignored){}changed=false;}
      AudioDeviceInfo backupRoute=lost instanceof RouteChange change?change.next:recovery.target(audio,id,true);
      if(backupRoute==null){
-      waitingWake=false;
-      state="오디오 연결 해제 · 장치 재확인 중";
-      Thread.sleep(1000);
+      if(recovery.wantsWireless()){
+       routeFailStreak=0;
+       state="무선 기기 연결 끊김 · 일시 중지 (재연결 시 자동 복귀 · 폰 사용은 직접 선택)";
+       logEvent("무선 기기 연결 끊김 · 폰 전환 없이 일시 중지");
+       getSystemService(NotificationManager.class).notify(18,notice("무선 연결 끊김 · 일시 중지 (재연결 대기)"));
+       while(!stopped){
+        AudioDeviceInfo back=recovery.preferredWireless(audio);
+        if(back!=null){
+         id=back.getId();follow(audio,back);
+         logEvent("무선 기기 재연결 감지 · 자동 복귀 · "+back.getProductName());
+         getSystemService(NotificationManager.class).notify(18,notice("무선 재연결 · "+back.getProductName()));
+         break;
+        }
+        Thread.sleep(2500);
+       }
+       continue;
+      }
+      routeFailStreak++;
+      if(routeFailStreak>=5){
+       state="오디오 경로 복구 실패 · 다시 시작해 주세요";
+       logEvent("오디오 경로 연속 실패 5회 · 재시도 중단");
+       break;
+      }
+      state="오디오 연결 해제 · 장치 재확인 중 ("+routeFailStreak+"/5)";
+      Thread.sleep(Math.min(15000L,2000L*routeFailStreak));
       continue;
+     }
+     routeFailStreak++;
+     if(!(lost instanceof RouteChange)&&routeFailStreak>=5){
+      state="오디오 경로 복구 실패 · 다시 시작해 주세요";
+      logEvent("오디오 경로 연속 실패 5회 · 재시도 중단");
+      break;
      }
      id=backupRoute.getId();follow(audio,backupRoute);
      logEvent((lost instanceof RouteChange?"호출어 장치 재선택 · ":"오디오 연결 끊김 · 예비 장치로 전환 · ")+backupRoute.getProductName());
      getSystemService(NotificationManager.class).notify(18,notice("예비 장치로 전환 · "+backupRoute.getProductName()));
+     if(!(lost instanceof RouteChange)&&routeFailStreak>1)Thread.sleep(Math.min(10000L,2000L*routeFailStreak));
     }
     // 라우팅 실패로 곧바로 재시작하면 setCommunicationDevice 요청이 27ms 간격으로 폭주한다.
     // 잠시 쉬어 시스템 오디오 서비스가 장치를 정리할 틈을 준다.
@@ -709,5 +782,17 @@ public class Listen extends Service {
    }
   }
   finally{if(stopped)state="중지됨";if(rec!=null)rec.release();if(voice!=null)voice.shutdown();if(changed)try{audio.clearCommunicationDevice();audio.setMode(old);}catch(Exception ignored){}if(lock.isHeld())lock.release();stopSelf();release();}
+ }
+ /** 호출어 승인 직후 짧은 확인음(80ms)을 울려 화면을 보지 않아도 인식 여부를 알 수 있게 한다. */
+ private static void playWakeBeep(){
+  new Thread(()->{
+   android.media.ToneGenerator tg=null;
+   try{
+    tg=new android.media.ToneGenerator(AudioManager.STREAM_NOTIFICATION,45);
+    tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,80);
+    Thread.sleep(110);
+   }catch(Throwable ignored){}
+   finally{if(tg!=null)try{tg.release();}catch(Throwable ignored){}}
+  },"wake-beep").start();
  }
 }

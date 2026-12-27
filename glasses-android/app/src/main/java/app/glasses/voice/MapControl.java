@@ -22,6 +22,26 @@ public final class MapControl extends AccessibilityService {
         try{return service.act(command);}
         catch(RuntimeException e){return "지도 화면이 바뀌어 동작을 확인할 수 없어요.";}
     }
+    /** 접근성이 켜져 있으면 네이버 지도 안내 종료 버튼 클릭을 시도한 뒤 홈 화면으로 이동한다. */
+    static String goHomeOrStopNav(){
+        MapControl service=instance;
+        if(service==null)return null;
+        try{
+            AccessibilityNodeInfo root=service.getRootInActiveWindow();
+            boolean stoppedNav=false;
+            if(service.onMap(root)){
+                for(String label:new String[]{"안내종료","안내취소","경로취소","종료"}){
+                    String res=service.act(label);
+                    if(res.contains("접수됐어요")){stoppedNav=true;break;}
+                }
+            }
+            boolean wentHome=service.performGlobalAction(GLOBAL_ACTION_HOME);
+            if(stoppedNav&&wentHome)return "내비 안내를 종료하고 홈 화면으로 이동했어요.";
+            if(wentHome)return "홈 화면으로 이동했어요.";
+            if(stoppedNav)return "내비 안내 종료를 요청했어요.";
+        }catch(RuntimeException ignored){}
+        return null;
+    }
     static String readScreen(){
         MapControl service=instance;
         if(service==null)return "기기 탭에서 네이버 지도 음성 조작을 켜 주세요.";

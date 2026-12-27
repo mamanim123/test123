@@ -247,6 +247,7 @@ function nativeTurn(id,h,s,end=false,shot='',translation=''){
  if(shot)t.shot=shot;
  if(translation)t.translation=translation;
  if(end&&t===cur)fresh=true;
+ window.Interpreter?.onTurn?.(id,t.heard||h,t.said||s,end);
  paintTalk();
 }
 function setShot(url,id){
