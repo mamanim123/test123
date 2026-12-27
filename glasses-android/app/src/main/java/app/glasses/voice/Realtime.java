@@ -342,7 +342,11 @@ final class Realtime extends WebSocketListener {
                             ? obj("analysis","지금 카메라 화면이 1초에 한 장씩 계속 전달되고 있어 따로 촬영하지 않았습니다. 흐르는 화면을 이어서 보고 답하세요.","fresh",true,"streaming",true)
                             : photo(m,q,id,callId,purpose);
                         case "map_control" -> obj("result",MapControl.perform(spoken));
-                        case "map_read" -> obj("result",MapControl.readScreen());
+                        case "map_read" -> {
+                            long wait=2800L-(SystemClock.elapsedRealtime()-PhoneTools.lastMapLaunchAt);
+                            if(wait>0&&wait<=2800L)try{Thread.sleep(wait);}catch(InterruptedException ignored){}
+                            yield obj("result",MapControl.readScreen());
+                        }
                         case "save_places" -> {
                             String result=MapPlan.wantsResultsSaved(spoken)?PhoneTools.savePlaces(appContext,places):"검색 결과 저장해 줘라고 요청하세요.";
                             yield obj("saved",Notebook.SAVED.equals(result),"result",result);

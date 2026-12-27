@@ -286,6 +286,7 @@ final class PhoneTools {
         String result=showMap(c,spoken,name,ll,MapPlan.walking(spoken));
         return ll==null?"목적지 좌표를 확인하지 못해 장소를 검색합니다. "+result:result;
     }
+    static volatile long lastMapLaunchAt=0;
     static String showMap(Context c,String spoken,String query,double[] dest,boolean walk){
         var provider=MapPlan.provider(spoken);
         String q=query==null?"":query.trim();
@@ -321,6 +322,7 @@ final class PhoneTools {
                 try{android.app.PendingIntent.getActivity(c,23,intent,android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT).send(c.getApplicationContext(),0,null,null,null,null,opts.toBundle());}
                 catch(android.app.PendingIntent.CanceledException ignored){c.startActivity(intent);}
             }
+            lastMapLaunchAt=android.os.SystemClock.elapsedRealtime();
             android.util.Log.i("LiveTools","navigate -> "+provider+" "+task+" bal="+(visible?"foreground":"fullscreen"));
             return label+" "+task+"를 요청했습니다.";
         }catch(ActivityNotFoundException|SecurityException e){
