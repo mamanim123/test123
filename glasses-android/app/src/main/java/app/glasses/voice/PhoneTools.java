@@ -304,7 +304,9 @@ final class PhoneTools {
                 q.isEmpty()?"kakaomap://open":"kakaomap://search?q="+enc;
         }else{
             pkg=MapPlan.NAVER_PACKAGE;label="네이버 지도";
-            String action=route?(walk?"route/walk":transit?"route/public":"navigation")+"?dlat="+dest[0]+"&dlng="+dest[1]+"&dname="+enc:
+            double[] start=route&&(walk||transit)?here(c):null;
+            String from=start!=null?"slat="+start[0]+"&slng="+start[1]+"&sname="+Uri.encode("현재위치")+"&":"";
+            String action=route?(walk?"route/walk":transit?"route/public":"navigation")+"?"+from+"dlat="+dest[0]+"&dlng="+dest[1]+"&dname="+enc:
                     q.isEmpty()?"map?":"search?query="+enc;
             url="nmap://"+action+(action.endsWith("?")?"":"&")+"appname="+Uri.encode(c.getPackageName());
         }
