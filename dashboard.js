@@ -736,6 +736,7 @@ picker.onchange=()=>{window.cancelAIRequest?.();window.chooseAIEngine?.();try{lo
 document.onclick=e=>{
  const b=e.target.closest('button');if(!b||b.closest("form,#earbuds,#auth,#wake-controls,#ai-overview,#pc-update"))return;
  const {page:p,mode,tool,device:d,scan,pick}=b.dataset; window.speechSynthesis?.cancel();
+ if(b.dataset.sheet||b.dataset.sheetClose)return;
  if(b.dataset.cam==='rec'){window.Cam?.toggle?.();return}
  if(b.dataset.camFlip){homeCamFlip();return}
  if(b.dataset.customOpen){window.GlassesCustom?.open?.();return}

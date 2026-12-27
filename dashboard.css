@@ -677,6 +677,7 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
 }
 .dev-quick-pill:active{transform:scale(.97)}
 .set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.set-grid[hidden]{display:none}
 .set-card-btn{
   display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left;
   padding:15px 14px;border-radius:18px;min-height:106px;margin:0;width:100%;
