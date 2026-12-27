@@ -45,3 +45,7 @@ devices/seen/
 /test/분석/
 /test/분석.7z
 /tools/
+
+# 수동 백업 폴더
+/backup_v*/
+/tmp_*
