@@ -1,2 +1,16 @@
-*.bat whitespace=cr-at-eol
-*.cmd whitespace=cr-at-eol
+# 저장소(index)에는 LF 로 통일 저장, 작업 폴더는 OS 기본 줄바꿈으로 체크아웃
+* text=auto
+
+# Windows 스크립트는 항상 CRLF
+*.bat text eol=crlf whitespace=cr-at-eol
+*.cmd text eol=crlf whitespace=cr-at-eol
+*.ps1 text eol=crlf
+
+# 바이너리
+*.aar binary
+*.jar binary
+*.apk binary
+*.png binary
+*.jpg binary
+*.zip binary
+*.7z binary
