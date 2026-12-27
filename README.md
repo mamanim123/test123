@@ -46,6 +46,14 @@ py -3 -m unittest discover -s tests -t .
 
 ---
 
+## V6.49 Live (289) · 공용 서명 키스토어 실기 검증 및 5.40 브랜치 정리 · 2026-12-27
+
+브랜치 `master` (`app.glasses.voice.fieldtest` V6.49 · `versionCode 289`).
+
+- **공용 서명 키스토어 생성·적용 (Git 제외)**: 현재 실기 설치본과 동일한 인증서로 `glasses-android/mama-shared.jks`와 `glasses-android/keystore.properties`를 구성했다(집·사무실 PC 간 이 두 파일만 복사하면 데이터 유지 덮어쓰기 설치 가능).
+- **로컬 브랜치 정리**: 통합 완료된 구 `5.40` 로컬 브랜치를 삭제해 `master` 단일 작업 브랜치로 정리했다.
+- **실기(`R3CM708PY1E`, SM-G977N) 검증**: `signingConfigs.shared`로 빌드한 V6.49(289) APK가 v2 서명 검증 및 덮어쓰기 설치(`Success`)를 통과했고, 크래시 없이 실행 및 `SKY AI Glasses A1` 연결(`SDK 준비 완료 · ready=true`)이 정상 동작했다.
+
 ## V6.48 Live (288) · master 통합·A1 프로필·공용 서명/보안·문서 분리·RealtimeSchema 분리·예외 로깅·테스트 보강 · 2026-12-27
 
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.48 · `versionCode 288`).
