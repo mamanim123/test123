@@ -88,7 +88,7 @@ public class Main extends Activity {
         try{
             for(var d:getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))
                 if(address.equalsIgnoreCase(d.getAddress()))return true;
-        }catch(SecurityException ignored){}
+        }catch(SecurityException e){android.util.Log.w("MaMaDiag","glassesAlreadyConnected 권한 예외",e);}
         return false;
     }
     // 카메라 SDK 는 BLE(GATT)로 붙는다. 오디오만 붙은 상태와 구분하려고 GATT 만 따로 본다.
@@ -98,7 +98,7 @@ public class Main extends Activity {
             for(var d:getSystemService(android.bluetooth.BluetoothManager.class)
                     .getConnectedDevices(android.bluetooth.BluetoothProfile.GATT))
                 if(address.equalsIgnoreCase(d.getAddress()))return true;
-        }catch(SecurityException ignored){}
+        }catch(SecurityException e){android.util.Log.w("MaMaDiag","glassesGattConnected 권한 예외",e);}
         return false;
     }
     private String glassesLabel(){
@@ -108,7 +108,7 @@ public class Main extends Activity {
         if(!name.isEmpty())return name;
         if(saved.isEmpty()||checkSelfPermission(BLUETOOTH_CONNECT)!=0)return "안경";
         try{var d=getSystemService(android.bluetooth.BluetoothManager.class).getAdapter().getRemoteDevice(saved);
-            String n=d.getName();if(n!=null&&!n.isEmpty())return n;}catch(Exception ignored){}
+            String n=d.getName();if(n!=null&&!n.isEmpty())return n;}catch(Exception e){android.util.Log.w("MaMaDiag","glassesLabel 조회 실패",e);}
         return "안경";
     }
     final Cloud photoClient=new Cloud();
@@ -648,7 +648,7 @@ public class Main extends Activity {
             refresh();
             connectionNote=note;publish();
             android.util.Log.i("MaMaDiag",note);
-        }catch(RuntimeException ignored){}
+        }catch(RuntimeException e){android.util.Log.w("MaMaDiag","publish 상태 알림 실패",e);}
     }
     private void publish(){
         try{
@@ -664,7 +664,7 @@ public class Main extends Activity {
                 .put("cameraPermission",checkSelfPermission(CAMERA)==0)
                 .put("micPermission",checkSelfPermission(RECORD_AUDIO)==0)
                 .put("btPermission",checkSelfPermission(BLUETOOTH_CONNECT)==0).toString();
-        }catch(JSONException ignored){}
+        }catch(JSONException e){android.util.Log.w("MaMaDiag","stateJson 생성 실패",e);}
     }
     void js(String script){
         if(web!=null&&!isFinishing()&&!isDestroyed())web.evaluateJavascript(script,null);
@@ -903,7 +903,7 @@ public class Main extends Activity {
                 out.put("autoPhoto",autoPhoto.state());
                 String addr=getSharedPreferences("cameraSource",0).getString("address","");
                 out.put("address",addr);
-            }catch(JSONException ignored){}
+            }catch(JSONException e){android.util.Log.w("MaMaDiag","glassesStatus JSON 실패",e);}
             return out.toString();
         }
         @JavascriptInterface public String saveGlassesCustom(String json){
@@ -1010,7 +1010,7 @@ public class Main extends Activity {
             for(String k:Notebook.find(Main.this,"")){
                 try{list.put(new JSONObject().put("id",k).put("date",Long.parseLong(k))
                     .put("text",Notebook.notes(Main.this).getString(k,"")));}
-                catch(JSONException|NumberFormatException ignored){}
+                catch(JSONException|NumberFormatException e){android.util.Log.w("MaMaDiag","노트 항목 파싱 실패 · "+k,e);}
             }
             return list.toString();
         }
@@ -1081,7 +1081,7 @@ public class Main extends Activity {
         }
         @JavascriptInterface public void saveVideoChunk(String base64){
             try{if(videoOut!=null)videoOut.write(android.util.Base64.decode(base64,android.util.Base64.DEFAULT));}
-            catch(Exception ignored){}
+            catch(Exception e){android.util.Log.w("MaMaDiag","saveVideoChunk 쓰기 실패",e);}
         }
         @JavascriptInterface public String saveVideoEnd(){
             try{

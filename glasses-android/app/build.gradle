@@ -28,12 +28,28 @@ android {
  defaultConfig { applicationId 'app.glasses.voice'; minSdk 31; targetSdk 35; versionCode code; versionName label
  }
  buildFeatures { buildConfig true }
+ def ksPropsFile = rootProject.file('keystore.properties')
+ if (ksPropsFile.exists()) {
+  def ksProps = new Properties()
+  ksPropsFile.withInputStream { ksProps.load(it) }
+  signingConfigs {
+   shared {
+    storeFile rootProject.file(ksProps.getProperty('storeFile'))
+    storePassword ksProps.getProperty('storePassword')
+    keyAlias ksProps.getProperty('keyAlias')
+    keyPassword ksProps.getProperty('keyPassword')
+   }
+  }
+ }
  buildTypes {
-  debug {}
+  debug {
+   if (ksPropsFile.exists()) signingConfig signingConfigs.shared
+  }
   fieldTest {
    initWith debug
    applicationIdSuffix '.fieldtest'
    matchingFallbacks = ['debug']
+   if (ksPropsFile.exists()) signingConfig signingConfigs.shared
   }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

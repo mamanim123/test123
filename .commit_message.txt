@@ -1,1 +1,1 @@
-📝 V6.47 저장소 정리 회차 README 기록(clone 빌드·실기 설치 검증) 및 version-code 287
+✨ V6.48 master 통합 완료 및 A1 프로필·공용 서명/보안·문서 분리·RealtimeSchema 분리·예외 로깅·테스트 보강

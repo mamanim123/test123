@@ -32,7 +32,7 @@ test('지역 날씨와 현재 위치를 로컬 및 Live 모두 지원한다',()=
  const java=name=>read(sdk.replace('HeyCyanSdk',name));
  assert.match(java('Commands'),/PhoneTools.weather\(service,VoiceRequest.weatherPlace\(raw\)\)/);
  assert.match(java('Realtime'),/PhoneTools.weather\(appContext,.*optString\("area"\)/);
- assert.match(java('Realtime'),/"area",prop\("STRING"/);
+ assert.match(java('RealtimeSchema'),/"area",\s*prop\("STRING"/);
  assert.match(java('PhoneTools'),/LocationManager.FUSED_PROVIDER/);
 });
 test('원본 파일 전송과 영상의 프로필 경로를 분리한다',()=>{

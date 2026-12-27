@@ -97,7 +97,7 @@ final class HeyCyanSdk {
                         }
                     }
                 });
-        }catch(Exception e){}
+        }catch(Exception e){android.util.Log.w("MaMaDiag","HeyCyanSdk 실행 예외",e);}
     }
     void videoHeartbeat(GlassesVideo stream){
         if(video!=stream||!ready||active!=this)return;
@@ -162,7 +162,7 @@ final class HeyCyanSdk {
                             +" type="+r.getCurrVolumeType();
                         GlassesCustom.recordText(msg);
                         Listen.logEvent(msg);
-                    }catch(org.json.JSONException ignored){}
+                    }catch(org.json.JSONException e){android.util.Log.w("MaMaDiag","HeyCyanSdk JSON 파싱 실패",e);}
                 }
             });
             GlassesCustom.recordText("TX 볼륨 조회 (bc 51)");
