@@ -1,1 +1,1 @@
-📝 AGENTS.md 실제 구성 반영(V6.4x 버전 규칙·fieldTest·Java 지도·테스트 건수·실기·브랜치 상태) 및 v5.39 로컬 태그
+📝 V6.47 저장소 정리 회차 README 기록(clone 빌드·실기 설치 검증) 및 version-code 287

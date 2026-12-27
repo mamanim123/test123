@@ -1,5 +1,37 @@
 # MaMa-AI
 
+## V6.47 Live (287) · 저장소 정리(누락 소스 커밋·줄바꿈 정규화·AGENTS 최신화) · 2026-12-27
+
+브랜치 `5.40` (`app.glasses.voice.fieldtest` V6.47 · `versionCode 287`). 기능 변경 없이 저장소와 문서를 실제 상태에 맞게 정리했다.
+
+### 구현 내용
+
+- **누락 소스 커밋**: V6.35 동기화 때 들어왔지만 Git에 올라가지 않았던 `ReminderManager.java`, `GlassesCustom.java`, `interpreter.js`, `glasses-custom.js`, `tests/__init__.py`, 그리고 내용이 바뀐 18개 파일(`Main.java`, `HeyCyanSdk.java`, `Listen.java`, `Commands.java`, `Notebook.java` 등)을 커밋했다. 커밋된 `Realtime.java`가 `ReminderManager`를 참조하고 있어, 그동안은 clone하면 빌드가 실패하는 상태였다.
+- **줄바꿈 정규화**: `.gitattributes`에 `* text=auto`(저장소는 LF)를 적용하고 `.bat/.cmd/.ps1`은 CRLF로 고정했다. 줄바꿈만 다르던 파일 약 52개가 변경 목록에서 사라졌다. 이 작업은 내용 변경 없이 별도 커밋으로 분리했다.
+- **루트 정리**: `settings_card_modal_1.html`은 `.design/design_iterations/`로, 영상 자막 txt는 `test/`로 옮겼다. `.gitignore`에 `/backup_v*/`, `/tmp_*`를 추가했다.
+- **AGENTS.md 최신화**: 다음 내용을 실제 상태에 맞게 고쳤다.
+  - 버전 계산 규칙과 `fieldTest`(`.fieldtest`) 빌드타입
+  - Java 44개 클래스 지도, 새 JS 모듈 3개
+  - 시험 건수(Node 87 / Python 56·20)
+  - 실기 `R3CM708PY1E`(SM-G977N)
+  - 브랜치 실제 상태: `5.40`과 `origin/master`가 갈라져 있음
+  - 새 PC 빌드 준비물
+- **로컬 태그 `v5.39`**(`83dd0fc`)를 만들었다.
+
+### 검증 결과 (V6.47)
+
+- **단위 테스트**: `node --test` 87건 통과(3건 USB 스킵, 실패 0), `py -3 bt_bridge_test.py` 56건 통과, `py -3 -m unittest discover -s tests -t .` 20건 통과.
+- **clone 빌드 검증**: `git worktree`로 HEAD만 꺼낸 깨끗한 사본에서 `build-pc.cmd`가 `BUILD SUCCESSFUL`, v2 서명 검증까지 통과했다.
+- **실기(`R3CM708PY1E`)**:
+  - `build-pc.cmd update`로 V6.47(287) 덮어쓰기 설치 `Success`(데이터 유지).
+  - 앱을 실행했을 때 crash 버퍼가 비어 있었다.
+  - `SKY AI Glasses A1` 연결 로그 3줄(`SDK 연결 시작` / `SDK 블루투스 연결됨` / `SDK 준비 완료 · ready=true`)과 BLE 알림 수신이 정상이었다.
+
+### 아직 하지 않은 것
+
+- `5.40` ↔ `origin/master`(H: 사본, ~V6.33) 병합과 push는 하지 않았다. 사용자 결정이 필요하다.
+- 기기 프로필(`devices/`)에 A1 실측 근거를 반영하는 일, Java 하드코딩 UUID를 프로필로 옮기는 일, 공용 서명 키, `Main.java` 분리, 빈 `catch` 보강은 다음 회차 과제로 남겼다.
+
 ## V6.46 Live (286) · 카드형 UI 개편·대중교통 길찾기/화면 읽기·음악 양보/로컬 중지어 오탐 개선 · 2026-12-27
 
 브랜치 `5.40` (`app.glasses.voice.fieldtest` V6.46 · `versionCode 286`). `H:\test\스마트앱`의 V6.35 정본을 `F:\test\스마트앱`으로 동기화한 뒤, UI·대중교통 길찾기·Live 안정성을 실기(`R3CM708PY1E`, `SKY AI Glasses A1`)에서 단계별로 검증하며 개선했다.
