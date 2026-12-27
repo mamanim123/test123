@@ -821,7 +821,7 @@ final class Realtime extends WebSocketListener {
             int micPeak=0,micPlayPeak=0;
             Listen.logEvent("Live 오디오 준비 · 연결 시작 후 "+(SystemClock.elapsedRealtime()-start)+"ms");
             int offset=0;
-            MusicGate musicGate=new MusicGate();
+            MusicGate musicGate=new MusicGate(5000,2500);
             long checkMusic=start;
             boolean startedWithMusic=manager.isMusicActive();
             while(!done&&!service.stopped){
@@ -836,7 +836,7 @@ final class Realtime extends WebSocketListener {
                     // 음악 소리가 마이크로 새어 들어오면 heard가 계속 갱신되어 영원히 양보하지 못한다.
                     // 음악 재생 중에는 서버 발화 신호만 사용자 발화로 본다.
                     long quiet=now-Math.max(spoken,music?speechAt:heard);
-                    if(MusicGate.canYield(sustained,busy,quiet)){
+                    if(MusicGate.canYield(sustained,busy,quiet,8000)){
                         Listen.logEvent("Live 종료 · 음악 음질 우선");
                         return "음악 재생 중";
                     }

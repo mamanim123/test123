@@ -260,7 +260,7 @@ function rolePanel(){
  const row=(title,body)=>`<label class="dev-field">${title}${body}</label>`;
  return `<article class="dev-card">
   <div class="dev-card-head"><span class="dev-card-title">🎛️ 장치 역할</span>${Phone?'<button class="dev-item-btn" data-native="bluetooth">＋ 새 기기</button>':''}</div>
-  ${audio&&audio.pairedAudio!==undefined?`<label class="dev-toggle"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}><span>마이크·스피커 자동 전환</span></label>
+  ${audio&&audio.pairedAudio!==undefined?`<label class="dev-toggle"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.testing?'disabled':''}><span>마이크·스피커 자동 전환</span></label>
   <p class="dev-card-sub">${audio.pairedAudio?'무선이어폰 → 안경 → 휴대폰 순으로 자동 전환합니다.':'마이크와 스피커를 직접 선택합니다.'} (음성 종료 후 변경)</p>`:''}
   ${row('📷 카메라',pick('cam','videoinput',cam,'기본 카메라'))}
   <details class="dev-fold">
