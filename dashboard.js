@@ -198,7 +198,7 @@ function rolePanel(){
  const row=(title,body)=>`<label style="display:block;font-size:13px">${title}${body}</label>`;
  return `<h2>역할</h2><article><small>마이크, 스피커, 카메라로 쓸 장치를 고르세요.${Phone||mediaList.length?'':' 목록이 비어 있으면 아래 “장치 목록 읽기”를 누르세요.'}</small>
  ${Phone?`<button data-native="bluetooth">＋ 새 기기 추가</button><small>블루투스 설정에서 페어링 후 돌아오세요. USB는 연결하면 자동으로 갱신됩니다. 통화용 출력만 대화에 사용됩니다. 음성 중 변경하면 대화가 다시 시작됩니다.</small>`:''}
- ${audio&&audio.pairedAudio!==undefined?`<label><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}> 마이크와 스피커 자동 전환</label>
+ ${audio&&audio.pairedAudio!==undefined?`<label id="paired-row"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}> 마이크와 스피커 자동 전환</label>
  <small>${audio.pairedAudio?'무선이어폰 → 안경 → 휴대폰 순으로 같은 기기의 마이크와 스피커를 사용합니다. 음악 재생 중에도 통화 경로를 유지해 음질이 달라질 수 있습니다.':'마이크와 스피커를 직접 선택합니다.'} 음성 종료 후 변경할 수 있습니다.</small>`:''}
  ${row('마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
  ${row('스피커 · Live 대화 음성',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
@@ -241,7 +241,7 @@ function myDevices(){
 }
 function deviceScreen(){
  return `<h2>안경과 이어폰</h2>
- ${Phone?'<article id="connected-list"><div class="line"><b>블루투스 기기 관리</b><button data-native="refresh">새로고침</button></div><div id="connected-batt"></div><small id="connection-note"></small></article>':'<small id="connected-batt"></small>'}
+ ${Phone?`<article id="connected-list"><div class="line"><b>블루투스 기기 관리</b><button data-native="refresh">새로고침</button></div><div id="connected-batt"></div><small id="connection-note"></small></article>${myDevices()}`:'<small id="connected-batt"></small>'}
  <div id="roles">${rolePanel()}</div>
  ${Phone?Phone.deviceActions():'<article id="audio-panel">오디오 연결 확인 중…</article><div id="scan-panel">'+scanPanel()+'</div>'+earbuds()}`;
 }

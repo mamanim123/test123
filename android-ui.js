@@ -27,7 +27,7 @@ const Phone = window.MyAI ? (() => {
    <button id="key-guide" data-native="guide">API 키 발급 안내 ↗</button>
    <small>연결 시험은 실제 질문을 보냅니다. 성공하면 키를 이 휴대폰에 암호화해 저장합니다. API 요금이 발생할 수 있습니다.</small>
    ${keyFields()}
-   ${id!==3?'<button id="live-test" data-native="liveTest">'+live+' 연결 시험</button>':'<button data-native="login">뮤즈 사이트 열기 ↗</button>'}
+   ${id!==3?'<button id="live-test" data-native="liveTest">'+live+' 연결 시험</button><p id="live-test-result" role="status"></p>':'<button id="live-test-result" hidden></button><button data-native="login">뮤즈 사이트 열기 ↗</button>'}
   `;
   $('#model').value=state.model||defaults[id];
   $('#ai-connect').dataset.native='test';
@@ -297,7 +297,8 @@ const Phone = window.MyAI ? (() => {
  function voice(){send(state.active?'stop':'voice',{camera:!!window.Cam?.enabled()})}
  function tested(ticket,ok,message){
   if(ticket!==testTicket||!$('#test-result'))return;
-  const result=$('#test-result');
+  const elapsed=window.__mamaTestAt?Math.max(1,Date.now()-window.__mamaTestAt):0;
+  const result=$('#test-result'),liveResult=$('#live-test-result');
   if(ok){
    $('#secret').value='';update();route();
    const chip=$('#ai-overview [aria-pressed=true]');
@@ -307,7 +308,9 @@ const Phone = window.MyAI ? (() => {
     $('#ai-proof').hidden=false;$('#ai-proof').textContent='이 휴대폰에 암호화 저장됨 · '+state.model;
    }
   }
-  result.dataset.ok=String(ok);result.textContent=message;
+  const text=elapsed?`${message} (${elapsed}ms)`:message;
+  result.dataset.ok=String(ok);result.textContent=text;
+  if(liveResult&&window.__mamaTestType==='liveTest'){liveResult.dataset.ok=String(ok);liveResult.textContent=text;}
   $('#ai-connect').disabled=false;
   $('#ai-connect').textContent=state.configured?'응답 재시험':'연결 시험';
   if($('#live-test'))$('#live-test').disabled=false;
@@ -316,12 +319,14 @@ const Phone = window.MyAI ? (() => {
   if(name==='test'||name==='liveTest'){
    const provider=state.provider,model=$('#model').value.trim(),key=String($('#secret').value??'').replace(/[\s\u200B-\u200D\uFEFF]/g,'');
    const ticket=++testTicket;
+   window.__mamaTestType=name;window.__mamaTestAt=Date.now();
    if(!model||(!key&&!state.configured))return tested(ticket,false,'모델 ID와 API 키를 입력하세요.');
    if(name==='liveTest'&&(key||!state.configured))return tested(ticket,false,'먼저 일반 연결 시험으로 키를 저장하세요.');
    $('#ai-connect').disabled=true;
    if($('#live-test'))$('#live-test').disabled=true;
    $('#test-result').removeAttribute('data-ok');
    $('#test-result').textContent='연결 확인 중…';
+   if($('#live-test-result')&&name==='liveTest'){$('#live-test-result').removeAttribute('data-ok');$('#live-test-result').textContent='Live 연결 확인 중…';}
    send('test',{provider,model,key,ticket,enableLive,liveTest:name==='liveTest'});return;
   }
   if(name==='appAlias')return send(name,{name:$('#app-alias').value.trim()});

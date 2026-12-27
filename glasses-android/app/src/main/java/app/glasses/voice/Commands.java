@@ -30,7 +30,12 @@ final class Commands {
   java.util.Map.entry("달력",new String[]{"캘린더","calendar"}),
   java.util.Map.entry("사진첩",new String[]{"갤러리","gallery","포토","photos"}),
   java.util.Map.entry("전화기",new String[]{"전화","phone","다이얼"}),
-  java.util.Map.entry("음악",new String[]{"뮤직","music","유튜브뮤직","멜론","지니"})
+  java.util.Map.entry("음악",new String[]{"뮤직","music","유튜브뮤직","멜론","지니"}),
+  java.util.Map.entry("계산기",new String[]{"calculator"}),
+  java.util.Map.entry("시계",new String[]{"알람","clock","alarm"}),
+  java.util.Map.entry("메모",new String[]{"노트","삼성노트","notes","memo"}),
+  java.util.Map.entry("쿠팡",new String[]{"coupang"}),
+  java.util.Map.entry("당근",new String[]{"당근마켓","karrot"})
  );
  private static int editDistance(String a,String b){
   int n=a.length(),m=b.length();
@@ -252,6 +257,11 @@ final class Commands {
    catch(RuntimeException e){return "시계 앱을 열 수 없어요. 휴대폰의 시계 앱에서 타이머를 설정해 주세요.";}
   }
   if(q.matches(".*(닫아|종료해|종료|홈으로|나가)(줘|주세요)?"))return PhoneTools.home(service);
+  if(q.matches("^(내)?기억(에서)?.+(찾아|검색|알려)(줘|주세요)?$")){
+   String key=q.replaceFirst("^(내)?기억(에서)?","").replaceFirst("(을|를|은|는|이|가)?(찾아|검색|알려)(줘|주세요)?$","").trim();
+   android.util.Log.i("MaMaCmd","local memory search -> "+key);
+   return key.isEmpty()?"찾을 기억의 단어를 말해 주세요.":Notebook.search(service,key);
+  }
   if(q.matches(".*(길|지도|내비|내비게이션)(찾아|열어|안내해)(줘|주세요)?$")){
    String dest=q.replaceFirst("(까지|으로|로)?(길|지도|내비|내비게이션).*(찾아|열어|안내해)(줘|주세요)?$","").trim();
    android.util.Log.i("MaMaCmd","local navigate -> "+(dest.isEmpty()?"현재위치":dest));
@@ -274,7 +284,7 @@ final class Commands {
     if(target==null)return "'"+a+"'(을)를 찾지 못했어요. 이름을 짧게 말하거나 설정에서 앱 별칭을 등록하세요.";}
    label="앱 열기 · "+a;
   }else if(q.contains("전화")){
-   String a=q.replaceFirst("(한테|에게|에)?전화(를)?(걸어|해|하기)?(줘|주세요)?$","");String n=prefs(service).getString("tel:"+a,null);
+   String a=q.replaceFirst("(한테|에게|에)?전화(를)?(연결|걸어|걸|해|하기)?(줘|주세요)?$","");String n=prefs(service).getString("tel:"+a,null);
    if(n==null||a.equals(q))return "전화 별칭을 확인하세요.";
    target=new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",n,null));label="전화번호 확인 · 직접 발신";
   }else return null;

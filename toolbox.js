@@ -6,6 +6,7 @@ const Toolbox=(()=>{
   ['생활 도우미',5,'사물 · 글자 · 식재료',[
    ['사물 설명','이 사진에 보이는 물건과 쓰임을 설명해 줘.'],
    ['글자 읽기','사진에서 읽히는 글자를 순서대로 옮겨 줘. 불확실한 곳은 표시해 줘.'],
+   ['표지판·메뉴판 핵심','보이는 표지판·메뉴판의 핵심 내용, 가격, 주의사항만 짧게 한국어로 읽어 줘. 흐린 글자는 추측하지 마.'],
    ['제품 확인','사진에서 확인되는 제품명과 모델 표기만 알려 줘.'],
    ['식재료로 요리','보이는 식재료로 가능한 요리와 추가 재료를 알려 줘.']]],
   ['작업 도우미',8,'부품 · 설명서 · 보고서',[
@@ -145,7 +146,14 @@ const Toolbox=(()=>{
    alert(result.ok?'초안을 저장했습니다. 모든 기능은 미확인입니다.':result.error||'저장 실패');
   }catch{alert('브리지 연결을 확인하세요.')}
  }
- return {home,open,saveDevice,memoryCommand};
+ function rememberPhoto(summary,label=''){
+  const body=String(summary||'').trim().replace(/\s+/g,' ');
+  if(!body)return '저장할 사진 설명이 없어요.';
+  const stamp=new Date().toLocaleString('ko-KR');
+  const tag=label?`[${label}] `:'[사진 기억] ';
+  return memoryCommand(`기억해 ${tag}${stamp} ${body}`.slice(0,3900));
+ }
+ return {home,open,saveDevice,memoryCommand,rememberPhoto};
 })();
 
 const Travel=(()=>{
