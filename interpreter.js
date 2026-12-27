@@ -202,7 +202,10 @@
      <div class="interp-pane interp-partner ${prefs.flipped?'flipped':''} ${lastDir==='out'?'active-pane':''}">
       <div class="interp-pane-head">
        <span>상대방 화면 · 외국어</span>
-       ${outTurn?.said?`<button type="button" class="interp-mini" data-interp="speak" data-id="${outTurn.id}">🔊 다시 듣기</button>`:''}
+       <span class="interp-pane-actions">
+        <button type="button" class="interp-mini ${prefs.flipped?'on':''}" data-interp="flip" title="상대방 화면 방향 전환">${prefs.flipped?'⇅ 마주보기':'⇅ 내 방향'}</button>
+        ${outTurn?.said?`<button type="button" class="interp-mini" data-interp="speak" data-id="${outTurn.id}">🔊 다시 듣기</button>`:''}
+       </span>
       </div>
       <div class="interp-pane-body ${outTurn&&!outTurn.end?'streaming':''}">
        ${outTurn?`<div class="interp-main-txt">${esc(outTurn.said||'번역 중…')}</div>

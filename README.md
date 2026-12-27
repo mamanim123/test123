@@ -46,6 +46,17 @@ py -3 -m unittest discover -s tests -t .
 
 ---
 
+## V6.50 Live (290) · 동시통역 상대방 화면 방향 선택 버튼 추가 및 상단 모드 버튼 줄바꿈 개선 · 2026-12-27
+
+브랜치 `master` (`app.glasses.voice.fieldtest` V6.50 · `versionCode 290`).
+
+- **상대방 화면 방향 선택 UI (`interpreter.js`, `dashboard.css`)**:
+  - `1:1 양방향` 분할 화면의 `상대방 화면 · 외국어` 카드 헤더에 **`⇅ 마주보기` / `⇅ 내 방향`** 전환 버튼을 추가해(상단 `⇅`와 동일 상태 공유, `localStorage` 저장), 사용자가 화면을 보면서 즉시 180도 회전 여부를 선택할 수 있게 했다.
+  - 상단 `1:1 양방향` / `듣기 전용` 버튼에 `white-space: nowrap`을 적용해 두 줄 줄바꿈을 한 줄로 정리했다.
+- **단위 테스트 및 실기(`R3CM708PY1E`, SM-G977N) 검증**:
+  - `node --test` **93건 통과**(3건 USB 스킵), `py -3 bt_bridge_test.py` 56건 + `tests/test_*.py` 20건 통과.
+  - 실기에서 `V6.50(290)` 설치(`Success`), 영어/한국어 실제 음성 동시통역 왕복 번역 및 `⇅ 내 방향` → `⇅ 마주보기`(180도 회전) 전환·상단 1줄 정렬 화면을 스크린샷으로 직접 확인했다.
+
 ## V6.49 Live (289) · 공용 서명 키스토어 실기 검증 및 5.40 브랜치 정리 · 2026-12-27
 
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.49 · `versionCode 289`).
