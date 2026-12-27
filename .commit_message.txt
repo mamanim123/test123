@@ -1,1 +1,1 @@
-🐛 V6.40 설정 카드 그리드 클릭 전환(render 충돌·[hidden] CSS) 수정 및 실기 전 카드 검증 완료
+🔧 ImHex 포터블 도구 폴더(/tools/) Git 제외 추가
