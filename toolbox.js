@@ -33,6 +33,12 @@ const Toolbox=(()=>{
   return (compact?'':'<h2>기능 모음</h2>')+'<section class="shelf">'+groups.map(([name,i,desc],n)=>
    compact&&n===0?'':'<button data-group="'+n+'">'+icon(i)+'<span>'+name+'<small>'+desc+'</small></span></button>').join('')+'</section>';
  }
+ // 통역 목소리 고정 · 전용 번역 모델은 보이스를 지정하지 않으면 턴마다 바뀐다.
+ const voiceKey='glasses.voice.v1';
+ const VOICES={Puck:{label:'남성'},Kore:{label:'여성'}};
+ function translateVoice(){
+  try{const v=localStorage.getItem(voiceKey);return VOICES[v]?v:'Puck'}catch{return 'Puck'}
+ }
  function notes(){if(Phone)return JSON.parse(MyAI.notes());return JSON.parse(localStorage.getItem(key)||'[]')}
  function write(rows){localStorage.setItem(key,JSON.stringify(rows))}
  function memoryCommand(q){
@@ -82,6 +88,78 @@ const Toolbox=(()=>{
    }
    box.insertAdjacentHTML('beforeend','<article>Android 앱에서 전화 별칭과 앱을 등록하고 질문을 공유할 수 있습니다.</article><small>준비 중 · 알림 읽기, 일정, 타이머, 음악, 메시지, 스마트홈, PC 제어</small>');return;
   }
+  if(n===3){
+   const hub=document.createElement('div');hub.className='tr-hub';
+   const vInfo=()=>VOICES[translateVoice()];
+   hub.innerHTML=`
+    <div class="tr-grid">
+     <button type="button" class="tr-card tr-hero listen" data-tr="listen">
+      <span class="tr-ic">🎧</span>
+      <strong>외국어 실시간 듣기</strong>
+      <small>주변 외국어 · TV · 강연을 계속 한글 음성·자막으로 통역</small>
+      <span class="tr-badge">자동 감지 → 한국어</span>
+     </button>
+     <button type="button" class="tr-card tr-hero bidi" data-tr="bidi">
+      <span class="tr-ic">🤝</span>
+      <strong>1:1 양방향 통역</strong>
+      <small>대면 분할 · 180° 화면 반전으로 외국인 바로 대화</small>
+      <span class="tr-badge">한국어 ↔ 12개 언어+</span>
+     </button>
+    </div>
+    <div class="tr-sub-card">
+     <div class="tr-sub-head"><span>📷 사진 · 간판 · 메뉴판 번역</span><small>글자 인식 + 한글 번역</small></div>
+     <div class="tr-sub-actions">
+      <button type="button" class="tr-btn primary" data-tr="shot">지금 찍어서 번역</button>
+      ${Phone?'<button type="button" class="tr-btn" data-tr="album">앨범에서 고르기</button>':''}
+     </div>
+    </div>
+    <div class="tr-sub-card">
+     <div class="tr-sub-head"><span>✍️ 문장 번역</span><small>직접 입력해 자연스럽게 번역</small></div>
+     <div class="tr-sub-actions">
+      <button type="button" class="tr-btn" data-tr="text">문장 입력하기</button>
+      <button type="button" class="tr-btn" data-tr="voice" id="tr-voice-btn">🎙 통역 목소리 · ${vInfo().label}</button>
+     </div>
+    </div>
+    <p class="tr-foot">자동 감지로 영어·일본어·중국어·베트남어·태국어·스페인어·프랑스어·독일어·러시아어 등 주요 외국어를 지원합니다.</p>`;
+   box.append(hub);
+   const shotPrompt=items[0]?.[1]||'사진 속 문장을 원문과 한국어 번역으로 정리해 줘.';
+   const textPrompt=items[1]?.[1]||'아래 문장을 자연스러운 한국어로 번역해 줘. ';
+   hub.onclick=async(e)=>{
+    const btn=e.target.closest('[data-tr]');if(!btn)return;
+    const act=btn.dataset.tr;
+    if(act==='listen'){
+     box.closest('dialog')?.close?.();
+     if(window.Interpreter?.open)return window.Interpreter.open('listen','chat');
+     if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'자동 감지',voice:translateVoice()});
+     alert('실시간 듣기 통역은 Android 앱에서 시작합니다.');return;
+    }
+    if(act==='bidi'){
+     box.closest('dialog')?.close?.();
+     if(window.Interpreter?.open)return window.Interpreter.open('bidi','split');
+     if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'bidi:auto',voice:translateVoice()});
+     alert('양방향 동시통역은 Android 앱에서 시작합니다.');return;
+    }
+    if(act==='shot'){
+     const provider=picker.selectedIndex;btn.disabled=true;
+     try{
+      const shot=await Cam.capture(!!Phone);
+      if(!box.isConnected)return;
+      if(Phone){page=2;render();Phone.send('photoAsk',{prompt:shotPrompt,image:shot.data});return}
+      if(!window.aiReady?.(provider)||provider>1)return alert('설정에서 Gemini 또는 GPT를 연결하세요.');
+      page=2;render();Cam.show();await window.askAI(shotPrompt,'data:'+(shot.mimeType||'image/jpeg')+';base64,'+shot.data);
+     }catch(err){alert(err.message)}finally{btn.disabled=false}
+     return;
+    }
+    if(act==='album'){if(Phone)Phone.send('selectPhoto',{prompt:shotPrompt});return}
+    if(act==='text'){page=2;render();$('#ask input').value=textPrompt;$('#ask input').focus();return}
+    if(act==='voice'){
+     try{localStorage.setItem(voiceKey,translateVoice()==='Puck'?'Kore':'Puck')}catch{}
+     const vb=hub.querySelector('#tr-voice-btn');if(vb)vb.textContent='🎙 통역 목소리 · '+vInfo().label;
+     return;
+    }
+   };
+   return;
+  }
   if(Phone)box.insertAdjacentHTML('beforeend','<small>사진을 선택하고 전송을 확인하세요. 글 기능은 대화창에 초안을 엽니다.</small>');
   else box.insertAdjacentHTML('beforeend','<small>카메라 기능은 확인 후 선택한 AI로 사진 한 장을 전송합니다. 글 기능은 대화창에 초안을 엽니다.</small>');
   for(const [label,prompt,typed] of items){
@@ -122,13 +200,18 @@ const Toolbox=(()=>{
    };
   }
   if(n===3){
-   const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>양방향 · 상대 언어와 대화</small>';box.append(b);
+   const b=document.createElement('button');b.innerHTML=icon(2)+'동시통역<small>양방향 대화 · 자동 언어 감지</small>';box.append(b);
    b.onclick=()=>{
-    const lang=(prompt('상대 언어를 입력하세요. 예) 영어, 일본어','영어')||'').trim();if(!lang)return;
-    if(Phone)return Phone.send('voice',{camera:false,question:lang+' 통역 시작해 줘'});
-    alert('동시통역은 휴대폰 음성(Live)에서 시작합니다. 휴대폰에서 이 버튼을 누르면 '+lang+' 통역이 바로 시작됩니다.');
+    box.closest('dialog')?.close?.();
+    if(window.Interpreter?.open)return window.Interpreter.open();
+    if(Phone)return Phone.send('voice',{camera:false,question:'',interpreter:'bidi:auto',voice:translateVoice()});
+    alert('동시통역은 휴대폰 음성(Live)에서 시작합니다.');
    };
-   box.insertAdjacentHTML('beforeend','<small>동시통역 · 상대 언어를 정하면 한국어와 그 언어를 서로 번역합니다. 휴대폰에서 시작합니다. 준비 중 · 실시간 자막, 회의 녹음</small>');
+   const t=document.createElement('button');
+   const label=()=>t.innerHTML='통역 목소리<small>'+VOICES[translateVoice()].label+' · 눌러서 바꾸기</small>';
+   t.onclick=()=>{try{localStorage.setItem(voiceKey,translateVoice()==='Puck'?'Kore':'Puck')}catch{}label()};
+   label();box.append(t);
+   box.insertAdjacentHTML('beforeend','<small>동시통역 · 상대 언어를 자동으로 알아내 한국어로 번역합니다. 휴대폰에서 시작합니다. 목소리는 남성/여성 중 고정할 수 있습니다. 준비 중 · 실시간 자막, 회의 녹음</small>');
   }
  }
  async function saveDevice(){

@@ -43,13 +43,34 @@ function aiChip(id,name,status,kind,current){
  return `<button type="button" data-ai="${id}" data-kind="${kind}" aria-pressed="${current}"><strong>${escapeText(name)}</strong><small>${escapeText(status)}</small></button>`;
 }
 function settingsPage(){
- return `<section id="settings">
- <section id="wake-controls">${voiceControls()}</section>
- <h2>Live 호출 이름 · 야/아 제외</h2>
- <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button>이름 저장</button></form>
- ${Phone?'<h2>로컬 대기 호출 이름 · 야/아 제외</h2><form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button>이름 저장</button></form><small>Live 종료 후에도 두 호출 이름을 구분합니다. 자동 대기까지 끄려면 음성 종료를 누르세요.</small>':''}
- <div id="ai-overview" aria-label="AI 연결 상태"></div>
- <article id="auth"></article>
+ return `<section id="settings" class="dev-hub">
+ ${Phone?`<div class="dev-grid">
+  <button class="dev-quick mint" data-native="liveTest"><span class="dev-q-ic">🤖</span><strong>Live 연결 시험</strong><small>실시간 음성 연결 확인</small></button>
+  <button class="dev-quick blue" data-native="update"><span class="dev-q-ic">⬆️</span><strong>PC 업데이트</strong><small>최신 APK 바로 받기</small></button>
+  <button class="dev-quick emerald" data-native="permissions"><span class="dev-q-ic">🔐</span><strong>앱 권한 설정</strong><small>마이크 · 위치 · 카메라</small></button>
+  <button class="dev-quick violet" data-native="downloads"><span class="dev-q-ic">📦</span><strong>다운로드 APK</strong><small>받은 설치 파일 열기</small></button>
+ </div>
+ <small role="status" id="update-state" class="dev-card-sub" style="padding:0 4px"></small>`:''}
+ <div class="dev-card">
+  <div class="dev-card-head"><span class="dev-card-title">🗣️ 호출 이름</span><span class="dev-pill">야/아 제외</span></div>
+  <label class="dev-field">Live 호출 이름
+   <form id="name-form" class="line name-line"><input id="alias" required maxlength="${Phone?12:20}" aria-label="Live 호출 이름" value="${escapeText(alias)}"><button class="tr-btn primary">저장</button></form>
+  </label>
+  ${Phone?`<label class="dev-field">로컬 대기 호출 이름
+   <form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button class="tr-btn">저장</button></form>
+  </label><p class="dev-card-sub">Live 종료 후에도 두 호출 이름을 구분합니다.</p>`:''}
+ </div>
+ <div class="dev-card">
+  <div class="dev-card-head"><span class="dev-card-title">🤖 AI 모델 · API 키</span><span class="dev-pill">암호화 저장</span></div>
+  <div id="ai-overview" aria-label="AI 연결 상태"></div>
+  <article id="auth"></article>
+ </div>
+ <details class="dev-fold">
+  <summary><span>🎙️ 음성 · 카메라 세부 설정</span></summary>
+  <div class="dev-fold-body">
+   <section id="wake-controls">${voiceControls()}</section>
+  </div>
+ </details>
  </section>`;
 }
 function keyFields(){
@@ -181,31 +202,32 @@ async function loadMedia(ask){
 }
 function rolePanel(){
  let mic={};try{mic=JSON.parse(localStorage.getItem('glasses.mic.v1'))||{}}catch{}
- const cam=window.Cam?.current?.()||{},css='display:block;width:100%;margin:6px 0 12px;padding:10px;border-radius:12px;background:#212333;color:#fff;border:1px solid #555970';
+ const cam=window.Cam?.current?.()||{};
  const audio=Phone?.audioRoles();
  const pick=(key,kind,cur,first)=>{
   if(audio&&kind.startsWith('audio')){
    const opts=key==='mic'?(audio.micChoices||audio.choices):(audio.speakerChoices||audio.choices);
-   return `<select id="role-${key}" data-role="${key}" style="${css}" ${audio.testing||audio.pairedAudio?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
+   return `<select id="role-${key}" data-role="${key}" ${audio.testing||audio.pairedAudio?'disabled':''}>${opts||'<option disabled>연결 장치 없음</option>'}</select>`;
   }
   let list=mediaList.filter(d=>d.kind===kind);const id=cur?.id||'';
   // 카메라는 홈 화면과 같은 목록을 쓴다(Cam.cameras) — 안경 카메라가 빠져 '연결 안 됨'으로 보이던 문제
   if(kind==='videoinput'&&window.Cam&&typeof window.MyAI?.glassesStream==='function')list=[{deviceId:'native:glasses',label:'안경 카메라'},...list];
   const opts=list.map(d=>`<option value="${escapeText(d.deviceId)}" ${d.deviceId===id?'selected':''}>${escapeText(d.label)}</option>`);
   if(id&&!list.some(d=>d.deviceId===id))opts.push(`<option value="${escapeText(id)}" selected>${escapeText(cur.label||'선택한 장치')} · 지금 연결 안 됨</option>`);
-  return `<select id="role-${key}" data-role="${key}" style="${css}"><option value="">${first}</option>${opts.join('')}</select>`;
+  return `<select id="role-${key}" data-role="${key}"><option value="">${first}</option>${opts.join('')}</select>`;
  };
- const row=(title,body)=>`<label style="display:block;font-size:13px">${title}${body}</label>`;
- return `<h2>역할</h2><article><small>마이크, 스피커, 카메라로 쓸 장치를 고르세요.${Phone||mediaList.length?'':' 목록이 비어 있으면 아래 “장치 목록 읽기”를 누르세요.'}</small>
- ${Phone?`<button data-native="bluetooth">＋ 새 기기 추가</button><small>블루투스 설정에서 페어링 후 돌아오세요. USB는 연결하면 자동으로 갱신됩니다. 통화용 출력만 대화에 사용됩니다. 음성 중 변경하면 대화가 다시 시작됩니다.</small>`:''}
- ${audio&&audio.pairedAudio!==undefined?`<label id="paired-row"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}> 마이크와 스피커 자동 전환</label>
- <small>${audio.pairedAudio?'무선이어폰 → 안경 → 휴대폰 순으로 같은 기기의 마이크와 스피커를 사용합니다. 음악 재생 중에도 통화 경로를 유지해 음질이 달라질 수 있습니다.':'마이크와 스피커를 직접 선택합니다.'} 음성 종료 후 변경할 수 있습니다.</small>`:''}
- ${row('마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
- ${row('스피커 · Live 대화 음성',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
- ${Phone?`<small id="audio-actual" role="status"></small><button data-native="micCheck">마이크 테스트</button> <button data-native="speakerCheck">스피커 테스트</button><small>음성을 중지하고 테스트하세요. 마이크는 5초간 음량만 측정하고 저장·전송하지 않습니다. 스피커는 짧은 확인음을 냅니다.</small>`:''}
- ${row('카메라',pick('cam','videoinput',cam,'기본 카메라'))}
- ${row('예비 카메라 · 위 카메라가 안 열릴 때',pick('cam2','videoinput',roles.cam2,'기본 카메라(휴대폰)'))}
- <button data-roles="1" style="padding:9px 14px">장치 목록 읽기</button></article>`;
+ const row=(title,body)=>`<label class="dev-field">${title}${body}</label>`;
+ return `<article class="dev-card">
+  <div class="dev-card-head"><span class="dev-card-title">🎛️ 장치 역할</span>${Phone?'<button class="dev-item-btn" data-native="bluetooth">＋ 새 기기</button>':''}</div>
+  ${audio&&audio.pairedAudio!==undefined?`<label class="dev-toggle"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}><span>마이크·스피커 자동 전환</span></label>
+  <p class="dev-card-sub">${audio.pairedAudio?'무선이어폰 → 안경 → 휴대폰 순으로 자동 전환합니다.':'마이크와 스피커를 직접 선택합니다.'} (음성 종료 후 변경)</p>`:''}
+  ${row('🎤 마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
+  ${row('🔊 스피커 · Live 대화',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
+  ${Phone?`<small id="audio-actual" role="status" class="dev-card-sub"></small><div class="dev-btn-grid"><button class="tr-btn" data-native="micCheck">마이크 테스트</button><button class="tr-btn" data-native="speakerCheck">스피커 테스트</button></div>`:''}
+  ${row('📷 카메라',pick('cam','videoinput',cam,'기본 카메라'))}
+  ${row('🔁 예비 카메라',pick('cam2','videoinput',roles.cam2,'기본 카메라(휴대폰)'))}
+  <button class="tr-btn" data-roles="1">장치 목록 다시 읽기</button>
+ </article>`;
 }
 document.addEventListener('change',e=>{
  const s=e.target.closest?.('select[data-role]');if(!s)return;
@@ -240,10 +262,31 @@ function myDevices(){
  }).join('');
 }
 function deviceScreen(){
- return `<h2>안경과 이어폰</h2>
- ${Phone?`<article id="connected-list"><div class="line"><b>블루투스 기기 관리</b><button data-native="refresh">새로고침</button></div><div id="connected-batt"></div><small id="connection-note"></small></article>${myDevices()}`:'<small id="connected-batt"></small>'}
- <div id="roles">${rolePanel()}</div>
- ${Phone?Phone.deviceActions():'<article id="audio-panel">오디오 연결 확인 중…</article><div id="scan-panel">'+scanPanel()+'</div>'+earbuds()}`;
+ if(Phone){
+  return `<div class="dev-hub">
+   <div class="dev-grid">
+    <button class="dev-quick mint" data-custom-open="1"><span class="dev-q-ic">⚙️</span><strong>안경 커스텀</strong><small>버튼 · LED · 카메라 · 소리</small></button>
+    <button class="dev-quick blue" data-native="bluetooth"><span class="dev-q-ic">📡</span><strong>블루투스 설정</strong><small>연결 · 해제 · 페어링</small></button>
+    <button class="dev-quick emerald" data-native="battery"><span class="dev-q-ic">🔋</span><strong>배터리 조회</strong><small>연결 기기 잔량 확인</small></button>
+    <button class="dev-quick violet" data-native="refresh"><span class="dev-q-ic">🔄</span><strong>권한 · 새로고침</strong><small>권한 점검 · 목록 갱신</small></button>
+   </div>
+   <article id="connected-list" class="dev-card">
+    <div class="dev-card-head"><span class="dev-card-title">🎧 연결된 기기</span><button class="dev-item-btn" data-native="refresh">새로고침</button></div>
+    <div id="connected-batt"></div>
+    <small id="connection-note" class="dev-card-sub"></small>
+   </article>
+   <div id="roles" class="dev-roles">${rolePanel()}</div>
+   ${myDevices()}
+   ${Phone.deviceActions()}
+  </div>`;
+ }
+ return `<div class="dev-hub">
+  <button class="dev-quick mint" data-custom-open="1"><span class="dev-q-ic">⚙️</span><strong>안경 커스텀 · 버튼/LED/카메라/소리</strong><small>연결된 AI 안경 기능 변경 및 BLE 값 실시간 확인</small></button>
+  <small id="connected-batt"></small>
+  <div id="roles" class="dev-roles">${rolePanel()}</div>
+  <article id="audio-panel" class="dev-card">오디오 연결 확인 중…</article>
+  <div id="scan-panel">${scanPanel()}</div>${earbuds()}
+ </div>`;
 }
 function scanPanel(){
  const scanning=scanState==='scan';
@@ -480,8 +523,23 @@ if(!Phone)setInterval(pollBatt,60000);
 window.addEventListener('focus',pollBatt);
 // 대화 화면: 어느 탭에 있어도 남아 있고, 대화 탭에서만 보인다.
 const talk=document.createElement('section');talk.id='talk-screen';talk.hidden=true;
-talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
+talk.innerHTML='<small id="wake-status" role="status"></small><div id="msg" role="status"></div><article id="answer" aria-live="polite"><div class="line"><b>대화</b><small></small><button type="button" data-share="talk" title="대화 내용을 카카오톡으로 보냅니다" style="padding:4px 10px;font-size:12px;border-radius:10px;background:#fee500;color:#191919;border:none;font-weight:700">카톡</button><button type="button" data-reset="talk" style="padding:4px 10px;font-size:12px;border-radius:10px">지우기</button><button type="button" data-native="speakStop" title="읽어주기를 멈춥니다" style="padding:4px 10px;font-size:12px;border-radius:10px">읽기 중지</button></div><p></p></article><form id="ask" class="line"><input required aria-label="질문 입력" placeholder="무엇이든 물어보세요"><button hidden aria-hidden="true">보내기</button><button type="button" id="dictate" aria-label="말해서 입력">말하기</button><button type="button" id="listen">음성 시작</button><button type="button" id="speak-stop" hidden title="읽어주기를 멈춥니다">읽기 중지</button></form>';
 talk.querySelector('p').textContent='“'+alias+'야” 하고 부르거나 아래에 입력해 보세요.';
+window.shareTalkToKakao=()=>{
+ const items=typeof history!=='undefined'&&Array.isArray(history)?history.slice(0,15):[];
+ let txt='';
+ if(items.length){
+  txt='[MaMa-AI 대화 기록 · '+new Date().toLocaleString('ko-KR')+']\n\n'
+   +items.slice().reverse().map(x=>'Q: '+(x.q||'')+'\nA: '+(x.a||'')).join('\n\n');
+ }else{
+  const pTxt=(talk.querySelector('#answer p')?.textContent||'').trim();
+  if(pTxt)txt='[MaMa-AI 대화 · '+new Date().toLocaleString('ko-KR')+']\n\n'+pTxt;
+ }
+ if(!txt){alert('공유할 대화 내용이 아직 없습니다.');return}
+ if(typeof MyAI!=='undefined'&&MyAI?.shareToKakao){MyAI.shareToKakao(txt);return}
+ navigator.clipboard?.writeText(txt).then(()=>alert('대화 내용을 복사했습니다. 카카오톡에 붙여넣으세요.')).catch(()=>{});
+};
+talk.querySelector('[data-share="talk"]')?.addEventListener('click',()=>window.shareTalkToKakao());
 $('main').after(talk);
 // 기기 사용 상태: 배터리 시험을 앱에서 보려고 이 탭 메모리에만 모은다.
 const usageStat={since:Date.now(),micMs:0,micAt:0,liveMs:0,liveAt:0,lives:0,photos:0,batt:[]};
@@ -635,6 +693,7 @@ document.onclick=e=>{
  const {page:p,mode,tool,device:d,scan,pick}=b.dataset; window.speechSynthesis?.cancel();
  if(b.dataset.cam==='rec'){window.Cam?.toggle?.();return}
  if(b.dataset.camFlip){homeCamFlip();return}
+ if(b.dataset.customOpen){window.GlassesCustom?.open?.();return}
  if(b.dataset.camLive){window.Cam?.togglePreview?.();return}
  if(Phone&&b.dataset.native){Phone.action(b.dataset.native);return}
  if(b.dataset.group!==undefined){Toolbox.open(+b.dataset.group);return}
