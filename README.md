@@ -46,6 +46,13 @@ py -3 -m unittest discover -s tests -t .
 
 ---
 
+## V6.55 Live (295) · 대화창 하단 입력·카톡·기록 바 가로 한 줄 정렬 · 2026-12-27
+
+브랜치 `master` (`app.glasses.voice.fieldtest` V6.55 · `versionCode 295`).
+
+- **대화창 하단 바 한 줄 정렬 (`dashboard.js`, `dashboard.css`)**: `#ask`의 `flex-wrap: wrap` 및 `min-width: 140px`를 제거하고 `flex-wrap: nowrap; gap: 5px`, 입력창 `min-width: 56px` 및 버튼 패딩을 조정해 `질문 입력` · `말하기` · `음성 시작` · `💬` · `기록`이 가로 한 줄로 깔끔하게 표시되도록 수정했다.
+- **검증 결과**: `node --test` **93건 통과**(3건 USB 스킵), 메인폰(`SM-S926N`)에 V6.55(`295`) 설치(`Success`) 및 대화 탭 하단 한 줄 정렬을 스크린샷으로 직접 확인했다.
+
 ## V6.54 Live (294) · 동시통역 노란 카톡 버튼·언어 드롭다운·선택 삭제 및 대화창 하단 바/선택 카톡·삭제 추가 · 2026-12-27
 
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.54 · `versionCode 294`).

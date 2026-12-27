@@ -71,9 +71,9 @@ header>div{min-width:0;flex:1}
 #talk-screen #msg:empty{display:none}
 #answer{flex:1;min-height:0;overflow:auto;margin:0;scrollbar-width:thin;scrollbar-color:#444655 transparent}
 #answer p:empty{display:none}
-#ask{margin:0}
-#ask input{flex:1;min-width:0;padding:11px;border-radius:12px;background:#212333;color:#fff;border:1px solid #555970;font:inherit}
-#ask button{padding:10px 12px;white-space:nowrap}
+#ask{margin:0;flex-wrap:nowrap;gap:5px}
+#ask input{flex:1;min-width:56px;padding:10px 8px;border-radius:12px;background:#212333;color:#fff;border:1px solid #555970;font:inherit;font-size:14px}
+#ask button{padding:9px 8px;font-size:12px;white-space:nowrap;flex:none}
 #home-state{display:block;color:#ffcc7c;margin:-2px 2px 12px;overflow-wrap:anywhere}
 .grid button small{font-weight:500}
 button:disabled{opacity:.45;cursor:default}
@@ -128,7 +128,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed}
 .me{align-self:flex-end;max-width:85%;padding:9px 14px;border-radius:18px 18px 4px 18px;background:linear-gradient(112deg,#ffe07e,#ffad54);color:#33200a;font-weight:600}
 .ai,#answer>p:not(:empty){align-self:flex-start;width:fit-content;max-width:92%;padding:10px 14px;border-radius:18px 18px 18px 4px;background:#2a2d41;margin:0}
 #answer>p:not(:empty){margin-top:8px}
-#ask input{font-size:16px}
+#ask input{font-size:14px}
 #usage-body .line{padding:7px 0;border-top:1px solid #ffffff12}
 #usage-body .line:first-child{border-top:0}
 #usage-log{display:block;white-space:pre-wrap;margin-top:8px}
