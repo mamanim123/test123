@@ -44,13 +44,16 @@ function aiChip(id,name,status,kind,current){
 }
 function settingsPage(){
  return `<section id="settings" class="dev-hub">
- ${Phone?`<div class="dev-grid">
-  <button class="dev-quick mint" data-native="liveTest"><span class="dev-q-ic">🤖</span><strong>Live 연결 시험</strong><small>실시간 음성 연결 확인</small></button>
-  <button class="dev-quick blue" data-native="update"><span class="dev-q-ic">⬆️</span><strong>PC 업데이트</strong><small>최신 APK 바로 받기</small></button>
-  <button class="dev-quick emerald" data-native="permissions"><span class="dev-q-ic">🔐</span><strong>앱 권한 설정</strong><small>마이크 · 위치 · 카메라</small></button>
-  <button class="dev-quick violet" data-native="downloads"><span class="dev-q-ic">📦</span><strong>다운로드 APK</strong><small>받은 설치 파일 열기</small></button>
+ <div class="dev-card">
+  <div class="dev-card-head"><span class="dev-card-title">🤖 AI 모델 · 연결</span><span class="dev-pill">암호화 저장</span></div>
+  <article id="auth"></article>
+  <details class="dev-fold">
+   <summary><span>🔑 모델 · API 키 변경</span></summary>
+   <div class="dev-fold-body">
+    <div id="ai-overview" aria-label="AI 연결 상태"></div>
+   </div>
+  </details>
  </div>
- <small role="status" id="update-state" class="dev-card-sub" style="padding:0 4px"></small>`:''}
  <div class="dev-card">
   <div class="dev-card-head"><span class="dev-card-title">🗣️ 호출 이름</span><span class="dev-pill">야/아 제외</span></div>
   <label class="dev-field">Live 호출 이름
@@ -60,11 +63,17 @@ function settingsPage(){
    <form id="local-name-form" class="line name-line"><input id="local-alias" required maxlength="12" aria-label="로컬 대기 호출 이름" value=""><button class="tr-btn">저장</button></form>
   </label><p class="dev-card-sub">Live 종료 후에도 두 호출 이름을 구분합니다.</p>`:''}
  </div>
- <div class="dev-card">
-  <div class="dev-card-head"><span class="dev-card-title">🤖 AI 모델 · API 키</span><span class="dev-pill">암호화 저장</span></div>
-  <div id="ai-overview" aria-label="AI 연결 상태"></div>
-  <article id="auth"></article>
- </div>
+ ${Phone?`<details class="dev-fold">
+  <summary><span>⬆️ 앱 업데이트 · 권한 설정</span></summary>
+  <div class="dev-fold-body">
+   <div class="dev-btn-grid">
+    <button class="tr-btn primary" data-native="update">PC 업데이트</button>
+    <button class="tr-btn" data-native="downloads">다운로드 APK</button>
+   </div>
+   <button class="tr-btn" data-native="permissions">앱 권한 설정</button>
+   <small role="status" id="update-state" class="dev-card-sub"></small>
+  </div>
+ </details>`:''}
  <details class="dev-fold">
   <summary><span>🎙️ 음성 · 카메라 세부 설정</span></summary>
   <div class="dev-fold-body">
@@ -221,12 +230,17 @@ function rolePanel(){
   <div class="dev-card-head"><span class="dev-card-title">🎛️ 장치 역할</span>${Phone?'<button class="dev-item-btn" data-native="bluetooth">＋ 새 기기</button>':''}</div>
   ${audio&&audio.pairedAudio!==undefined?`<label class="dev-toggle"><input id="paired-audio" type="checkbox" ${audio.pairedAudio?'checked':''} ${audio.active||audio.testing?'disabled':''}><span>마이크·스피커 자동 전환</span></label>
   <p class="dev-card-sub">${audio.pairedAudio?'무선이어폰 → 안경 → 휴대폰 순으로 자동 전환합니다.':'마이크와 스피커를 직접 선택합니다.'} (음성 종료 후 변경)</p>`:''}
-  ${row('🎤 마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
-  ${row('🔊 스피커 · Live 대화',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
-  ${Phone?`<small id="audio-actual" role="status" class="dev-card-sub"></small><div class="dev-btn-grid"><button class="tr-btn" data-native="micCheck">마이크 테스트</button><button class="tr-btn" data-native="speakerCheck">스피커 테스트</button></div>`:''}
   ${row('📷 카메라',pick('cam','videoinput',cam,'기본 카메라'))}
-  ${row('🔁 예비 카메라',pick('cam2','videoinput',roles.cam2,'기본 카메라(휴대폰)'))}
-  <button class="tr-btn" data-roles="1">장치 목록 다시 읽기</button>
+  <details class="dev-fold">
+   <summary><span>🎛️ 마이크 · 스피커 · 테스트 세부 설정</span></summary>
+   <div class="dev-fold-body">
+    ${row('🎤 마이크',pick('mic','audioinput',mic,'브라우저 기본 마이크'))}
+    ${row('🔊 스피커 · Live 대화',pick('speaker','audiooutput',roles.speaker,'Windows 기본 출력'))}
+    ${Phone?`<small id="audio-actual" role="status" class="dev-card-sub"></small><div class="dev-btn-grid"><button class="tr-btn" data-native="micCheck">마이크 테스트</button><button class="tr-btn" data-native="speakerCheck">스피커 테스트</button></div>`:''}
+    ${row('🔁 예비 카메라',pick('cam2','videoinput',roles.cam2,'기본 카메라(휴대폰)'))}
+    <button class="tr-btn" data-roles="1">장치 목록 다시 읽기</button>
+   </div>
+  </details>
  </article>`;
 }
 document.addEventListener('change',e=>{
@@ -264,16 +278,15 @@ function myDevices(){
 function deviceScreen(){
  if(Phone){
   return `<div class="dev-hub">
-   <div class="dev-grid">
-    <button class="dev-quick mint" data-custom-open="1"><span class="dev-q-ic">⚙️</span><strong>안경 커스텀</strong><small>버튼 · LED · 카메라 · 소리</small></button>
-    <button class="dev-quick blue" data-native="bluetooth"><span class="dev-q-ic">📡</span><strong>블루투스 설정</strong><small>연결 · 해제 · 페어링</small></button>
-    <button class="dev-quick emerald" data-native="battery"><span class="dev-q-ic">🔋</span><strong>배터리 조회</strong><small>연결 기기 잔량 확인</small></button>
-    <button class="dev-quick violet" data-native="refresh"><span class="dev-q-ic">🔄</span><strong>권한 · 새로고침</strong><small>권한 점검 · 목록 갱신</small></button>
-   </div>
-   <article id="connected-list" class="dev-card">
-    <div class="dev-card-head"><span class="dev-card-title">🎧 연결된 기기</span><button class="dev-item-btn" data-native="refresh">새로고침</button></div>
+   <article id="connected-list" class="dev-card dev-hero">
+    <div class="dev-card-head"><span class="dev-card-title">👓 내 스마트안경 · 기기</span><button class="dev-item-btn" data-native="refresh">새로고침</button></div>
     <div id="connected-batt"></div>
     <small id="connection-note" class="dev-card-sub"></small>
+    <div class="dev-quick-bar">
+     <button class="dev-quick-pill" data-custom-open="1"><span>⚙️</span><span>안경 커스텀</span></button>
+     <button class="dev-quick-pill" data-native="battery"><span>🔋</span><span>배터리</span></button>
+     <button class="dev-quick-pill" data-native="bluetooth"><span>📡</span><span>블루투스</span></button>
+    </div>
    </article>
    <div id="roles" class="dev-roles">${rolePanel()}</div>
    ${myDevices()}

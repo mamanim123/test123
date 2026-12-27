@@ -24,12 +24,18 @@ const Phone = window.MyAI ? (() => {
    <small id="phone-permissions" class="dev-card-sub"></small>
    <div id="ai-details">${name} · ${state.configured?'키 저장됨':'미연결'}</div>
    <div id="ai-proof" ${state.configured?'':'hidden'}>이 휴대폰에 암호화 저장됨 · ${escapeText(state.model)}</div>
-   ${keyFields()}
    <div class="dev-btn-grid">
-    ${id!==3?'<button id="live-test" class="tr-btn" data-native="liveTest">'+live+' 연결 시험</button><p id="live-test-result" role="status"></p>':'<button class="tr-btn" data-native="login">뮤즈 사이트 ↗</button>'}
+    ${id!==3?'<button id="live-test" class="tr-btn primary" data-native="liveTest">'+live+' 연결 시험</button>':'<button class="tr-btn" data-native="login">뮤즈 사이트 ↗</button>'}
     <button id="key-guide" class="tr-btn" data-native="guide">API 키 발급 ↗</button>
    </div>
-   <p class="dev-card-sub">연결 시험 성공 시 키가 이 휴대폰에 암호화 저장됩니다.</p>
+   ${id!==3?'<p id="live-test-result" role="status" class="dev-card-sub"></p>':''}
+   <details class="dev-fold">
+    <summary><span>🔧 모델 ID · API 키 입력 및 재시험</span></summary>
+    <div class="dev-fold-body">
+     ${keyFields()}
+     <p class="dev-card-sub">연결 시험 성공 시 키가 이 휴대폰에 암호화 저장됩니다.</p>
+    </div>
+   </details>
   `;
   $('#model').value=state.model||defaults[id];
   $('#ai-connect').dataset.native='test';
@@ -128,19 +134,19 @@ const Phone = window.MyAI ? (() => {
     <article><label>음악 재생 중<select id="music-mode" ${state.active?'disabled':''}>${options([[0,'음질 우선 · 호출 일시정지'],[1,'음질 우선 · 폰 마이크로 호출'],[2,'이어폰 마이크 유지']],state.musicMode??1)}</select></label></article>
     <p class="dev-card-sub">음악 시작 시 통화 모드를 풀어 고음질을 유지합니다. 변경은 음성 종료 후 가능합니다.</p>
    </div>
-   <div class="dev-card">
-    <div class="dev-card-head"><span class="dev-card-title">🗺️ 네이버 지도 음성 조작</span><span class="dev-pill">선택</span></div>
-    <p class="dev-card-sub">접근성을 켜면 “안내 종료”, “거리순 눌러 줘”, “뒤로 가 줘”를 음성으로 조작합니다.</p>
-    <button class="tr-btn" data-native="mapAccess">접근성 설정 열기</button>
-   </div>
-   <div class="dev-card">
-    <div class="dev-card-head"><span class="dev-card-title">🚀 음성 앱 실행 · 📞 전화 권한</span></div>
-    <div class="dev-row"><input id="app-alias" maxlength="30" placeholder="앱 별칭 (예: 내비)"><button class="tr-btn primary" data-native="appAlias">앱 지정</button></div>
-    <div class="dev-btn-grid"><button class="tr-btn" data-native="contacts">연락처 허용</button><button class="tr-btn" data-native="calling">직접 발신 허용</button></div>
-   </div>
    <details class="dev-fold">
-    <summary><span>🛠️ 장치 진단 · BLE 검색 / 안경 판별 / 사진 정보</span></summary>
+    <summary><span>🔗 네이버 지도 · 앱 실행 · 전화 연동</span></summary>
     <div class="dev-fold-body">
+     <p class="dev-card-sub">지도 접근성을 켜면 “안내 종료”, “거리순 눌러 줘”를 음성으로 조작합니다.</p>
+     <button class="tr-btn" data-native="mapAccess">네이버 지도 접근성 설정</button>
+     <div class="dev-row"><input id="app-alias" maxlength="30" placeholder="앱 별칭 (예: 내비)"><button class="tr-btn primary" data-native="appAlias">앱 지정</button></div>
+     <div class="dev-btn-grid"><button class="tr-btn" data-native="contacts">연락처 허용</button><button class="tr-btn" data-native="calling">직접 발신 허용</button></div>
+    </div>
+   </details>
+   <details class="dev-fold">
+    <summary><span>🛠️ 장치 진단 · 권한 · 원본 사진 정보</span></summary>
+    <div class="dev-fold-body">
+     <button class="tr-btn" data-native="refresh">전체 권한 확인 · 목록 새로고침</button>
      <button class="tr-btn" data-native="scan">BLE 검색과 서비스 조회</button>
      <div class="dev-btn-grid">
       <button class="tr-btn" data-native="profiles">안경 판별 기준</button>

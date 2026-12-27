@@ -659,6 +659,18 @@ body.android{background:linear-gradient(180deg,#171b28,#0d0f16)}
   border:1px solid #ffffff14;box-shadow:0 6px 16px #00000024;
   display:flex;flex-direction:column;gap:10px;
 }
+.dev-hero{
+  background:radial-gradient(circle at top right,rgba(101,226,220,.14),transparent 58%),
+             linear-gradient(165deg,#1b2235 0%,#131826 100%);
+  border-color:#ffffff1f;
+}
+.dev-quick-bar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:6px;border-top:1px solid #ffffff10}
+.dev-quick-pill{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  padding:10px 6px;border-radius:13px;border:1px solid #ffffff14;
+  background:#ffffff0a;color:#eef2ff;font-size:12px;font-weight:700;cursor:pointer;margin:0;width:100%;
+}
+.dev-quick-pill:active{transform:scale(.97)}
 .dev-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dev-card-title{display:flex;align-items:center;gap:7px;font-size:14.5px;font-weight:700;color:#f2f5ff}
 .dev-card-sub{font-size:11.5px;line-height:1.4;color:#93a0bd;margin:0}
