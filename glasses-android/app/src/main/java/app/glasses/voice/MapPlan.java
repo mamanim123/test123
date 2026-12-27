@@ -39,6 +39,9 @@ final class MapPlan {
     static boolean walking(String spoken){
         return compact(spoken).matches(".*(걸어|도보|걸어서|걷는).*");
     }
+    static boolean transit(String spoken){
+        return compact(spoken).matches(".*(버스|지하철|대중교통|환승|정류장|전철|열차).*");
+    }
     static final class Place {
         final String title,description;
         final double lat,lon;

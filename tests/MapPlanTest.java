@@ -37,6 +37,8 @@ public class MapPlanTest {
         check("거리순".equals(MapPlan.screenCommand("거리순 눌러 줘")),"sort");
         for(String s:new String[]{"결제 눌러","도착 눌러 주지 마","삭제","카카오톡 보내","거기로 전화해"})
             check(MapPlan.screenCommand(s).isEmpty(),s);
+        check(MapPlan.transit("선유도까지 가는 버스 어디서 타"),"transit bus");
+        check(!MapPlan.transit("군산시청 길안내"),"non transit");
         System.out.println("MapPlan OK");
     }
 }

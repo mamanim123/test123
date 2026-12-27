@@ -16,6 +16,25 @@ final class PhoneTools {
     static String now(){
         return ZonedDateTime.now().format(DateTimeFormatter.ofPattern("uuuu-MM-dd EEEE HH:mm:ss VV",Locale.KOREAN));
     }
+    // 통역 전용 모델(translationConfig)의 targetLanguageCode 값. 한국어로 번역할 상대 언어를 BCP-47 로 바꾼다.
+    static String translateCode(String language){
+        if(language==null)return "en";
+        String s=language.trim().toLowerCase(Locale.ROOT);
+        if(s.matches("[a-z]{2,3}(-[a-z0-9]{2,8})?"))return s;
+        if(s.contains("일본")||s.contains("日")||s.contains("japan"))return "ja";
+        if(s.contains("중국")||s.contains("china")||s.contains("mandarin"))return "zh";
+        if(s.contains("태국")||s.contains("thai"))return "th";
+        if(s.contains("베트남")||s.contains("vietnam"))return "vi";
+        if(s.contains("프랑스")||s.contains("french"))return "fr";
+        if(s.contains("독일")||s.contains("german"))return "de";
+        if(s.contains("스페인")||s.contains("spanish"))return "es";
+        if(s.contains("러시아")||s.contains("russian"))return "ru";
+        if(s.contains("아랍")||s.contains("arab"))return "ar";
+        if(s.contains("힌디")||s.contains("hindi"))return "hi";
+        if(s.contains("인도네시아")||s.contains("indones"))return "id";
+        if(s.contains("영어")||s.contains("영문")||s.contains("english"))return "en";
+        return "en";
+    }
     static JSONObject definition(String name,String description)throws JSONException{
         JSONObject query=new JSONObject().put("type","STRING").put("description",description);
         JSONObject schema=new JSONObject().put("type","OBJECT").put("properties",new JSONObject().put("query",query))
@@ -60,26 +79,102 @@ final class PhoneTools {
         });
         try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}
     }
-    static String dial(Main m,String query,BooleanSupplier active)throws Exception{
-        if(m==null)return "MaMa-AI 화면을 열어 주세요.";
-        if(query.trim().isEmpty()||query.length()>100)return "대상을 다시 말해 주세요.";
+    private static volatile String pendingCallName="";
+    private static volatile String pendingCallNumber="";
+    private static volatile long pendingCallUntil=0L;
 
-        String target=query.replace(" ","");
+    static boolean hasPendingCall(){
+        return !pendingCallNumber.isEmpty()&&android.os.SystemClock.elapsedRealtime()<pendingCallUntil;
+    }
+
+    static void clearPendingCall(){
+        pendingCallName="";
+        pendingCallNumber="";
+        pendingCallUntil=0L;
+    }
+
+    static List<String> lookupNumbers(Context c,String query){
         List<String> numbers=new ArrayList<>();
-        {
-            String number=Commands.prefs(m).getString("tel:"+target,target.replace("-",""));
-            if(valid(number))numbers.add(number);
-            else{
-                if(m.checkSelfPermission(READ_CONTACTS)!=0)return "기기 탭에서 연락처 접근을 허용하세요.";
-                try(var cursor=m.getContentResolver().query(Phone.CONTENT_URI,new String[]{Phone.NUMBER},
-                        "REPLACE("+Phone.DISPLAY_NAME+",' ','')=?",new String[]{target},null)){
-                    while(cursor!=null&&cursor.moveToNext()){
-                        String n=android.telephony.PhoneNumberUtils.stripSeparators(cursor.getString(0));
-                        if(valid(n)&&!numbers.contains(n))numbers.add(n);
-                    }
-                }
+        if(c==null||query==null)return numbers;
+        String target=query.replace(" ","");
+        if(target.isEmpty()||target.length()>100)return numbers;
+        String number=Commands.prefs(c).getString("tel:"+target,target.replace("-",""));
+        if(valid(number)){numbers.add(number);return numbers;}
+        if(c.checkSelfPermission(READ_CONTACTS)!=0)return numbers;
+        try(var cursor=c.getContentResolver().query(Phone.CONTENT_URI,new String[]{Phone.NUMBER},
+                "REPLACE("+Phone.DISPLAY_NAME+",' ','')=?",new String[]{target},null)){
+            while(cursor!=null&&cursor.moveToNext()){
+                String n=android.telephony.PhoneNumberUtils.stripSeparators(cursor.getString(0));
+                if(valid(n)&&!numbers.contains(n))numbers.add(n);
             }
-            if(numbers.isEmpty())return "일치하는 연락처가 없습니다.";
+        }catch(RuntimeException ex){
+            android.util.Log.w("LiveTools","contacts query failed "+ex.getClass().getSimpleName());
+        }
+        return numbers;
+    }
+
+    private static String executeCall(Context c,String label,String number){
+        boolean direct=c.checkSelfPermission(CALL_PHONE)==0;
+        Intent intent=new Intent(direct?Intent.ACTION_CALL:Intent.ACTION_DIAL,Uri.fromParts("tel",number,null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        var km=c.getSystemService(android.app.KeyguardManager.class);
+        boolean locked=km!=null&&km.isKeyguardLocked();
+        if(!locked){
+            try{
+                c.stopService(new Intent(c,Listen.class));
+                c.startActivity(intent);
+                Listen.voiceEvent(direct?"전화 발신 요청":"다이얼 화면 열기");
+                return direct?(label+"에게 전화를 걸고 있습니다."):"전화 앱에서 확인 후 발신하세요.";
+            }catch(RuntimeException ex){
+                android.util.Log.w("LiveTools","call start failed "+ex.getClass().getSimpleName());
+            }
+        }
+        String notify=Commands.notifyAction(c,intent,(direct?"전화 걸기 · ":"전화 확인 · ")+label);
+        return notify.startsWith("알림을")?"화면이 잠겨 있거나 백그라운드입니다. 알림을 눌러 전화를 거세요.":notify;
+    }
+
+    static String confirmPendingCall(Context c,String raw){
+        if(!hasPendingCall())return null;
+        String q=raw==null?"":raw.replaceAll("[\\s,.!?~]+","");
+        if(q.matches("(아니|아니오|아니요|취소|그만|안해|안걸어|말고|됐어).*")){
+            clearPendingCall();
+            return "전화 걸기를 취소했습니다.";
+        }
+        if(q.matches("(응|어|네|예|그래|좋아|걸어|전화해|발신|통화|확인|해줘|걸어줘).*")){
+            String name=pendingCallName,number=pendingCallNumber;
+            clearPendingCall();
+            return executeCall(c,name,number);
+        }
+        return null;
+    }
+
+    static String dial(Main m,String query,BooleanSupplier active)throws Exception{
+        return dial(m,m,query,false,active);
+    }
+
+    static String dial(Context c,Main m,String query,boolean directConfirm,BooleanSupplier active)throws Exception{
+        Context ctx=c!=null?c:m;
+        if(ctx==null)return "앱 컨텍스트를 찾을 수 없습니다.";
+        if(query==null||query.trim().isEmpty()||query.length()>100)return "대상을 다시 말해 주세요.";
+        String target=query.replace(" ","");
+        String alias=Commands.prefs(ctx).getString("tel:"+target,null);
+        if(alias==null&&!valid(target.replace("-",""))&&ctx.checkSelfPermission(READ_CONTACTS)!=0)
+            return "기기 탭에서 연락처 접근을 허용하세요.";
+        List<String> numbers=lookupNumbers(ctx,query);
+        if(numbers.isEmpty())return "일치하는 연락처가 없습니다.";
+        if(directConfirm){
+            clearPendingCall();
+            return executeCall(ctx,query.trim(),numbers.get(0));
+        }
+        pendingCallName=query.trim();
+        pendingCallNumber=numbers.get(0);
+        pendingCallUntil=android.os.SystemClock.elapsedRealtime()+18000L;
+        if(m==null||Realtime.visible.get()!=m||!m.hasWindowFocus()){
+            boolean direct=ctx.checkSelfPermission(CALL_PHONE)==0;
+            Intent intent=new Intent(direct?Intent.ACTION_CALL:Intent.ACTION_DIAL,Uri.fromParts("tel",numbers.get(0),null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Commands.notifyAction(ctx,intent,(direct?"전화 걸기 · ":"전화 확인 · ")+pendingCallName);
+            return pendingCallName+"("+numbers.get(0)+")로 전화를 걸까요? 걸어 또는 취소라고 말씀하세요.";
         }
         var result=new CompletableFuture<String>();
         m.runOnUiThread(()->{
@@ -87,15 +182,19 @@ final class PhoneTools {
                 result.complete("요청 취소됨");return;
             }
             try{
-                    String[] choices=numbers.toArray(new String[0]);
-                    boolean direct=m.checkSelfPermission(CALL_PHONE)==0;
-                    new AlertDialog.Builder(m).setTitle(query+(direct?" · 번호를 누르면 발신":" · 전화 앱에서 확인"))
-                        .setItems(choices,(dialog,index)->{
-                            m.stopService(new Intent(m,Listen.class));
-                            Commands.open(m,new Intent(direct?Intent.ACTION_CALL:Intent.ACTION_DIAL,Uri.fromParts("tel",choices[index],null)));
-                        }).setNegativeButton("취소",null).show();
-                    result.complete("화면에서 전화번호 선택을 기다립니다.");
-            }catch(RuntimeException ex){result.complete("실행할 수 없습니다.");}
+                String[] choices=numbers.toArray(new String[0]);
+                boolean direct=m.checkSelfPermission(CALL_PHONE)==0;
+                new AlertDialog.Builder(m).setTitle(query+(direct?" · 번호를 누르면 발신":" · 전화 앱에서 확인"))
+                    .setItems(choices,(dialog,index)->{
+                        clearPendingCall();
+                        m.stopService(new Intent(m,Listen.class));
+                        Commands.open(m,new Intent(direct?Intent.ACTION_CALL:Intent.ACTION_DIAL,Uri.fromParts("tel",choices[index],null)));
+                    }).setNegativeButton("취소",(d,w)->clearPendingCall()).show();
+                result.complete(pendingCallName+"("+numbers.get(0)+")로 전화를 걸까요? 화면에서 누르거나 걸어라고 말씀하세요.");
+            }catch(RuntimeException ex){
+                android.util.Log.w("LiveTools","dial dialog failed "+ex.getClass().getSimpleName());
+                result.complete("실행할 수 없습니다.");
+            }
         });
         try{return result.get(5,TimeUnit.SECONDS);}finally{result.cancel(false);}
     }
@@ -126,10 +225,10 @@ final class PhoneTools {
                 List<android.location.Address> found=Collections.emptyList();
                 if(origin!=null){
                     double lat=origin[0],lon=origin[1];
-                    found=g.getFromLocationName(term,8,Math.max(-90,lat-.1),Math.max(-180,lon-.15),
+                    found=geocodeNameBounds(g,term,8,Math.max(-90,lat-.1),Math.max(-180,lon-.15),
                             Math.min(90,lat+.1),Math.min(180,lon+.15));
                 }
-                if(!nearby&&(found==null||found.isEmpty()))found=g.getFromLocationName(term,5);
+                if(!nearby&&(found==null||found.isEmpty()))found=geocodeName(g,term,5);
                 var results=new ArrayList<MapPlan.Place>();
                 Set<String> seen=new HashSet<>();
                 if(found!=null)for(var a:found){
@@ -167,7 +266,7 @@ final class PhoneTools {
                 try{
                     if(!android.location.Geocoder.isPresent())return null;
                     android.location.Geocoder g=new android.location.Geocoder(c,Locale.KOREAN);
-                    java.util.List<android.location.Address> list=g.getFromLocationName(name,1);
+                    java.util.List<android.location.Address> list=geocodeName(g,name,1);
                     if(list==null||list.isEmpty())return null;
                     android.location.Address a=list.get(0);
                     return new double[]{a.getLatitude(),a.getLongitude()};
@@ -193,22 +292,23 @@ final class PhoneTools {
         String enc=Uri.encode(q);
         String pkg,url,label;
         boolean route=dest!=null;
+        boolean transit=!walk&&MapPlan.transit(spoken);
         if(provider==MapPlan.Provider.GOOGLE){
             pkg=MapPlan.GOOGLE_PACKAGE;label="구글 지도";
-            url=route?"google.navigation:q="+dest[0]+","+dest[1]+(walk?"&mode=w":""):
+            url=route?"google.navigation:q="+dest[0]+","+dest[1]+(walk?"&mode=w":transit?"&mode=r":""):
                 q.isEmpty()?"geo:0,0":"geo:0,0?q="+enc;
         }else if(provider==MapPlan.Provider.KAKAO){
             pkg="net.daum.android.map";label="카카오맵";
-            url=route?"kakaomap://route?ep="+dest[0]+","+dest[1]+"&by="+(walk?"FOOT":"CAR"):
+            url=route?"kakaomap://route?ep="+dest[0]+","+dest[1]+"&by="+(walk?"FOOT":transit?"PUBLICTRANSIT":"CAR"):
                 q.isEmpty()?"kakaomap://open":"kakaomap://search?q="+enc;
         }else{
             pkg=MapPlan.NAVER_PACKAGE;label="네이버 지도";
-            String action=route?(walk?"route/walk":"navigation")+"?dlat="+dest[0]+"&dlng="+dest[1]+"&dname="+enc:
+            String action=route?(walk?"route/walk":transit?"route/public":"navigation")+"?dlat="+dest[0]+"&dlng="+dest[1]+"&dname="+enc:
                     q.isEmpty()?"map?":"search?query="+enc;
             url="nmap://"+action+(action.endsWith("?")?"":"&")+"appname="+Uri.encode(c.getPackageName());
         }
         Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        String task=route?(walk?"도보 길찾기":"길안내"):q.isEmpty()?"열기":"검색";
+        String task=route?(walk?"도보 길찾기":transit?"대중교통 길찾기":"길안내"):q.isEmpty()?"열기":"검색";
         try{
             if(!hasApp(c,pkg))throw new ActivityNotFoundException();
             Main screen=Realtime.visible.get();
@@ -216,7 +316,8 @@ final class PhoneTools {
             if(visible)c.startActivity(intent);
             else if(!fullScreen(c,intent,label+" "+task)){
                 android.app.ActivityOptions opts=android.app.ActivityOptions.makeBasic();
-                opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                if(android.os.Build.VERSION.SDK_INT>=34)
+                    opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
                 try{android.app.PendingIntent.getActivity(c,23,intent,android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT).send(c.getApplicationContext(),0,null,null,null,null,opts.toBundle());}
                 catch(android.app.PendingIntent.CanceledException ignored){c.startActivity(intent);}
             }
@@ -242,7 +343,8 @@ final class PhoneTools {
             nm.createNotificationChannel(ch);
             if(!nm.areNotificationsEnabled())return false;
             var opts=android.app.ActivityOptions.makeBasic();
-            opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+            if(android.os.Build.VERSION.SDK_INT>=34)
+                opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
             var pi=android.app.PendingIntent.getActivity(c,23,intent,
                 android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_ONE_SHOT|android.app.PendingIntent.FLAG_CANCEL_CURRENT,opts.toBundle());
             var n=new android.app.Notification.Builder(c,"map")
@@ -274,12 +376,15 @@ final class PhoneTools {
         return "음악 일시정지를 요청했어요.";
     }
     static String home(Context c){
+        String viaAccess=MapControl.goHomeOrStopNav();
+        if(viaAccess!=null)return viaAccess;
         Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try{
             Main screen=Realtime.visible.get();
-            if(screen==null||!screen.hasWindowFocus())return "앱을 강제 종료할 수 없어요. "+Commands.notifyAction(c,home,"홈으로 이동");
+            boolean canBg=android.provider.Settings.canDrawOverlays(c);
+            if((screen==null||!screen.hasWindowFocus())&&!canBg)return "앱을 강제 종료할 수 없어요. "+Commands.notifyAction(c,home,"홈으로 이동");
             c.startActivity(home);
-            return "홈 화면 이동을 요청했어요. 앱은 백그라운드에 남을 수 있어요.";
+            return "홈 화면으로 이동했어요. 내비 안내가 계속되면 알림이나 지도에서 종료해 주세요.";
         }catch(RuntimeException e){return "홈 화면으로 이동하지 못했어요.";}
     }
     static void forgetMusic(){musicWanted=false;}
@@ -364,22 +469,72 @@ final class PhoneTools {
             if(best!=null&&android.os.SystemClock.elapsedRealtimeNanos()-best.getElapsedRealtimeNanos()<120000000000L)return new double[]{best.getLatitude(),best.getLongitude()};
             final android.location.Location[] got=new android.location.Location[1];
             final java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
-            android.location.LocationListener lis=new android.location.LocationListener(){
-                public void onLocationChanged(android.location.Location l){got[0]=l;latch.countDown();}
-                public void onProviderEnabled(String p){}
-                public void onProviderDisabled(String p){}
-                public void onStatusChanged(String p,int s,android.os.Bundle b){}
-            };
+            var cancel=new android.os.CancellationSignal();
             boolean asked=false;
             for(String p:providers){
-                try{if(lm.isProviderEnabled(p)){lm.requestSingleUpdate(p,lis,android.os.Looper.getMainLooper());asked=true;}}catch(RuntimeException ignored){}
+                try{
+                    if(lm.isProviderEnabled(p)){
+                        lm.getCurrentLocation(p,cancel,c.getMainExecutor(),l->{
+                            if(l!=null){got[0]=l;latch.countDown();}
+                        });
+                        asked=true;
+                    }
+                }catch(RuntimeException ex){
+                    android.util.Log.w("LiveTools","location provider "+p+" "+ex.getClass().getSimpleName());
+                }
             }
             try{if(asked)latch.await(5,TimeUnit.SECONDS);}
-            finally{lm.removeUpdates(lis);}
+            finally{cancel.cancel();}
             android.location.Location l=got[0]!=null?got[0]:best;
             if(l==null)return null;
             return new double[]{l.getLatitude(),l.getLongitude()};
         }catch(Exception e){return null;}
+    }
+
+    private static List<android.location.Address> geocodeLocation(android.location.Geocoder g,double lat,double lon,int max)throws Exception{
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            var f=new CompletableFuture<List<android.location.Address>>();
+            g.getFromLocation(lat,lon,max,new android.location.Geocoder.GeocodeListener(){
+                @Override public void onGeocode(List<android.location.Address> addresses){f.complete(addresses);}
+                @Override public void onError(String errorMessage){f.complete(Collections.emptyList());}
+            });
+            return f.get(4,TimeUnit.SECONDS);
+        }
+        return geocodeLocationLegacy(g,lat,lon,max);
+    }
+    @SuppressWarnings("deprecation")
+    private static List<android.location.Address> geocodeLocationLegacy(android.location.Geocoder g,double lat,double lon,int max)throws Exception{
+        return g.getFromLocation(lat,lon,max);
+    }
+    private static List<android.location.Address> geocodeName(android.location.Geocoder g,String name,int max)throws Exception{
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            var f=new CompletableFuture<List<android.location.Address>>();
+            g.getFromLocationName(name,max,new android.location.Geocoder.GeocodeListener(){
+                @Override public void onGeocode(List<android.location.Address> addresses){f.complete(addresses);}
+                @Override public void onError(String errorMessage){f.complete(Collections.emptyList());}
+            });
+            return f.get(4,TimeUnit.SECONDS);
+        }
+        return geocodeNameLegacy(g,name,max);
+    }
+    @SuppressWarnings("deprecation")
+    private static List<android.location.Address> geocodeNameLegacy(android.location.Geocoder g,String name,int max)throws Exception{
+        return g.getFromLocationName(name,max);
+    }
+    private static List<android.location.Address> geocodeNameBounds(android.location.Geocoder g,String name,int max,double lbLat,double lbLon,double rtLat,double rtLon)throws Exception{
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            var f=new CompletableFuture<List<android.location.Address>>();
+            g.getFromLocationName(name,max,lbLat,lbLon,rtLat,rtLon,new android.location.Geocoder.GeocodeListener(){
+                @Override public void onGeocode(List<android.location.Address> addresses){f.complete(addresses);}
+                @Override public void onError(String errorMessage){f.complete(Collections.emptyList());}
+            });
+            return f.get(4,TimeUnit.SECONDS);
+        }
+        return geocodeNameBoundsLegacy(g,name,max,lbLat,lbLon,rtLat,rtLon);
+    }
+    @SuppressWarnings("deprecation")
+    private static List<android.location.Address> geocodeNameBoundsLegacy(android.location.Geocoder g,String name,int max,double lbLat,double lbLon,double rtLat,double rtLon)throws Exception{
+        return g.getFromLocationName(name,max,lbLat,lbLon,rtLat,rtLon);
     }
     private static String fetch(String url)throws Exception{
         java.net.HttpURLConnection h=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
@@ -405,7 +560,7 @@ final class PhoneTools {
             place=ex.submit(()->{
                 try{
                     if(!android.location.Geocoder.isPresent())return "";
-                    java.util.List<android.location.Address> list=new android.location.Geocoder(c,Locale.KOREAN).getFromLocation(ll[0],ll[1],1);
+                    java.util.List<android.location.Address> list=geocodeLocation(new android.location.Geocoder(c,Locale.KOREAN),ll[0],ll[1],1);
                     if(list==null||list.isEmpty())return "";
                     android.location.Address a=list.get(0);
                     StringBuilder sb=new StringBuilder();
@@ -468,7 +623,7 @@ final class PhoneTools {
             ExecutorService lookup=Executors.newSingleThreadExecutor();
             final String query=area;
             try{
-                var hits=lookup.submit(()->new android.location.Geocoder(c,Locale.KOREA).getFromLocationName(query,2)).get(5,TimeUnit.SECONDS);
+                var hits=lookup.submit(()->geocodeName(new android.location.Geocoder(c,Locale.KOREA),query,2)).get(5,TimeUnit.SECONDS);
                 if(hits!=null&&!hits.isEmpty()){
                     android.location.Address hit=hits.get(0);
                     if(hits.size()>1&&!java.util.Objects.equals(hit.getAdminArea(),hits.get(1).getAdminArea()))
@@ -612,5 +767,69 @@ final class PhoneTools {
             android.util.Log.w("LiveTools","app_action failed");
             return "앱을 열지 못했습니다.";
         }
+    }
+    /** 절약형 장소/대표메뉴 안내: 경량 모델(gemini-2.5-flash) + Google Search 1회 호출, 출력 220토큰 제한. */
+    static String placeInfo(String apiKey,String name,String area){
+        String target=((area==null?"":area.trim())+" "+(name==null?"":name.trim())).trim();
+        if(target.isEmpty())return "장소 이름을 알려 주세요.";
+        if(apiKey==null||apiKey.trim().isEmpty())return "Gemini API 키가 설정되어 있지 않습니다.";
+        java.net.HttpURLConnection conn=null;
+        try{
+            java.net.URL url=new java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent");
+            conn=(java.net.HttpURLConnection)url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(6000);conn.setReadTimeout(10000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+            conn.setRequestProperty("x-goog-api-key",apiKey.trim());
+            String prompt="장소 또는 요청 '"+target+"'에 대해: 특정 가게라면 이름·주소·대표메뉴 2~3가지와 특징을, '맛집/카페/식당/추천'이라면 실제 유명한 곳 2~3곳의 이름·주소·대표메뉴를, '충전소/주차장/병원/약국/주유소' 같은 시설이라면 가까운 실제 시설 2~3곳의 이름과 도로명(또는 지번) 주소를 한국어 2~3문장으로 아주 짧게 알려줘. 확인되지 않으면 추측하지 말고 확인 어렵다고 해.";
+            JSONObject body=new JSONObject()
+                .put("contents",new JSONArray().put(new JSONObject().put("parts",new JSONArray().put(new JSONObject().put("text",prompt)))))
+                .put("tools",new JSONArray().put(new JSONObject().put("google_search",new JSONObject())))
+                .put("generationConfig",new JSONObject().put("maxOutputTokens",280).put("temperature",0.2)
+                    .put("thinkingConfig",new JSONObject().put("thinkingBudget",0)));
+            byte[] payload=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try(java.io.OutputStream os=conn.getOutputStream()){os.write(payload);}
+            int code=conn.getResponseCode();
+            java.io.InputStream is=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
+            String resp="";
+            if(is!=null){
+                java.io.ByteArrayOutputStream bos=new java.io.ByteArrayOutputStream();
+                byte[] buf=new byte[4096];int n;
+                while((n=is.read(buf))>0)bos.write(buf,0,n);
+                resp=bos.toString("UTF-8");
+            }
+            if(code<200||code>=300){
+                android.util.Log.w("LiveTools","place_info HTTP "+code);
+                return target+" 정보를 지금 불러오지 못했습니다.";
+            }
+            JSONObject json=new JSONObject(resp);
+            JSONObject usage=json.optJSONObject("usageMetadata");
+            int inTok=usage==null?0:usage.optInt("promptTokenCount",0);
+            int outTok=usage==null?0:usage.optInt("candidatesTokenCount",0);
+            int totTok=usage==null?0:usage.optInt("totalTokenCount",0);
+            android.util.Log.i("LiveTools","place_info -> "+target+" | tokens in="+inTok+" out="+outTok+" total="+totTok);
+            Listen.logEvent("장소안내 완료 · "+target+" · 토큰 입력 "+inTok+" / 출력 "+outTok+" / 합계 "+totTok);
+            JSONArray cands=json.optJSONArray("candidates");
+            if(cands!=null&&cands.length()>0){
+                JSONObject content=cands.getJSONObject(0).optJSONObject("content");
+                JSONArray parts=content==null?null:content.optJSONArray("parts");
+                if(parts!=null){
+                    StringBuilder sb=new StringBuilder();
+                    for(int k=0;k<parts.length();k++){
+                        JSONObject pObj=parts.getJSONObject(k);
+                        if(pObj.optBoolean("thought"))continue;
+                        String t=pObj.optString("text","");
+                        if(!t.isEmpty())sb.append(t);
+                    }
+                    String ans=sb.toString().replaceAll("\\*+","").trim();
+                    if(!ans.isEmpty())return ans;
+                }
+            }
+            return target+"의 상세 메뉴 정보를 찾지 못했습니다.";
+        }catch(Exception e){
+            android.util.Log.w("LiveTools","place_info error",e);
+            return target+" 정보를 조회하는 중 오류가 발생했습니다.";
+        }finally{if(conn!=null)conn.disconnect();}
     }
 }
