@@ -51,7 +51,9 @@ py -3 -m unittest discover -s tests -t .
 브랜치 `master` (`app.glasses.voice.fieldtest` V6.55 · `versionCode 295`).
 
 - **대화창 하단 바 한 줄 정렬 (`dashboard.js`, `dashboard.css`)**: `#ask`의 `flex-wrap: wrap` 및 `min-width: 140px`를 제거하고 `flex-wrap: nowrap; gap: 5px`, 입력창 `min-width: 56px` 및 버튼 패딩을 조정해 `질문 입력` · `말하기` · `음성 시작` · `💬` · `기록`이 가로 한 줄로 깔끔하게 표시되도록 수정했다.
-- **검증 결과**: `node --test` **93건 통과**(3건 USB 스킵), 메인폰(`SM-S926N`)에 V6.55(`295`) 설치(`Success`) 및 대화 탭 하단 한 줄 정렬을 스크린샷으로 직접 확인했다.
+- **검증 결과**:
+  - 단위 테스트: `node --test` **93건 통과**(3건 USB 스킵), Python `bt_bridge_test.py` **56건** + `tests/test_*.py` **20건** 통과.
+  - 메인폰(`R3CXA0PPGAK`, `SM-S926N`)과 테스트폰(`R3CM708PY1E`, `SM-G977N`) 양쪽 모두 공용 서명(`mama-shared.jks`) V6.55(`295`) 설치(`Success`)·실행 확인 완료 및 대화 탭 하단 한 줄 정렬 스크린샷 검증 완료.
 
 ## V6.54 Live (294) · 동시통역 노란 카톡 버튼·언어 드롭다운·선택 삭제 및 대화창 하단 바/선택 카톡·삭제 추가 · 2026-12-27
 
